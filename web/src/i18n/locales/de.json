@@ -1228,5 +1228,15 @@
   "Force merge": "Zusammenführung erzwingen",
   "Evidence score": "Evidenzscore",
   "Score {score}": "Score {score}",
-  "Score = the evidence score of the layers, lowered by up to 10% when the structure is unlikely to be detected. Candidates are ordered by Score.": "Score = der Evidenzscore der Ebenen, um bis zu 10% gesenkt, wenn die Struktur wahrscheinlich schlecht nachweisbar ist. Die Kandidaten sind nach Score geordnet."
+  "Score = the evidence score of the layers, lowered by up to 10% when the structure is unlikely to be detected. Candidates are ordered by Score.": "Score = der Evidenzscore der Ebenen, um bis zu 10% gesenkt, wenn die Struktur wahrscheinlich schlecht nachweisbar ist. Die Kandidaten sind nach Score geordnet.",
+  "Bit": "Bit",
+  "Bits": "Bits",
+  "Density": "Dichte",
+  "Fingerprint": "Fingerprint",
+  "Fingerprint files": "Fingerprint-Dateien",
+  "Fingerprints": "Fingerprints",
+  "Meaning": "Bedeutung",
+  "On bits": "Gesetzte Bits",
+  "Open a fingerprint to see its set bits (counted from 0).": "Fingerprint öffnen, um die gesetzten Bits anzuzeigen (Zählung ab 0).",
+  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS, MACCS, Klekota-Roth und ECFP4 (Radius 2, 2048 Bits), berechnet mit scikit-fingerprints."
 }

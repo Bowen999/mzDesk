@@ -2,6 +2,7 @@
 fastapi>=0.110
 uvicorn>=0.27
 rdkit>=2023.9
+scikit-fingerprints>=1.12
 plotly>=5.18
 matplotlib>=3.7
 numpy>=1.24

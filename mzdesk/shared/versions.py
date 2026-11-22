@@ -440,6 +440,7 @@ RESOLVERS = {
     "Java": ("engine", _java),
     "numpy": ("python-package", _package("numpy", module="numpy")),
     "scipy": ("python-package", _package("scipy", module="scipy")),
+    "scikit-fingerprints": ("python-package", _package("scikit-fingerprints", module="skfp")),
     "scikit-learn": ("python-package", _package("scikit-learn", module="sklearn")),
     "gensim": ("python-package", _package("gensim", module="gensim")),
     "torch": ("python-package", _package("torch", module="torch")),

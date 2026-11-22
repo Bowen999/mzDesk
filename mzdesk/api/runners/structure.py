@@ -77,7 +77,26 @@ def run_properties(inputs):
         "descriptors": {"rows": rows},
         "functional_groups": bl.groupmap_data(views["svg"], views["groups"]),
     }
+    outputs.update(_fingerprint_outputs(smiles, warnings))
     return {"outputs": outputs, "warnings": warnings}
+
+
+def _fingerprint_outputs(smiles, warnings):
+    """The Fingerprints blocks of the Properties page. A failure here only drops these blocks (warning), the rest of the page stays."""
+    try:
+        from mzdesk.platform_fit import fingerprints as fps
+
+        fp = fps.compute(smiles)
+    except Exception as exc:  # scikit-fingerprints missing or a fingerprint failed
+        warnings.append(f"Fingerprints are not available: {exc}")
+        return {}
+    summary = [[f["title"], str(f["n_bits"]), str(len(f["on"])), f"{100 * len(f['on']) / f['n_bits']:.1f} %"] for f in fp]
+    groups = [bl.group(f["title"], [[str(b), m or common.MISSING] for b, m in f["on"]], meta=f"{len(f['on'])} / {f['n_bits']}", help=f["note"]) for f in fp]
+    csv = "fingerprint,bit,meaning\n" + "\n".join(f'{f["title"]},{b},"{m.replace(chr(34), chr(34) * 2)}"' for f in fp for b, m in f["on"]) + "\n"
+    bits = "".join(f'{f["title"]}\t{f["bits"]}\n' for f in fp)
+    files = [{"name": "fingerprints_on_bits.csv", "content": csv, "mime": "text/csv;charset=utf-8"},
+             {"name": "fingerprints_bits.txt", "content": bits, "mime": "text/plain;charset=utf-8"}]
+    return {"fp_summary": bl.table_data(summary), "fp_bits": bl.grouptable_data(groups), "fp_downloads": {"files": files}}
 
 
 def _cap(text):

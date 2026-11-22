@@ -1228,5 +1228,15 @@
   "Force merge": "強制マージ",
   "Evidence score": "根拠スコア",
   "Score {score}": "スコア {score}",
-  "Score = the evidence score of the layers, lowered by up to 10% when the structure is unlikely to be detected. Candidates are ordered by Score.": "スコア = 各解析層の根拠スコア。検出されにくい構造では最大 10% 下げます。候補はスコア順に並びます。"
+  "Score = the evidence score of the layers, lowered by up to 10% when the structure is unlikely to be detected. Candidates are ordered by Score.": "スコア = 各解析層の根拠スコア。検出されにくい構造では最大 10% 下げます。候補はスコア順に並びます。",
+  "Bit": "ビット",
+  "Bits": "ビット数",
+  "Density": "密度",
+  "Fingerprint": "フィンガープリント",
+  "Fingerprint files": "フィンガープリントファイル",
+  "Fingerprints": "フィンガープリント",
+  "Meaning": "意味",
+  "On bits": "オンビット",
+  "Open a fingerprint to see its set bits (counted from 0).": "フィンガープリントを開くと、オンのビット（0 始まり）を表示します。",
+  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS、MACCS、Klekota-Roth、ECFP4（半径 2、2048 ビット）を scikit-fingerprints で計算します。"
 }

@@ -2,6 +2,11 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.1 (2026-11-22)
+
+- [Properties & Groups](/docs/properties): new **Fingerprints** blocks with PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (scikit-fingerprints): a summary, the set bits of each fingerprint, and two downloads (set bits as CSV, full 0/1 strings).
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.0 (2026-11-17)
 
 - [ESI MS/MS Annotation](/docs/esi_ms2_annotation): new **Force merge** under Advanced. MS-FINDER and FRIGID also run after a library hit, and all candidates are ranked together. Ticked in the local version, unticked on mzdesk.com, because a run takes longer.

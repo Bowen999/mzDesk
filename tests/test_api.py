@@ -429,7 +429,7 @@ def test_structure_formats_compares_up_to_three_compounds():
 def test_properties_page_has_no_duplicates():
     body = _run("properties", {"structure": {"mode": "SMILES / InChI", "value": CAFFEINE}}).json()
     out = body["outputs"]
-    assert set(out) == {"summary", "descriptors", "functional_groups"}
+    assert set(out) == {"summary", "descriptors", "functional_groups", "fp_summary", "fp_bits", "fp_downloads"}
     assert out["summary"]["values"]["Monoisotopic mass"] == "194.0804"
     rows = out["descriptors"]["rows"]
     assert all(len(r) == 3 for r in rows) and not any("mass" in r[1].lower() or "MW" in r[1] for r in rows)

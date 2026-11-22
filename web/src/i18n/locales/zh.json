@@ -1228,5 +1228,15 @@
   "Force merge": "强制合并",
   "Evidence score": "证据得分",
   "Score {score}": "得分 {score}",
-  "Score = the evidence score of the layers, lowered by up to 10% when the structure is unlikely to be detected. Candidates are ordered by Score.": "得分 = 各层给出的证据得分；结构不易被检测到时最多降低 10%。候选按得分排序。"
+  "Score = the evidence score of the layers, lowered by up to 10% when the structure is unlikely to be detected. Candidates are ordered by Score.": "得分 = 各层给出的证据得分；结构不易被检测到时最多降低 10%。候选按得分排序。",
+  "Bit": "位",
+  "Bits": "位数",
+  "Density": "密度",
+  "Fingerprint": "指纹",
+  "Fingerprint files": "指纹文件",
+  "Fingerprints": "分子指纹",
+  "Meaning": "含义",
+  "On bits": "置位",
+  "Open a fingerprint to see its set bits (counted from 0).": "展开指纹查看其置位的位（从 0 起计）。",
+  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS、MACCS、Klekota-Roth 和 ECFP4（半径 2，2048 位），由 scikit-fingerprints 计算。"
 }

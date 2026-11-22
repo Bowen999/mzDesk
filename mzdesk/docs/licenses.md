@@ -34,6 +34,7 @@ The foot of every page reads **Based on**, then the names of what the page relie
 | MS2DeepScore | Similarity | Apache-2.0 | [GitHub](https://github.com/iomega/ms2deepscore) |
 | Spec2Vec | Similarity | | [GitHub](https://github.com/iomega/spec2vec) |
 | RDKit | Structure & Formats, Properties & Groups, Lipid Short Name, Platform, Separation, Non-MS Detection, Derivatization, Known Methods, EI MS Annotation | BSD-3-Clause | [GitHub](https://github.com/rdkit/rdkit) |
+| scikit-fingerprints | Properties & Groups (fingerprints) | MIT | [GitHub](https://github.com/scikit-fingerprints/scikit-fingerprints) |
 | IsoSpecPy | Mass Search, Theoretical, Calculator | BSD-2-Clause | [GitHub](https://github.com/MatteoLacki/IsoSpec) |
 | pyOpenMS | Fragment Pattern (reads mzML and mzXML) | BSD-3-Clause | [Project page](https://pyopenms.readthedocs.io) |
 | MassQL | Fragment Pattern | mzDesk runs its own code for the MS2 part of the query language. | |
