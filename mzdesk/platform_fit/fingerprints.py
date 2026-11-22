@@ -3,11 +3,11 @@ import numpy as np
 from rdkit import Chem
 
 # (key, title, one-line meaning of a bit)
-FINGERPRINTS = [
-    ("pubchem", "PubChem CACTVS", "Bit meaning: PubChem substructure key."),
+FINGERPRINTS = [  # shortest first
     ("maccs", "MACCS", "Bit meaning: MACCS key (166 keys; bit 0 is unused)."),
-    ("klekota_roth", "Klekota-Roth", "Bit meaning: SMARTS of the substructure."),
+    ("pubchem", "PubChem CACTVS", "Bit meaning: PubChem substructure key."),
     ("ecfp", "ECFP4", "Hashed circular environments (radius 2, 2048 bits); a bit has no fixed meaning."),
+    ("klekota_roth", "Klekota-Roth", "Bit meaning: SMARTS of the substructure."),
 ]
 
 
