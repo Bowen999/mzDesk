@@ -12,6 +12,6 @@ Give a compound. Get its formula, masses, physicochemical descriptors, functiona
 
 ### Fingerprints
 
-- Four binary fingerprints, computed with scikit-fingerprints: PubChem CACTVS (881 bits), MACCS (166 keys), Klekota-Roth (4860 bits) and ECFP4 (radius 2, 2048 bits).
+- Four binary fingerprints, computed with scikit-fingerprints: PubChem CACTVS (881 bits), MACCS (166 keys), Klekota-Roth (4860 bits) and Morgan/ECFP4 (radius 2, 2048 bits).
 - The summary shows the number of bits, how many are set (on) and the density. Open a fingerprint to list its set bits (counted from 0) with their meaning; ECFP bits are hashed and have no fixed meaning.
 - Two downloads: the set bits as CSV, and the full 0/1 strings.

@@ -6,7 +6,7 @@ from rdkit import Chem
 FINGERPRINTS = [  # shortest first
     ("maccs", "MACCS", "Bit meaning: MACCS key (166 keys; bit 0 is unused)."),
     ("pubchem", "PubChem CACTVS", "Bit meaning: PubChem substructure key."),
-    ("ecfp", "ECFP4", "Hashed circular environments (radius 2, 2048 bits); a bit has no fixed meaning."),
+    ("ecfp", "Morgan/ECFP4", "Hashed circular environments (radius 2, 2048 bits); a bit has no fixed meaning."),
     ("klekota_roth", "Klekota-Roth", "Bit meaning: SMARTS of the substructure."),
 ]
 
