@@ -7,6 +7,7 @@ SMILES 里的原子序号（atom map）是位标记，读回来后清零：
   FLAG_DB    1  默认 C=C 位置（名字没写位置）
   FLAG_FG    2  默认官能团位置（OH / oxo / OOH / COOH / 环氧）
   FLAG_SPLIT 4  按默认规则拆出来的链（名字只给了总量或没有顺序的链）
+  FLAG_SN    8  带链的甘油碳（sn-1、sn-2、……）；第 4 位起是 SN_LABELS 里的序号 + 1。画图时标 "sn-1" 之类，sn 位置是假设的（_sn_note 有说明）时再高亮
 
 支持的类：甘油磷脂（PC PE PS PG PI PA，含 lyso / ether）、DG TG MG（含 ether）、CL、Cer SM SPB Cer-Hex Cer-Hex2、
 FA FOH CAR FA-etn FA-amide、胆固醇型固醇酯（ST-oacyl，CE / SE）、FAHFA。
@@ -27,7 +28,17 @@ from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 from mzdesk.lipid_name_map import normalize
 
-FLAG_DB, FLAG_FG, FLAG_SPLIT = 1, 2, 4
+FLAG_DB, FLAG_FG, FLAG_SPLIT, FLAG_SN = 1, 2, 4, 8
+SN_SHIFT = 4
+SN_LABELS = ("sn-1", "sn-2", "sn-3", "sn-1'", "sn-2'")
+
+
+def _sn_atom(i, atom):
+    """带 sn 位置标记的甘油碳（SMILES 里的方括号原子）：i 是 SN_LABELS 的序号，atom 如 "CH2"、"C@@H"。"""
+    return "[%s:%d]" % (atom, FLAG_SN | ((i + 1) << SN_SHIFT))
+
+
+SN_ASSUMED_TEXTS = ("sn positions assumed", "sn order in the name is not used")      # _sn_note 的两种说明：画的 sn 位置不是名字给定的
 MAX_SUM_C, MAX_SUM_DB = 120, 30            # 拆总量的动态规划随 C、DB 变大而变慢；超过这个范围不画
 
 
@@ -51,6 +62,8 @@ class Illustration:
     db_atoms: list = field(default_factory=list)       # 默认 C=C 位置的原子
     fg_atoms: list = field(default_factory=list)       # 默认官能团位置的原子
     split_atoms: list = field(default_factory=list)    # 按默认规则拆出来的链的原子
+    sn_atoms: list = field(default_factory=list)       # 带链的甘油碳 [(原子序号, "sn-1"), ...]；非甘油类为空
+    sn_assumed: bool = False                           # sn 位置是假设的（_sn_note 有说明）：画图时高亮并进色标；否则只标字
     assumptions: list = field(default_factory=list)    # 简短英文，给页面的 Assumptions 用
     level: int = 0
     cls: str = ""
@@ -467,7 +480,8 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
         given = given[:n] if len(given) == n_all else None
     chs = _written_order(raw, chs, n, base, lyso, given) or sorted(chs, key=lambda c: (0 if c["ether"] else 1, c["DB"], c["C"]))        # 醚链在 sn-1；其余 DB 少的在前
     fr = [frag(c) for c in chs]
-    c2 = GLYCEROL_C2
+    sn1 = _sn_atom(0, "CH2")                                 # 甘油碳：sn-1 接第一条链；C2 的手性写法同 GLYCEROL_C2，溶血 / MG 的 C2 是游离 OH，不标
+    c2 = _sn_atom(1, "C@@H") if n >= 2 else GLYCEROL_C2
     if base in PL_HEAD:
         head = PL_VARIANT[(base, v)] if v else PL_HEAD[base]
         if nacyl:
@@ -479,7 +493,8 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
         tail3 = "O" + fr[2]
     else:
         tail3 = "O" + SN3_TAIL.get(v, "")
-    smi = ("O(%s)C%s(O)C%s" % (fr[0], c2, tail3)) if n == 1 else ("O(%s)C%s(O%s)C%s" % (fr[0], c2, fr[1], tail3))
+    sn3 = _sn_atom(2, "CH2") if base == "TG" else "C"
+    smi = ("O(%s)%s%s(O)C%s" % (fr[0], sn1, c2, tail3)) if n == 1 else ("O(%s)%s%s(O%s)%s%s" % (fr[0], sn1, c2, fr[1], sn3, tail3))
     if base == "PI":
         assump.append("Inositol drawn without stereochemistry")
     elif base == "PG":
@@ -514,13 +529,14 @@ def _cardiolipin(chs, sm, assump, raw=None, lyso=False):
         assump.append("Untyped O drawn as OH")
     fr = [chain_fragment("acyl", c, split) for c in chs]
     if lyso:                                                 # MLCL：第二个甘油的 sn-2' 位是游离 OH
-        smi = "O(%s)C[C@@H](O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O)CO%s" % tuple(fr)
+        smi = "O(%s)%s%s(O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O)%sO%s" % (fr[0], _sn_atom(0, "CH2"), _sn_atom(1, "C@@H"), fr[1], _sn_atom(3, "CH2"), fr[2])
         assump.append("Missing acyl position assumed at sn-2'")
         placed = _sn_assumed_text(chs, ("sn-1", "sn-2", "sn-1'"))
         drawn = [(c["C"], c["DB"]) for c in chs]
     else:
         # 两个外侧甘油都是 sn-1,2-二酰基-sn-甘油-3-磷酸（都是 R；第二个从磷酸端写，标记要翻过来）；中间的甘油不标构型
-        smi = "O(%s)C[C@@H](O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O%s)CO%s" % tuple(fr)
+        smi = "O(%s)%s%s(O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC%s(O%s)%sO%s" % (
+            fr[0], _sn_atom(0, "CH2"), _sn_atom(1, "C@@H"), fr[1], _sn_atom(4, "C@H"), fr[2], _sn_atom(3, "CH2"), fr[3])
         placed = _sn_assumed_text([chs[0], chs[1], chs[3], chs[2]], ("sn-1", "sn-2", "sn-1'", "sn-2'"))        # the SMILES writes the second glycerol from its C2 chain
         drawn = [(c["C"], c["DB"]) for c in chs]
     note = _sn_note(raw, drawn, _distinct(chs) > 1, placed)
@@ -832,9 +848,12 @@ def illustrate(name_or_result, raw=None):
     if mol is None:
         raise Unsupported("RDKit rejected the generated SMILES")
     flags = {FLAG_DB: [], FLAG_FG: [], FLAG_SPLIT: []}
+    sn_atoms = []
     for a in mol.GetAtoms():
         m = a.GetAtomMapNum()
         if m:
+            if m & FLAG_SN:
+                sn_atoms.append((a.GetIdx(), SN_LABELS[(m >> SN_SHIFT) - 1]))
             for bit in flags:
                 if m & bit:
                     flags[bit].append(a.GetIdx())
@@ -847,7 +866,8 @@ def illustrate(name_or_result, raw=None):
     if flags[FLAG_FG]:
         assumptions.insert(0, "Group positions assumed")
     return Illustration(mol=mol, smiles=Chem.MolToSmiles(mol), formula=CalcMolFormula(mol), db_atoms=flags[FLAG_DB], fg_atoms=flags[FLAG_FG],
-                        split_atoms=flags[FLAG_SPLIT], assumptions=_ordered(assumptions), level=r["level"], cls=r["class_full"])
+                        split_atoms=flags[FLAG_SPLIT], assumptions=_ordered(assumptions), level=r["level"], cls=r["class_full"],
+                        sn_atoms=sn_atoms, sn_assumed=any(a.startswith(SN_ASSUMED_TEXTS) for a in assumptions))
 
 
 def _ordered(items):

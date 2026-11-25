@@ -21,6 +21,7 @@ from mzdesk.api import verdicts
 from mzdesk.api.app import app
 from mzdesk.api.common import InputError
 from mzdesk.api.runners import RUNNERS
+from mzdesk.api.runners import lipid as lipid_page
 from mzdesk.api.runners.lipid import run_lipid_short_name
 from mzdesk.lipid import draw, structure as ls, texts
 from mzdesk.lipid_name_map import __version__ as NAME_MAP_VERSION, contract, lm, normalize, reasons
@@ -713,14 +714,14 @@ def test_the_key_lists_only_what_is_highlighted():
     def colours(name):
         svg = run(name)["structure"]["svg"].upper()
         return {key: ("#%02X%02X%02X" % tuple(int(255 * c) for c in colour)) in svg for key, colour, _ in draw.KEY}      # RDKit truncates to 8 bit
-    assert colours("PC 16:0/18:1") == {"db": True, "fg": False, "split": False}
-    assert colours("FA 20:4;OH") == {"db": True, "fg": True, "split": False}
-    assert colours("PC 34:1") == {"db": True, "fg": False, "split": True}
-    assert colours("PC 16:0_16:0") == {"db": False, "fg": False, "split": False}
+    assert colours("PC 16:0/18:1") == {"db": True, "fg": False, "split": False, "sn": False}
+    assert colours("FA 20:4;OH") == {"db": True, "fg": True, "split": False, "sn": False}
+    assert colours("PC 34:1") == {"db": True, "fg": False, "split": True, "sn": True}
+    assert colours("PC 16:0_16:0") == {"db": False, "fg": False, "split": False, "sn": False}
 
 
 def test_highlight_colours_are_theme_colours_not_warning_colours():
-    """Tints of blue / teal / violet; amber and coral stay for warnings and errors."""
+    """Tints of blue / teal / violet, and the magenta of the sn highlight (a hue none of the others use); amber and coral stay for warnings and errors."""
     import colorsys
     from mzdesk.shared import colors
 
@@ -732,9 +733,80 @@ def test_highlight_colours_are_theme_colours_not_warning_colours():
 
     theme = [hue(colors._rgb(c)) for c in (colors.DATA_BLUE, colors.DATA_TEAL, colors.DATA_VIOLET)]
     warn = [hue(colors._rgb(c)) for c in (colors.DATA_AMBER, colors.DATA_CORAL)]
-    for _, colour, _ in draw.KEY:
-        assert min(near(hue(colour), h) for h in theme) < 6, colour
+    for key, colour, _ in draw.KEY:
+        if key == "sn":
+            assert min(near(hue(colour), h) for h in theme) > 40, colour          # distinct from the C=C, group and split tints
+        else:
+            assert min(near(hue(colour), h) for h in theme) < 6, colour
         assert min(near(hue(colour), h) for h in warn) > 25, colour
+
+
+# ---------------------------------------------------------------- sn labels in the drawing
+SN_KEY = dict((k, label) for k, _, label in draw.KEY)["sn"]
+assert SN_KEY == "sn position assumed"
+# the legend text is drawn as paths (no browser font), so the legend is checked through its entries and its swatch colour
+SN_SWATCH = "#%02X%02X%02X" % tuple(int(255 * c) for c in draw.HL_SN)
+
+
+def _sn_label_paths(svg):
+    """The sn labels are drawn as paths (no browser font): their fill is the sn ink when assumed, the muted text colour otherwise.
+    Returns the number of text paths filled with the sn ink."""
+    return svg.upper().count("FILL='%s'" % draw.SN_INK.upper())
+
+
+@pytest.mark.parametrize("name", ["PC 18:2_18:0", "PC 34:1", "TG 16:0_18:1_18:2", "LPC 18:1", "LPC 0:0/18:1", "PC 18:1/O-16:0", "CL 18:2_18:2_18:1_18:0",
+                                  "MGDG 16:0_18:3", "DGTS 16:0_18:1", "PE-nacyl 16:0_18:1_18:1", "MG 18:1"])
+def test_assumed_sn_positions_are_labelled_highlighted_and_in_the_key(name):
+    ill, svg, assumptions, note = lipid_page.illustrate(normalize(name), name)
+    assert ill.sn_assumed and ill.sn_atoms, name
+    assert any(a.startswith(ls.SN_ASSUMED_TEXTS) for a in assumptions), assumptions
+    assert SN_KEY in [label for _, label in draw._entries(ill)]              # the legend entry
+    assert _sn_label_paths(svg) > 0                       # the "sn-1" ... text is drawn in the sn ink
+    assert SN_SWATCH in svg.upper()                       # the legend swatch and the highlight on the glycerol carbons
+    xml.dom.minidom.parseString(svg.encode())
+
+
+def test_sn_labels_name_the_positions_the_note_names():
+    labels = lambda name: [l for _, l in ls.illustrate(name).sn_atoms]
+    assert labels("PC 18:2_18:0") == ["sn-1", "sn-2"]
+    assert labels("LPC 18:1") == ["sn-1"] and labels("MG 18:1") == ["sn-1"]            # the free OH of a lyso lipid carries no chain
+    assert labels("TG 16:0_18:1_18:2") == ["sn-1", "sn-2", "sn-3"]
+    assert labels("MGDG 16:0_18:3") == ["sn-1", "sn-2"]
+    assert sorted(labels("CL 18:2_18:2_18:1_18:0")) == ["sn-1", "sn-1'", "sn-2", "sn-2'"]
+    assert labels("PE-nacyl 16:0_18:1_18:1") == ["sn-1", "sn-2"]                      # the N-acyl chain is on the head group
+
+
+@pytest.mark.parametrize("name", ["PC 18:1/16:0", "PC 16:0_16:0", "PE O-18:1_20:4", "TG 16:0/18:1/18:2", "CL 18:2_18:2_18:2_18:2"])
+def test_honoured_or_unambiguous_sn_positions_get_labels_only(name):
+    ill, svg, assumptions, note = lipid_page.illustrate(normalize(name), name)
+    assert ill.sn_atoms and not ill.sn_assumed, name
+    assert not any(a.startswith(ls.SN_ASSUMED_TEXTS) for a in assumptions), assumptions
+    assert SN_KEY not in [label for _, label in draw._entries(ill)]
+    assert _sn_label_paths(svg) == 0                       # plain text colour, no highlight, no legend swatch
+    assert SN_SWATCH not in svg.upper()
+    # labelled: the label paths are in the picture (the same name without the labels is shorter)
+    ill.sn_atoms = []
+    assert len(draw.illustration_svg(ill)) < len(svg) - 500
+
+
+@pytest.mark.parametrize("name", ["Cer d18:1/16:0", "SM d18:1/16:0", "FA 18:1", "CAR 16:0", "WE 16:0/18:1", "FAL 18:0", "CE 18:1", "FAHFA 16:0/18:1", "SPB 18:1;O2", "BMP 18:1_18:1"])
+def test_non_glycerol_classes_get_no_sn_labels(name):
+    ill, svg, assumptions, note = lipid_page.illustrate(normalize(name), name)
+    assert ill is not None, (name, note)
+    assert ill.sn_atoms == [] and not ill.sn_assumed
+    assert SN_KEY not in [label for _, label in draw._entries(ill)] and _sn_label_paths(svg) == 0 and SN_SWATCH not in svg.upper()
+
+
+def test_the_sn_highlight_does_not_hide_the_other_highlights():
+    ill, svg, *_ = lipid_page.illustrate(normalize("PC 34:1"), "PC 34:1")
+    up = svg.upper()
+    shown = [lab for _, lab in draw._entries(ill)]
+    assert shown == [label for key, _, label in draw.KEY if key != "fg"]              # C=C, split and sn each have their entry
+    for key, colour, _ in draw.KEY:
+        if key != "fg":
+            assert "#%02X%02X%02X" % tuple(int(255 * c) for c in colour) in up, key
+    sn_ids = {i for i, _ in ill.sn_atoms}
+    assert not sn_ids & (set(ill.db_atoms) | set(ill.fg_atoms) | set(ill.split_atoms))        # the glycerol carbons are never in a chain highlight
 
 
 def test_the_drawing_is_deterministic():

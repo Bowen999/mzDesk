@@ -2,6 +2,11 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.4 (2026-11-25)
+
+- [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): the structure drawing now labels the glycerol carbons sn-1, sn-2 (and sn-3). When the name uses "_" and the sn positions are assumed, these carbons are highlighted and the key reads "sn position assumed". When the name gives the order with "/", the labels are plain.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.3 (2026-11-25)
 
 - [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): 35 more lipid classes now get an illustrative structure (78 of 305), so their fragments can be explained: MGDG, DGDG, SQDG, GlcADG and their MG and ether forms; DGTS, DGTA, DGCC, LDGTS, LDGCC; PE-NMe, PE-NMe2, PEtOH, PMeOH; NAPE and LNAPE; PIP, PIP2, PIP3; BMP; MLCL; CerP, PE-Cer, IPC, MIPC, S1P; WE; FAL. When the name does not say which sugar, phosphate position or chain role, the drawing uses the common natural form and says so under Assumptions (for example "Hexose drawn as β-galactose (MGDG)").
