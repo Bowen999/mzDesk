@@ -35,19 +35,21 @@ _RETRY = "Please try again later."
 
 
 def _fasst_reason(error):
-    """A plain-language reason for one fastMASST error (a string or the nested {'error': ...} dicts of the HTTP helpers)."""
+    """A plain-language reason for one fastMASST error: a search result {'error': ..., 'server': host}, or a string or the nested
+    {'error': ...} dicts of the HTTP helpers. The host named is the one whose error is shown (the API host unless 'server' says)."""
+    host = g.host_of(g.FASST)
     while isinstance(error, dict) and "error" in error:
+        host = error.get("server") or host
         error = error["error"]
     detail = str(error).replace("__ERR__", "").strip()
     low = detail.lower()
-    host = g.FASST.split("//", 1)[-1].split("/", 1)[0]
     if any(s in low for s in _DNS_ERRORS):
-        return (f"The GNPS2 fastMASST server ({host}) cannot be reached: its address does not resolve. GNPS2 is probably down "
-                f"for maintenance or has moved the service. This is not caused by your spectrum or settings. {_RETRY}")
+        return (f"The GNPS2 fastMASST server ({host}) cannot be reached: its address does not resolve. If this computer is "
+                f"online, GNPS2 is probably down. This is not caused by your spectrum or settings. {_RETRY}")
     for code, what in (("502", "is down or restarting"), ("503", "is temporarily unavailable, probably for maintenance"),
                        ("504", "did not answer in time"), ("500", "reported an internal error")):
         if f"http error {code}" in low:
-            return f"The GNPS2 fastMASST server {what} (HTTP {code}). This is a problem on the GNPS2 side. {_RETRY}"
+            return f"The GNPS2 fastMASST server ({host}) {what} (HTTP {code}). This is a problem on the GNPS2 side. {_RETRY}"
     if low.startswith("timeout after"):
         return f"GNPS2 fastMASST accepted the search but did not finish it in time ({detail}). The server may be busy. {_RETRY}"
     if any(s in low for s in _UNREACHABLE):
@@ -299,8 +301,8 @@ def run_fastmasst(inputs):
         searches = [(k, result[k]) for k, _ in g.resolve_libraries(library)]
         failures = [(k, r) for k, r in searches if "error" in r]
         if len(failures) == len(searches):
-            raise EngineError(_fasst_failure_message([r["error"] for _, r in failures]))
-        warnings.extend(f"{key}: search failed. {_fasst_reason(r['error'])} Results are incomplete." for key, r in failures)
+            raise EngineError(_fasst_failure_message([r for _, r in failures]))
+        warnings.extend(f"{key}: search failed. {_fasst_reason(r)} Results are incomplete." for key, r in failures)
         overview = [[key.replace("masst_", ""), _text(r.get("n_matches")), _text(r.get("n_before_filter")),
                      fmt(r.get("max_cosine"), 3), _text(r.get("task_id"))] for key, r in searches]
         library_result = result.get("masst_library") or {}

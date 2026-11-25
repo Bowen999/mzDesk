@@ -335,7 +335,7 @@ def test_fastmasst_failures_are_not_zero_hits(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("error, expected", [
-    ({"error": "<urlopen error [Errno -2] Name or service not known>"}, "maintenance or has moved"),
+    ({"error": "<urlopen error [Errno -2] Name or service not known>"}, "If this computer is online, GNPS2 is probably down"),
     ({"error": "__ERR__ <urlopen error [Errno 8] nodename nor servname provided, or not known>"}, "does not resolve"),
     ({"error": "HTTP Error 503: Service Unavailable"}, "probably for maintenance (HTTP 503)"),
     ({"error": "HTTP Error 502: Bad Gateway"}, "down or restarting (HTTP 502)"),

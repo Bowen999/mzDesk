@@ -123,7 +123,10 @@ ReDU 覆盖率是主要限制: 很多数据集 (尤其 2025-2026 新上传的 MS
 import argparse, ast, collections, csv, gzip, hashlib, io, json, os, re, time, sys, urllib.error, urllib.parse, urllib.request
 
 UA = {"User-Agent": "Mozilla/5.0 (compound-db-check; research)"}
-FASST = "https://api.fasst.gnps2.org"
+FASST = "https://api.fasst.gnps2.org"            # asynchronous API: submit, then poll for the result
+# The synchronous search behind the fastMASST web page. Used when the API host fails: on 2026-11-25 api.fasst.gnps2.org stopped
+# resolving (NXDOMAIN) while this one kept working, with the same hit fields.
+FASST_SYNC = "https://fasst.gnps2.org/search"
 USI_JSON = "https://metabolomics-usi.gnps2.org/json/?usi1="
 REDU_URL = "https://redu.gnps2.org/dump"  # Pan-ReDU 全表 (逐文件元数据, 约 1.7 GB, 每日更新)
 # Pan-ReDU metadata is not shipped with mzDesk (no redistribution licence): it is downloaded on first use
@@ -166,6 +169,20 @@ def post_json(url, payload, timeout=60):
             return json.loads(r.read().decode())
     except Exception as e:
         return {"error": str(e)}
+
+
+def post_form(url, fields, timeout=60):
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(),
+                                 headers={**UA, "Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def host_of(url):
+    return url.split("//", 1)[-1].split("/", 1)[0]
 
 
 # ---------- fastMASST ----------
@@ -212,13 +229,15 @@ def summarise_raw(raw, library, min_peaks, tid):
 def fasst_search(peaks, precursor, library, cosine=0.7, min_peaks=3, pm_tol=0.05, frag_tol=0.05,
                  max_wait_s=600, poll_s=8, return_raw=False, max_poll_errors=3):
     """返回汇总 dict (字段与旧版相同). return_raw=True 时返回 (汇总 dict, info),
-    info = {"task_id", "raw" (API 原始命中列表, 失败时 None), "elapsed_s", "n_poll_errors"}.
+    info = {"task_id", "raw" (API 原始命中列表, 失败时 None), "elapsed_s", "n_poll_errors", "server" (回答检索的主机)}.
     轮询不快于 8 s; 状态/结果请求网络瞬断时最多连续容忍 max_poll_errors 次.
     max_wait_s 是提交后等结果的截止时间 (time.monotonic, 请求本身的耗时也算在内); 最后一次请求可能越过截止时间, 所以总等待至多是
-    max_wait_s 加一次请求的时间."""
+    max_wait_s 加一次请求的时间.
+    API 主机 (FASST) 提交失败时, 同一检索改走网页用的同步接口 (FASST_SYNC), 最多等 max_wait_s; 这时没有 task_id.
+    两处都失败时, 错误是同步接口的, "server" 指明是哪台主机, "api_error" 保留 API 主机的错误."""
     poll_s = max(poll_s, 8)
     t0 = time.monotonic()
-    info = {"task_id": None, "raw": None, "elapsed_s": None, "n_poll_errors": 0}
+    info = {"task_id": None, "raw": None, "elapsed_s": None, "n_poll_errors": 0, "server": host_of(FASST)}
 
     def done(out):
         info["elapsed_s"] = round(time.monotonic() - t0, 1)
@@ -226,11 +245,18 @@ def fasst_search(peaks, precursor, library, cosine=0.7, min_peaks=3, pm_tol=0.05
 
     qs = json.dumps({"peaks": [[float(m), float(i)] for m, i in peaks],
                      "precursor_mz": float(precursor)})
-    r = post_json(f"{FASST}/search", {"library": library, "query_spectrum": qs, "analog": "No",
-                                      "pm_tolerance": pm_tol, "fragment_tolerance": frag_tol,
-                                      "cosine_threshold": cosine})
+    params = {"library": library, "query_spectrum": qs, "analog": "No",
+              "pm_tolerance": pm_tol, "fragment_tolerance": frag_tol, "cosine_threshold": cosine}
+    r = post_json(f"{FASST}/search", params)
     if "id" not in r:
-        return done({"error": r})
+        info["server"] = host_of(FASST_SYNC)
+        why = r.get("error", r) if isinstance(r, dict) else r
+        print(f"  {host_of(FASST)} 提交失败 ({str(why)[:120]}); 改用 {host_of(FASST_SYNC)} 同步检索 ...")
+        res = post_form(FASST_SYNC, params, timeout=max_wait_s)
+        if isinstance(res, dict) and isinstance(res.get("results"), list):
+            info["raw"] = res["results"]
+            return done(summarise_raw(res["results"], library, min_peaks, None))
+        return done({"error": res, "server": host_of(FASST_SYNC), "api_error": r})
     tid = r["id"]
     info["task_id"] = tid
     submitted = time.monotonic()
@@ -1092,7 +1118,7 @@ def run_query(spec, out_json, ctx, new_mode=True):
         results[key] = r
         raw_by_key[key] = (lib, info["raw"])
         run_info[key] = {"library": lib, "task_id": info["task_id"], "elapsed_s": info["elapsed_s"],
-                         "n_poll_errors": info["n_poll_errors"],
+                         "n_poll_errors": info["n_poll_errors"], "server": info.get("server"),
                          "n_datasets": len({x.get("Dataset") for x in info["raw"] or []
                                             if (x.get("Matching Peaks") or 0) >= o["min_peaks"]})}
     print_summary(name, results)

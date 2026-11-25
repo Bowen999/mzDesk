@@ -2,6 +2,11 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.5 (2026-11-25)
+
+- [Spectrum in Which Set](/docs/gnps_fastmasst): when the GNPS2 fastMASST API address (api.fasst.gnps2.org) fails, mzDesk now runs the same search on the address the fastMASST web page uses (fasst.gnps2.org). Since 2026-11-25 the API address no longer resolves, so searches failed although the web page worked. These searches have no task ID. The run information says which address answered.
+- If both addresses fail, the error names fasst.gnps2.org, the address tried last. It no longer says GNPS2 is down for maintenance when only the API address is gone.
+
 ## v1.2.4 (2026-11-25)
 
 - [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): the structure drawing now labels the glycerol carbons sn-1, sn-2 (and sn-3). When the name uses "_" and the sn positions are assumed, these carbons are highlighted and the key reads "sn position assumed". When the name gives the order with "/", the labels are plain.
