@@ -2,6 +2,13 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.3 (2026-11-25)
+
+- [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): 35 more lipid classes now get an illustrative structure (78 of 305), so their fragments can be explained: MGDG, DGDG, SQDG, GlcADG and their MG and ether forms; DGTS, DGTA, DGCC, LDGTS, LDGCC; PE-NMe, PE-NMe2, PEtOH, PMeOH; NAPE and LNAPE; PIP, PIP2, PIP3; BMP; MLCL; CerP, PE-Cer, IPC, MIPC, S1P; WE; FAL. When the name does not say which sugar, phosphate position or chain role, the drawing uses the common natural form and says so under Assumptions (for example "Hexose drawn as β-galactose (MGDG)").
+- sn positions: when the name uses "_" (sn unknown), the Assumptions now say where each chain was put, for example "sn positions assumed: sn-1 18:0, sn-2 18:2", and the Assumptions are shown open. In Lipid Fragment Explanation the answer line names them too.
+- A name with "/" (sn known), such as `PC 18:1/16:0`, is now drawn in that order, and the LIPID MAPS card shows a new **Structural species** row that keeps the "/" (`PC 18:2/18:2` stays `PC 18:2/18:2`). LIPID+ levels and Molecular species still have no sn positions, as before.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.2 (2026-11-25)
 
 - [Spectrum in Which Set](/docs/gnps_fastmasst): when the GNPS2 fastMASST server is down or busy, the error now says so in plain words (address does not resolve, HTTP 502/503/504, timeout, no answer), once, with "Please try again later." It no longer shows the raw network error for each library.

@@ -1238,5 +1238,9 @@
   "Meaning": "Signification",
   "On bits": "Bits actifs",
   "Open a fingerprint to see its set bits (counted from 0).": "Ouvrez une empreinte pour voir ses bits actifs (numérotés dès 0).",
-  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS, MACCS, Klekota-Roth et ECFP4 (rayon 2, 2048 bits), calculés avec scikit-fingerprints."
+  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS, MACCS, Klekota-Roth et ECFP4 (rayon 2, 2048 bits), calculés avec scikit-fingerprints.",
+  "Chains with sn positions": "Chaînes avec positions sn",
+  "Species and Molecular species have no sn positions.": "Species et Molecular species n'incluent pas de positions sn.",
+  "Structural species": "Structural species",
+  "Structural species has them: it appears when the name gives the sn order with /.": "Structural species les inclut : elle apparaît quand le nom donne l'ordre sn avec /."
 }

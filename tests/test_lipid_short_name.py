@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from rdkit import Chem
-from rdkit.Chem import rdCIPLabeler
+from rdkit.Chem import AllChem, rdCIPLabeler
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 from mzdesk import spec
@@ -99,10 +99,10 @@ def test_every_reason_code_and_flag_has_a_sentence():
 
 
 @pytest.mark.parametrize("name, plus, maps", [
-    ("PC 16:0/18:1", {"L1": "PC 34:1", "L2": "PC 18:1_16:0", "L3": "PC 18:1_16:0"}, {"Species": "PC 34:1", "Molecular species": "PC 16:0_18:1"}),
+    ("PC 16:0/18:1", {"L1": "PC 34:1", "L2": "PC 18:1_16:0", "L3": "PC 18:1_16:0"}, {"Species": "PC 34:1", "Molecular species": "PC 16:0_18:1", "Structural species": "PC 16:0/18:1"}),
     ("PC 34:1", {"L1": "PC 34:1"}, {"Species": "PC 34:1"}),
     ("LPC 18:1", {"L1": "PC-lyso 18:1", "L2": "PC-lyso 18:1", "L3": "PC-lyso 18:1"}, {"Species": "LPC 18:1", "Molecular species": "LPC 18:1"}),
-    ("PE P-18:0/20:4", {"L1": "PE-ether 38:5", "L2": "PE-ether 20:4_18:1", "L3": "PE-ether 20:4_O-18:1;P"}, {"Species": "PE O-38:5", "Molecular species": "PE P-18:0_20:4"}),
+    ("PE P-18:0/20:4", {"L1": "PE-ether 38:5", "L2": "PE-ether 20:4_18:1", "L3": "PE-ether 20:4_O-18:1;P"}, {"Species": "PE O-38:5", "Molecular species": "PE P-18:0_20:4", "Structural species": "PE P-18:0/20:4"}),
     ("Cer(d18:1/24:0)", {"L1": "Cer 42:1;O2", "L2": "Cer 24:0_18:1;(O2)", "L3": "Cer 24:0_18:1;OH2"}, {"Species": "Cer 42:1;O2", "Molecular species": "Cer 18:1;O2/24:0"}),
     ("Cer 24:0_18:1;OH2", {"L1": "Cer 42:1;O2", "L2": "Cer 24:0_18:1;(O2)", "L3": "Cer 24:0_18:1;OH2"}, {"Species": "Cer 42:1;O2", "Molecular species": "Cer 18:1;O2/24:0"}),
     ("SM 34:1;O2", {"L1": "SM 34:1;O2"}, {"Species": "SM 34:1;O2"}),
@@ -135,7 +135,7 @@ def test_runner_blocks_match_the_spec():
 
 
 def test_names_without_a_drawing_say_so_in_one_line():
-    for name in ("ST 27:1;O", "ST 24:1;O4;Phe", "BMP 18:1_18:1", "TG-oacyl 16:0;OH_16:0_16:0_16:0"):
+    for name in ("ST 27:1;O", "ST 24:1;O4;Phe", "HBMP 16:0_16:0_18:1","TG-oacyl 16:0;OH_16:0_16:0_16:0"):
         o = run(name)
         assert "structure" not in o, name
         assert o["no_structure"]["items"] == ["No illustrative structure for this lipid class."], name
@@ -490,7 +490,7 @@ def test_guessed_parts_are_flagged():
     assert exact.assumptions == []                             # the C=C guess is in the key under the drawing; the sn order is the name's
     total = ls.illustrate("PC 34:1")                           # only the sum: the chains are a default split
     assert len(total.split_atoms) == 34 and atoms_symbols(total, total.split_atoms) == ["C"]      # every chain carbon, nothing of the head group
-    assert total.assumptions == ["sn positions assumed"]       # the split is in the key too
+    assert total.assumptions == ["sn positions assumed: sn-1 16:0, sn-2 18:1"]       # the split is in the key too
     hete = ls.illustrate("FA 20:4;OH")
     assert atoms_symbols(hete, hete.fg_atoms) == ["C", "O"] and len(hete.db_atoms) == 8
     assert hete.assumptions == ["Group positions assumed"]
@@ -510,7 +510,7 @@ def test_plasmalogen_vinyl_ether_is_not_a_guess():
     ill = ls.illustrate("PE P-18:0/20:4")
     assert len(ill.db_atoms) == 8                              # the four C=C of 20:4 only; the vinyl C=C of P-18:0 is given by the name
     assert ill.mol.HasSubstructMatch(Chem.MolFromSmarts("[CH2]O[CH]=[CH][CH2]"))
-    assert "Ether chain drawn as O-alkyl" not in ill.assumptions and "sn positions assumed" not in ill.assumptions
+    assert "Ether chain drawn as O-alkyl" not in ill.assumptions and not sn_notes(ill.assumptions)
 
 
 def test_a_sum_level_plasmalogen_is_drawn_as_a_vinyl_ether():
@@ -533,35 +533,137 @@ def test_ether_class_without_linkage_says_it_is_drawn_as_o_alkyl():
     assert "Ether chain drawn as O-alkyl" not in ls.illustrate("PC O-16:0/18:1").assumptions
 
 
+def sn_notes(assumptions):
+    return [a for a in assumptions if a.startswith("sn ")]
+
+
 def test_sn_note_only_when_the_chains_differ():
-    assert "sn positions assumed" not in ls.illustrate("PC 16:0_16:0").assumptions
-    assert "sn positions assumed" in ls.illustrate("PC 16:0_18:1").assumptions
-    assert "sn positions assumed" in ls.illustrate("LPC 18:1").assumptions
+    assert not sn_notes(ls.illustrate("PC 16:0_16:0").assumptions)
+    assert sn_notes(ls.illustrate("PC 16:0_18:1").assumptions) == ["sn positions assumed: sn-1 16:0, sn-2 18:1"]
+    assert sn_notes(ls.illustrate("LPC 18:1").assumptions) == ["sn positions assumed: sn-1 18:1"]
+
+
+@pytest.mark.parametrize("name, note", [
+    ("PC 18:2_18:0", "sn positions assumed: sn-1 18:0, sn-2 18:2"),          # fewer C=C first: which chain is where is said in words
+    ("PC 18:0_18:2", "sn positions assumed: sn-1 18:0, sn-2 18:2"),
+    ("PC 34:1", "sn positions assumed: sn-1 16:0, sn-2 18:1"),
+    ("TG 18:2_16:0_18:1", "sn positions assumed: sn-1 16:0, sn-2 18:1, sn-3 18:2"),
+    ("DG 18:1_16:0", "sn positions assumed: sn-1 16:0, sn-2 18:1"),
+    ("TG O-16:0_18:2_18:1", "sn positions assumed: sn-1 O-16:0, sn-2 18:1, sn-3 18:2"),
+    ("CL 16:0_18:1_18:1_18:1", "sn positions assumed: sn-1 18:1, sn-2 18:1, sn-1' 16:0, sn-2' 18:1"),
+])
+def test_the_sn_assumption_says_which_chain_is_where(name, note):
+    assert sn_notes(ls.illustrate(name).assumptions) == [note]
+    assert note in run(name)["assumptions"]["items"]
 
 
 @pytest.mark.parametrize("name, note", [
     ("PC 16:0/18:1", None),                      # the name gives sn-1 / sn-2 and the drawing has them that way: nothing to say
-    ("PC 18:1/16:0", "sn order in the name is not used"),
-    ("PC(18:1/16:0)", "sn order in the name is not used"),
-    ("PC 16:0_18:1", "sn positions assumed"),    # no order in the name
-    ("PC 34:1", "sn positions assumed"),
+    ("PC 18:1/16:0", None),                      # a given order is drawn as written (sn-1 18:1, sn-2 16:0)
+    ("PC(18:1/16:0)", None),
+    ("PC 16:0_18:1", "sn positions assumed: sn-1 16:0, sn-2 18:1"),    # no order in the name
+    ("PC 34:1", "sn positions assumed: sn-1 16:0, sn-2 18:1"),
     ("TG 16:0/18:1/18:2", None),
-    ("TG 18:1/16:0/18:1", "sn order in the name is not used"),
+    ("TG 18:1/16:0/18:1", None),
+    ("TG 18:2/16:0/18:1", None),
     ("DG 16:0/18:1/0:0", None),
-    ("DG 18:1/16:0/0:0", "sn order in the name is not used"),
+    ("DG 18:1/16:0/0:0", "sn order in the name is not used"),      # a 0:0 placeholder: the order is not used
     ("LPC 18:1/0:0", None),
     ("LPC 0:0/18:1", "sn order in the name is not used"),
     ("MG 0:0/18:1/0:0", "sn order in the name is not used"),
     ("PC 16:0/16:0", None),
     ("PC O-16:0/18:1", None),
     ("PC 18:1/O-16:0", "sn order in the name is not used"),      # the ether chain is always drawn at sn-1
+    ("PE P-18:0/20:4", None),
+    ("PE 20:4/P-18:0", "sn order in the name is not used"),
     ("CL 18:2_18:2_18:2_18:2", None),
-    ("CL 16:0_18:1_18:1_18:1", "sn positions assumed"),
+    ("CL 16:0_18:1_18:1_18:1", "sn positions assumed: sn-1 18:1, sn-2 18:1, sn-1' 16:0, sn-2' 18:1"),
 ])
 def test_sn_order_given_by_a_slash_is_reported_as_used_or_not(name, note):
-    notes = [a for a in ls.illustrate(name).assumptions if a.startswith("sn ")]
+    notes = sn_notes(ls.illustrate(name).assumptions)
     assert notes == ([note] if note else []), name
-    assert [a for a in run(name)["assumptions"]["items"] if a.startswith("sn ")] == notes          # the page passes the typed text on
+    assert sn_notes(run(name)["assumptions"]["items"]) == notes          # the page passes the typed text on
+
+
+def sn_chain_lengths(smiles):
+    """(C of the acyl on the glycerol C2, C of the acyl on a glycerol CH2) of a glycerolipid drawing: sn-2 and the sn-1 / sn-3 side."""
+    mol = Chem.MolFromSmiles(smiles)
+    acyl_c = lambda carbonyl, o: sum(1 for i in Chem.GetMolFrags(Chem.FragmentOnBonds(mol, [mol.GetBondBetweenAtoms(carbonyl, o).GetIdx()], addDummies=False), asMols=False)
+                                     if carbonyl in i for a in i if mol.GetAtomWithIdx(a).GetSymbol() == "C")
+    out = {}
+    for pat, tag in (("[CX3](=O)O[CH1](CO)CO", "sn2"), ("[CX3](=O)O[CH2][CH1](O)CO", "sn1")):
+        m = mol.GetSubstructMatches(Chem.MolFromSmarts(pat))
+        out[tag] = sorted(acyl_c(x[0], x[2]) for x in m)
+    return out
+
+
+def test_a_given_slash_order_is_the_drawn_order():
+    """PC 18:1/16:0 = 18:1 at sn-1, 16:0 at sn-2: the mirror of PC 16:0/18:1, not the default sort."""
+    a, b = ls.illustrate("PC 18:1/16:0"), ls.illustrate("PC 16:0/18:1")
+    assert a.smiles != b.smiles and a.formula == b.formula
+    assert sn_chain_lengths(a.smiles) == {"sn2": [16], "sn1": [18]}
+    assert sn_chain_lengths(b.smiles) == {"sn2": [18], "sn1": [16]}
+    assert sn_notes(a.assumptions) == [] == sn_notes(b.assumptions)
+    assert ls.illustrate("PC 18:1_16:0").smiles == b.smiles           # an underscore name has no order: the default sort
+    assert ls.illustrate("PC(18:1/16:0)").smiles == a.smiles
+    t = ls.illustrate("TG 18:2/16:0/18:1")                              # sn-1 18:2, sn-2 16:0, sn-3 18:1
+    assert sn_chain_lengths(t.smiles)["sn2"] == [16] and t.smiles != ls.illustrate("TG 18:1/16:0/18:2").smiles
+    assert ls.illustrate("DG 18:1/16:0").smiles != ls.illustrate("DG 16:0/18:1").smiles and sn_notes(ls.illustrate("DG 18:1/16:0").assumptions) == []
+    pe = ls.illustrate("PE 20:4/18:0")
+    assert sn_chain_lengths(pe.smiles) == {"sn2": [18], "sn1": [20]}
+
+
+def test_a_given_order_that_breaks_the_ether_rule_or_has_a_placeholder_keeps_the_default_drawing():
+    assert ls.illustrate("PC 18:1/O-16:0").smiles == ls.illustrate("PC O-16:0/18:1").smiles
+    assert ls.illustrate("DG 18:1/16:0/0:0").smiles == ls.illustrate("DG 16:0_18:1").smiles
+    assert ls.illustrate("LPC 0:0/18:1").smiles == ls.illustrate("LPC 18:1").smiles
+    assert ls.illustrate("PC O-16:0/18:1").smiles != ls.illustrate("PC O-16:0/18:1;OH").smiles            # the ether name still draws
+
+
+def test_ether_name_with_a_slash_draws_the_ether_chain_at_sn1():
+    ill = ls.illustrate("PC O-16:0/18:1")
+    assert ill.mol.HasSubstructMatch(Chem.MolFromSmarts("[CH3]CCCCCCCCCCCCCC[CH2]O[CH2][CH](OC(=O)C)[CH2]OP"))         # O-C16 on sn-1, the acyl on sn-2, the head group on sn-3
+    assert sn_notes(ill.assumptions) == []
+
+
+# ---------------------------------------------------------------- the LIPID MAPS "Structural species" (the name's sn order, kept)
+def structural(name):
+    return run(name)["lipid_maps"]["values"].get("Structural species")
+
+
+@pytest.mark.parametrize("name, want", [
+    ("PC 18:2/18:2", "PC 18:2/18:2"),             # the slash is kept even when the chains are the same
+    ("PC 16:0/18:1", "PC 16:0/18:1"),
+    ("PC 18:1/16:0", "PC 18:1/16:0"),             # the order as written, not the LIPID MAPS sort (PC 16:0_18:1)
+    ("PC(18:1/16:0)", "PC 18:1/16:0"),
+    ("TG 18:2/16:0/18:1", "TG 18:2/16:0/18:1"),
+    ("DG 18:1/16:0", "DG 18:1/16:0"),
+    ("PC O-16:0/18:1", "PC O-16:0/18:1"),
+    ("PE P-18:0/20:4", "PE P-18:0/20:4"),
+    ("PC 18:2_18:0", None),                       # an underscore: no sn positions given
+    ("PC 36:2", None), ("PC 18:2_18:2", None),
+    ("LPC 0:0/18:1", None), ("LPC 18:1/0:0", None), ("DG 16:0/18:1/0:0", None), ("MG 0:0/18:1/0:0", None),     # placeholders
+    ("PC 18:1/O-16:0", None),                     # the ether chain cannot be at sn-2: no row that the drawing does not follow
+    ("Cer(d18:1/24:0)", None), ("SE 27:1/18:1", None), ("CL 18:2/18:2/18:2/18:2", None),
+])
+def test_structural_species_keeps_the_sn_order_of_the_name(name, want):
+    assert structural(name) == want, name
+    assert "Structural species" not in {k for k, v in run(name)["lipid_plus"]["values"].items()}
+
+
+def test_structural_species_is_added_and_the_other_names_do_not_change():
+    v = run("PC 18:2/18:2")["lipid_maps"]["values"]
+    assert v == {"Species": "PC 36:4", "Molecular species": "PC 18:2_18:2", "Structural species": "PC 18:2/18:2"}
+    assert run("PC 18:1/16:0")["lipid_maps"]["values"]["Molecular species"] == "PC 16:0_18:1"      # LIPID MAPS molecular species: sorted, no sn
+    assert run("PC 18:1/16:0")["lipid_plus"]["values"]["L2"] == normalize("PC 18:1/16:0")["L2"]
+
+
+def test_the_structural_species_card_is_optional_in_the_spec():
+    card = next(b for b in next(m for m in spec.MODULES if m["id"] == "lipid_short_name")["outputs"] if b.get("id") == "lipid_maps")
+    item = next(i for i in card["items"] if i["label"] == "Structural species")
+    assert item["optional"] is True and not any(i.get("optional") for i in card["items"] if i is not item)
+    text = " ".join(card["help"])
+    assert "no sn positions" in text and "Structural species has them" in text
 
 
 def test_pg_head_group_glycerol_has_no_stereochemistry():
@@ -643,3 +745,343 @@ def test_the_page_icon_exists():
     icons = (HERE.parent / "web/src/assets/icons.svg").read_text(encoding="utf-8")
     assert 'id="lipid_short_name"' in icons
     assert '"lipid_short_name"' in (HERE.parent / "web/src/components/Icon.tsx").read_text(encoding="utf-8")
+
+
+# ================================================================ classes added later (35): glycoglycerolipids, betaine lipids, head-group variants,
+# phosphosphingolipids, wax ester, fatty aldehyde. Formulas: LIPID MAPS where it has the compound, otherwise component arithmetic
+# (glycerol + fatty acids + head components - water), never the class constants of structure.py.
+LM_REFERENCE = json.loads((HERE / "fixtures/lipid/lipidmaps_reference_structures.json").read_text(encoding="utf-8"))
+MGDG_NOTE, DGDG_NOTE, GLCA_NOTE = "Hexose drawn as β-galactose (MGDG)", "Dihexose drawn as Gal(α1→6)Gal (DGDG)", "Hexuronic acid drawn as α-glucuronic acid"
+BETAINE_NOTE, INOSITOL_NOTE = "Head-group stereocentre drawn without stereochemistry", "Inositol drawn without stereochemistry"
+BMP_NOTE = "BMP drawn as S,S 2,2'-diacyl; acyl positions assumed"
+# class_full: (species 1, formula 1, species 2, formula 2, notes that must be among the assumptions)
+ADDED_CLASSES = {
+    "DG-Hex": ("MGDG 16:0/18:1", "C43H80O10", "MGDG 18:2_18:2", "C45H78O10", [MGDG_NOTE]),
+    "DG-Hex-ether": ("MGDG O-16:0_18:1", "C43H82O9", "MGDG O-18:2_18:2", "C45H80O9", [MGDG_NOTE]),
+    "DG-Hex2": ("DGDG 16:0_18:1", "C49H90O15", "DGDG 18:2_18:2", "C51H88O15", [DGDG_NOTE]),
+    "DG-Hex2-ether": ("DGDG O-16:0/18:1", "C49H92O14", "DGDG O-18:2_18:2", "C51H90O14", [DGDG_NOTE]),
+    "DG-HexA": ("GlcADG 16:0_18:2", "C43H76O11", "GlcADG 18:1_18:1", "C45H80O11", [GLCA_NOTE]),
+    "DG-sq": ("SQDG 16:0_18:1", "C43H80O12S", "SQDG 18:2_18:2", "C45H78O12S", []),
+    "MG-Hex": ("MGMG 16:0", "C25H48O9", "MGMG 18:2", "C27H48O9", [MGDG_NOTE]),
+    "MG-Hex2": ("DGMG 16:0", "C31H58O14", "DGMG 18:2", "C33H58O14", [DGDG_NOTE]),
+    "MG-sq": ("SQMG 16:0", "C25H48O11S", "SQMG 18:2", "C27H48O11S", []),
+    "MG-sq-ether": ("SQMG O-16:0", "C25H50O10S", "SQMG O-18:2", "C27H50O10S", []),
+    "DGTS": ("DGTS 16:0_18:1", "C44H83NO7", "DGTS 18:2_18:2", "C46H81NO7", [BETAINE_NOTE]),
+    "DGTA": ("DGTA 16:0_18:1", "C44H83NO7", "DGTA 18:2_18:2", "C46H81NO7", [BETAINE_NOTE]),
+    "DGCC": ("DGCC 16:0_16:0", "C42H81NO8", "DGCC 16:0_18:1", "C44H83NO8", [BETAINE_NOTE]),
+    "DGTS-lyso": ("LDGTS 16:0", "C26H51NO6", "LDGTS 18:2", "C28H51NO6", [BETAINE_NOTE]),
+    "DGCC-lyso": ("LDGCC 16:0", "C26H51NO7", "LDGCC 18:2", "C28H51NO7", [BETAINE_NOTE]),
+    "PE-me": ("PE-NMe 16:0_18:1", "C40H78NO8P", "PE-NMe 18:2_18:2", "C42H76NO8P", []),
+    "PE-me2": ("PE-NMe2 16:0_18:1", "C41H80NO8P", "PE-NMe2 18:2_18:2", "C43H78NO8P", []),
+    "PA-OEt": ("PEtOH 16:0_18:1", "C39H75O8P", "PEtOH 18:2_18:2", "C41H73O8P", []),
+    "PA-OMe": ("PMeOH 16:0_18:1", "C38H73O8P", "PMeOH 18:2_18:2", "C40H71O8P", []),
+    "PE-nacyl": ("NAPE 16:0_18:1_16:0", "C55H106NO9P", "NAPE 18:2_18:2_18:2", "C59H104NO9P", ["N-acyl chain taken as the last chain in the name"]),
+    "PE-nacyl-lyso": ("LNAPE 16:0_18:1", "C39H76NO8P", "LNAPE 18:2_16:0", "C39H74NO8P", ["N-acyl chain taken as the last chain in the name"]),
+    "PE-ether-nacyl": ("NAPE O-16:0_18:1_16:0", "C55H108NO8P", "NAPE O-18:2_18:2_18:2", "C59H106NO8P", ["N-acyl chain taken as the last chain in the name"]),
+    "PE-ether-nacyl-lyso": ("LNAPE O-16:0_16:0", "C37H76NO7P", "LNAPE O-18:1_16:0", "C39H78NO7P", ["N-acyl chain taken as the last chain in the name"]),
+    "PI-phos": ("PIP 16:0_18:1", "C43H82O16P2", "PIP 18:2_18:2", "C45H80O16P2", ["Phosphate position assumed: 4-", INOSITOL_NOTE]),
+    "PI-phos2": ("PIP2 16:0_18:1", "C43H83O19P3", "PIP2 18:2_18:2", "C45H81O19P3", ["Phosphate positions assumed: 4,5-", INOSITOL_NOTE]),
+    "PI-phos3": ("PIP3 16:0_18:1", "C43H84O22P4", "PIP3 18:2_18:2", "C45H82O22P4", ["Phosphate positions assumed: 3,4,5-", INOSITOL_NOTE]),
+    "BMP": ("BMP 18:1_18:1", "C42H79O10P", "BMP 16:0_18:1", "C40H77O10P", [BMP_NOTE]),
+    "CL-lyso": ("MLCL 16:0_18:1_18:1", "C61H116O16P2", "MLCL 18:2_18:2_16:0", "C61H112O16P2", ["Missing acyl position assumed at sn-2'"]),
+    "Cer-phos": ("CerP d18:1/16:0", "C34H68NO6P", "CerP d18:1/24:1", "C42H82NO6P", []),
+    "Cer-phos-etn": ("CerPE d18:1/16:0", "C36H73N2O6P", "CerPE d18:1/24:1", "C44H87N2O6P", []),
+    "Cer-Ins-phos": ("IPC d18:1/16:0", "C40H78NO11P", "IPC d18:1/24:1", "C48H92NO11P", ["Inositol drawn as myo-inositol, phosphate at C1"]),
+    "Cer-Hex-Ins-phos": ("MIPC d18:1/16:0", "C46H88NO16P", "MIPC d18:1/24:1", "C54H102NO16P",
+                         ["Inositol drawn as myo-inositol, phosphate at C1", "Hexose drawn as α-mannose on inositol O2 (MIPC)"]),
+    "SPB-phos": ("S1P d18:1", "C18H38NO5P", "S1P d18:0", "C18H40NO5P", []),
+    "WE": ("WE 16:0_18:1", "C34H66O2", "WE 18:2_18:2", "C36H64O2", []),
+    "FAL": ("FAL 16:0", "C16H32O", "FAL 18:2", "C18H32O", []),
+}
+ADDED_SPECIES = [(cf, n, f, notes) for cf, (n1, f1, n2, f2, notes) in ADDED_CLASSES.items() for n, f in ((n1, f1), (n2, f2))]
+
+
+@pytest.mark.parametrize("cf, name, formula, notes", ADDED_SPECIES, ids=[s[1] for s in ADDED_SPECIES])
+def test_added_classes_draw_to_the_independent_formula_and_the_class_gate(cf, name, formula, notes):
+    r = normalize(name)
+    assert r["class_full"] == cf
+    ill = ls.illustrate(r, name)                                            # the class-constant gate runs inside illustrate()
+    assert ill.cls == cf and ill.formula == formula
+    assert ls.expected_elements(r) == ls.drawn_elements(ill.mol)
+    assert Chem.MolFromSmiles(ill.smiles) is not None
+    assert set(notes) <= set(ill.assumptions), ill.assumptions
+    out = run(name)
+    assert "structure" in out and out["no_structure"]["items"] == []
+
+
+def test_the_added_classes_are_all_the_classes_that_were_added():
+    """43 classes drew before; with these 35 it is 78 of the 305 LIPID+ classes (the class list is the vendored class_info)."""
+    import csv
+
+    drawn = set()
+    for f in sorted((PACKAGE / "data/class_info").glob("*.csv")):
+        for row in csv.DictReader(f.open(encoding="utf-8")):
+            cf = row["class_full"]
+            for suffix in ("34:1", "34:1;O2", "16:0", "16:0;O2", "34:1;O3", "36:2", "18:1;O2", "50:1"):
+                r = normalize(f"{cf} {suffix}")
+                if r["status"] != "ok" or r["class_full"] != cf:
+                    continue
+                try:
+                    ls.illustrate(r, f"{cf} {suffix}")
+                except ls.Unsupported:
+                    continue
+                drawn.add(cf)
+                break
+    assert len(drawn) == 78 and set(ADDED_CLASSES) <= drawn and len(set(ADDED_CLASSES)) == 35
+    assert not drawn & {"DG-Hex-sulf-ether", "DG-HexA-oacyl", "BMP-oacyl", "CL-lyso2", "PI-Hex", "PA-Hex", "PE-Hex", "Cer-Hex-Ins2-phos2", "Cer-Hex-sulf"}
+
+
+def test_added_class_formula_gate_refuses_a_wrong_drawing(monkeypatch):
+    for name in ("MGDG 16:0/18:1", "DGTS 16:0_18:1", "PIP2 16:0_18:1", "WE 16:0_18:1", "IPC d18:1/16:0"):
+        real = ls.build
+        monkeypatch.setattr(ls, "build", lambda r, raw=None: ("CCCCCCCC(=O)OC", [], False))
+        with pytest.raises(ls.Unsupported, match="does not match"):
+            ls.illustrate(name)
+        monkeypatch.setattr(ls, "build", real)
+        assert ls.illustrate(name)
+
+
+@pytest.mark.parametrize("name", [n for n in LM_REFERENCE if n != "PI 16:0/18:1"])
+def test_added_classes_equal_the_lipidmaps_structure(name):
+    """Same canonical isomeric SMILES as the LIPID MAPS structure of that species (sugar anomers and ring stereo, sn configuration, C=C geometry)."""
+    ref = LM_REFERENCE[name]
+    ill = ls.illustrate(name)
+    assert ill.formula == ref["formula"], ref["lm_name"]
+    assert ill.smiles == canon(ref["smiles"]), ref["lm_name"]
+
+
+def test_glcadg_is_the_alpha_glucuronide_of_lipidmaps_and_not_the_beta_anomer():
+    """LIPID MAPS LMGL05010088 (alpha-GlcADAG) and Okazaki 2013: 1,2-diacyl-3-O-alpha-glucuronosyl-sn-glycerol. The beta anomer differs only at the anomeric carbon."""
+    ref = LM_REFERENCE["GlcADG 16:0/16:0"]
+    ill = ls.illustrate("GlcADG 16:0/16:0")
+    assert ill.smiles == canon(ref["smiles"])
+    beta = ref["smiles"].replace("O([C@@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](C(=O)O)O1)", "O([C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](C(=O)O)O1)")
+    assert beta != ref["smiles"] and ill.smiles != canon(beta)
+
+
+# ---------------------------------------------------------------- sugars and inositol against reference structures
+FREE_SUGARS = {            # PubChem (CID 439353, 439357, 444791, 185698, 25201702; the beta-glucuronic acid, CID 441478, is the negative control)
+    "beta-D-galactopyranose": "C([C@@H]1[C@@H]([C@@H]([C@H]([C@@H](O1)O)O)O)O)O",
+    "alpha-D-galactopyranose": "C([C@@H]1[C@@H]([C@@H]([C@H]([C@H](O1)O)O)O)O)O",
+    "alpha-D-glucopyranuronic acid": "[C@@H]1([C@@H]([C@H](O[C@@H]([C@@H]1O)O)C(=O)O)O)O",
+    "beta-D-glucopyranuronic acid": "[C@@H]1([C@@H]([C@H](O[C@H]([C@@H]1O)O)C(=O)O)O)O",
+    "alpha-D-mannopyranose": "C([C@@H]1[C@H]([C@@H]([C@@H]([C@H](O1)O)O)O)O)O",
+    "6-sulfo-alpha-D-quinovose": "C([C@@H]1[C@H]([C@@H]([C@H]([C@H](O1)O)O)O)O)S(=O)(=O)O",
+}
+GLYCOSIDATION = AllChem.ReactionFromSmarts("[C;R:1]([OH:2])[O;R:3]>>[C:1]([O:2]C)[O:3]")      # free sugar -> its methyl glycoside (the anomeric OH)
+MYO_1_PHOSPHATE = "COP(=O)(O)O[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O"             # from LIPID MAPS LMGP06010001 (1D-myo-inositol-1-phosphate)
+
+
+def glycoside_query(free):
+    products = []
+    for p in GLYCOSIDATION.RunReactants((Chem.MolFromSmiles(free),)):
+        Chem.SanitizeMol(p[0])
+        products.append(Chem.MolToSmiles(p[0]))
+    assert len(set(products)) == 1
+    return Chem.MolFromSmiles(products[0])
+
+
+def has_sugar(name, free):
+    return ls.illustrate(name).mol.HasSubstructMatch(glycoside_query(FREE_SUGARS[free]), useChirality=True)
+
+
+def cip_codes(mol, smarts):
+    """CIP labels of the atoms matched by the first atoms of smarts (atom order of the pattern)."""
+    m = Chem.Mol(mol)
+    rdCIPLabeler.AssignCIPLabels(m)
+    hit = m.GetSubstructMatch(Chem.MolFromSmarts(smarts))
+    return [m.GetAtomWithIdx(i).GetProp("_CIPCode") for i in hit if m.GetAtomWithIdx(i).HasProp("_CIPCode")]
+
+
+def test_the_sugar_templates_are_the_reference_sugars():
+    for tail, free in ((ls.GAL_B, "beta-D-galactopyranose"), (ls.GAL_A, "alpha-D-galactopyranose"), (ls.GLCA_A, "alpha-D-glucopyranuronic acid"),
+                       (ls.MAN_A, "alpha-D-mannopyranose"), (ls.SQ_A, "6-sulfo-alpha-D-quinovose")):
+        assert canon("O" + tail) == canon(FREE_SUGARS[free]), free
+    assert canon(ls.GLC) == canon("C([C@@H]1[C@H]([C@@H]([C@H]([C@@H](O1)O)O)O)O)O")                    # beta-D-glucopyranose, the Cer-Hex sugar
+
+
+def test_each_sugar_in_the_drawn_lipids_is_the_stated_sugar_and_not_its_anomer():
+    assert has_sugar("MGDG 16:0/18:1", "beta-D-galactopyranose") and not has_sugar("MGDG 16:0/18:1", "alpha-D-galactopyranose")
+    assert has_sugar("MGMG 16:0", "beta-D-galactopyranose") and not has_sugar("MGMG 16:0", "alpha-D-galactopyranose")
+    assert has_sugar("GlcADG 16:0_18:2", "alpha-D-glucopyranuronic acid") and not has_sugar("GlcADG 16:0_18:2", "beta-D-glucopyranuronic acid")
+    assert has_sugar("SQDG 16:0_18:1", "6-sulfo-alpha-D-quinovose") and has_sugar("SQMG 16:0", "6-sulfo-alpha-D-quinovose")
+    assert has_sugar("MIPC d18:1/16:0", "alpha-D-mannopyranose")
+    for name in ("DGDG 16:0_18:1", "DGMG 16:0"):                                    # alpha-Gal-(1->6)-beta-Gal: both anomers are in the molecule
+        assert has_sugar(name, "beta-D-galactopyranose") and has_sugar(name, "alpha-D-galactopyranose"), name
+
+
+def test_the_digalactosyl_link_is_to_c6_of_the_inner_galactose():
+    for name in ("DGDG 16:0_18:1", "DGMG 16:0"):
+        mol = ls.illustrate(name).mol
+        # outer anomeric C - O - CH2 - ring C next to the ring O of the inner sugar (C6 of the inner galactose), and the inner anomeric C carries the glycerol
+        assert mol.HasSubstructMatch(Chem.MolFromSmarts("[CX4;R]([OX2;R])[OX2][CH2][CX4;R][OX2;R]")), name
+        assert mol.HasSubstructMatch(Chem.MolFromSmarts("[CH2]([CH]O)O[CX4;R]([OX2;R])[CX4;R]")), name
+        assert sum(1 for a in mol.GetAtoms() if a.GetSymbol() == "O" and a.IsInRing()) == 2
+
+
+def test_myo_inositol_has_the_myo_configuration_and_the_phosphate_and_mannose_sit_on_c1_and_c2():
+    import numpy as np
+
+    for name in ("IPC d18:1/16:0", "MIPC d18:1/16:0"):
+        assert ls.illustrate(name).mol.HasSubstructMatch(Chem.MolFromSmiles(MYO_1_PHOSPHATE), useChirality=True), name
+    # 3D: myo = four hydroxyls on one face, two on the other with exactly one ring atom between them (1,2,3,5 / 4,6)
+    mol = Chem.AddHs(Chem.MolFromSmiles("O" + ls.MYO))
+    assert AllChem.EmbedMolecule(mol, randomSeed=7) == 0
+    conf = mol.GetConformer()
+    ring = next(r for r in mol.GetRingInfo().AtomRings() if len(r) == 6)
+    pts = np.array([list(conf.GetAtomPosition(i)) for i in ring])
+    normal = np.linalg.svd(pts - pts.mean(0))[2][2]
+    faces = []
+    for i in ring:
+        o = next(n for n in mol.GetAtomWithIdx(i).GetNeighbors() if n.GetSymbol() == "O").GetIdx()
+        faces.append(bool(np.dot(np.array(list(conf.GetAtomPosition(o))) - np.array(list(conf.GetAtomPosition(i))), normal) > 0))
+    assert sorted((faces.count(True), faces.count(False))) == [2, 4]
+    minority = [k for k, up in enumerate(faces) if up == (faces.count(True) == 2)]
+    assert (minority[1] - minority[0]) in (2, 4)
+    # mannose is on the carbon next to C1 that carries the axial hydroxyl (C2): the pattern is MYO_1_PHOSPHATE with a C on the O of its last ring atom
+    mipc = ls.illustrate("MIPC d18:1/16:0").mol
+    assert mipc.HasSubstructMatch(Chem.MolFromSmiles(MYO_1_PHOSPHATE.replace("[C@H]1O", "[C@H]1OC")), useChirality=True)
+    assert not ls.illustrate("IPC d18:1/16:0").mol.HasSubstructMatch(Chem.MolFromSmiles(MYO_1_PHOSPHATE.replace("[C@H]1O", "[C@H]1OC")), useChirality=True)
+
+
+def test_sulfoquinovose_is_neutral_sulfonic_acid_on_c6():
+    mol = ls.illustrate("SQDG 16:0_18:1").mol
+    assert mol.HasSubstructMatch(Chem.MolFromSmarts("[CH2]([C;R])S(=O)(=O)[OH]"))
+    assert not any(a.GetFormalCharge() for a in mol.GetAtoms())
+
+
+# ---------------------------------------------------------------- head groups and chain roles
+def chain_size(mol, start, block):
+    """(carbons, C=C) of the chain that starts at atom `start` and does not pass through atom `block`."""
+    seen, todo = {start}, [start]
+    while todo:
+        for nb in mol.GetAtomWithIdx(todo.pop()).GetNeighbors():
+            if nb.GetIdx() != block and nb.GetIdx() not in seen:
+                seen.add(nb.GetIdx())
+                todo.append(nb.GetIdx())
+    carbons = sum(mol.GetAtomWithIdx(i).GetSymbol() == "C" for i in seen)
+    dbs = sum(b.GetBondTypeAsDouble() == 2 and b.GetBeginAtomIdx() in seen and b.GetEndAtomIdx() in seen for b in mol.GetBonds())
+    return carbons, dbs
+
+
+def acyl_chains(mol, smarts):
+    """[(C count including C1, C=C count)] of every acyl group matched by smarts: atom 0 = the carbonyl C, 2 = its alpha C."""
+    return sorted((chain_size(mol, m[2], m[0])[0] + 1, chain_size(mol, m[2], m[0])[1]) for m in mol.GetSubstructMatches(Chem.MolFromSmarts(smarts)))
+
+
+ESTER, ESTERS, AMIDE = "[CX3](=O)([#6])O[CH]", "[CX3](=O)([#6])O[CX4]", "[CX3](=O)([#6])[NH]CCOP"       # sn-2 ester / every ester
+
+
+def test_betaine_heads_are_the_documented_structures():
+    pattern = {"DGTS": "[CH2](O[CH2][CH2][CH]([N+](C)(C)C)C(=O)[O-])", "DGTA": "[CH2](O[CH2][CH](C[N+](C)(C)C)C(=O)[O-])",
+               "DGCC": "[CH2](O[CH](C(=O)[O-])O[CH2][CH2][N+](C)(C)C)"}
+    for cf, smarts in pattern.items():
+        mol = ls.illustrate(f"{cf} 16:0_18:1").mol
+        assert len(mol.GetSubstructMatches(Chem.MolFromSmarts(smarts))) == 1, cf
+        assert sorted(a.GetFormalCharge() for a in mol.GetAtoms() if a.GetFormalCharge()) == [-1, 1], cf
+        assert len(cip(mol)[0]) == 1, cf                                             # only the glycerol C2 is a defined stereocentre: the head-group carbon is drawn without
+    for name in ("DGTS 16:0_18:1", "DGTA 16:0_18:1"):
+        assert ls.illustrate(name).formula == "C44H83NO7"
+    assert ls.illustrate("DGTS 16:0_18:1").smiles != ls.illustrate("DGTA 16:0_18:1").smiles          # isomers, not the same molecule
+
+
+def test_betaine_and_sugar_glycerolipids_keep_the_sn_glycerol_configuration_of_the_phospholipids():
+    backbone = Chem.MolFromSmarts("CC(=O)O[C@H](COC(=O)C)CO*")                      # sn-1 / sn-2 acyl, sn-3 O-substituent (the PC / PE / PG configuration)
+    assert ls.illustrate("PC 16:0/18:1").mol.HasSubstructMatch(backbone, useChirality=True)
+    assert not ls.illustrate("PC 16:0/18:1").mol.HasSubstructMatch(Chem.MolFromSmarts("CC(=O)O[C@@H](COC(=O)C)CO*"), useChirality=True)
+    for name in ("MGDG 16:0/18:1", "DGDG 16:0/18:1", "GlcADG 16:0/18:1", "SQDG 16:0/18:1", "DGTS 16:0/18:1", "DGTA 16:0/18:1", "DGCC 16:0/18:1"):
+        assert ls.illustrate(name).mol.HasSubstructMatch(backbone, useChirality=True), name
+    lyso = Chem.MolFromSmarts("CC(=O)OC[C@@H](O)CO*")                               # 1-acyl-sn-glycerol with the head at sn-3 (as PC-lyso)
+    assert ls.illustrate("PC-lyso 16:0").mol.HasSubstructMatch(lyso, useChirality=True)
+    for name in ("SQMG 16:0", "MGMG 16:0", "DGMG 16:0", "LDGTS 16:0", "LDGCC 16:0"):
+        assert ls.illustrate(name).mol.HasSubstructMatch(lyso, useChirality=True), name
+
+
+def test_pe_methyl_pa_alkyl_heads():
+    assert ls.illustrate("PE-NMe 16:0_18:1").mol.HasSubstructMatch(Chem.MolFromSmarts("P(=O)([OH])OCC[NH][CH3]"))
+    assert ls.illustrate("PE-NMe2 16:0_18:1").mol.HasSubstructMatch(Chem.MolFromSmarts("P(=O)([OH])OCCN([CH3])[CH3]"))
+    assert ls.illustrate("PEtOH 16:0_18:1").mol.HasSubstructMatch(Chem.MolFromSmarts("P(=O)([OH])O[CH2][CH3]"))
+    assert ls.illustrate("PMeOH 16:0_18:1").mol.HasSubstructMatch(Chem.MolFromSmarts("P(=O)([OH])O[CH3]"))
+
+
+def test_ring_phosphates_are_at_the_assumed_positions():
+    """C1 is the ring carbon with the glycerophosphate; the other phosphates are 3 bonds away (C4), 3 and 2 (C4, C5), 2, 3 and 2 (C3, C4, C5)."""
+    def distances(name):
+        mol = ls.illustrate(name).mol
+        c1 = mol.GetSubstructMatch(Chem.MolFromSmarts("[C;R]OP(=O)([OH])O[CH2]"))[0]
+        others = [m[0] for m in mol.GetSubstructMatches(Chem.MolFromSmarts("[C;R]OP(=O)([OH])[OH]"))]
+        return sorted(len(Chem.GetShortestPath(mol, c1, i)) - 1 for i in others)
+    assert distances("PIP 16:0_18:1") == [3] and distances("PIP2 16:0_18:1") == [2, 3] and distances("PIP3 16:0_18:1") == [2, 2, 3]
+    assert distances("PI 16:0_18:1") == []
+
+
+def test_bmp_is_the_s_s_2_2_prime_diacyl_sn1_sn1_prime_glycerophosphoglycerol():
+    for name in ("BMP 18:1_18:1", "BMP 16:0_18:1", "BMP 36:2"):
+        ill = ls.illustrate(name)
+        assert cip(ill.mol)[0] == ["S", "S"], name                                   # sn-1-phosphate glycerols are S when C2 carries the acyl O
+        assert len(ill.mol.GetSubstructMatches(Chem.MolFromSmarts("[CH2]([OH])[CH](OC(=O)[#6])[CH2]OP"))) == 2          # both glycerols: acyl on C2, free OH on C3, phosphate on C1
+        assert len(ill.mol.GetSubstructMatches(Chem.MolFromSmarts("[CH2]O[PX4](=O)([OH])O[CH2]"))) == 1               # one phosphodiester joining the two C1
+    ill = ls.illustrate("BMP 16:0_18:1")
+    assert acyl_chains(ill.mol, ESTER) == [(16, 0), (18, 1)]
+    assert ill.formula == ls.illustrate("PG 16:0_18:1").formula                       # BMP is an isomer of PG
+
+
+def test_mlcl_is_cl_with_the_sn_2_prime_acyl_removed():
+    mlcl, cl = ls.illustrate("MLCL 16:0_18:1_18:1"), ls.illustrate("CL 16:0_18:1_18:1_18:1")
+    assert cl.formula == "C79H148O17P2" and mlcl.formula == "C61H116O16P2"               # CL minus C18H32O (one oleoyl replaced by H)
+    assert len(mlcl.mol.GetSubstructMatches(Chem.MolFromSmarts("[CX3](=O)([#6])O[#6]"))) == 3
+    assert len(mlcl.mol.GetSubstructMatches(Chem.MolFromSmarts("[CH]([OH])([CH2]OC(=O))[CH2]OP"))) == 1               # sn-1' acyl, free sn-2' OH
+    assert len(mlcl.mol.GetSubstructMatches(Chem.MolFromSmarts("[CH]([OH])([CH2]OP)[CH2]OP"))) == 1                   # the central glycerol
+
+
+def test_nacyl_chain_follows_the_last_written_chain_and_otherwise_the_most_saturated():
+    ill = ls.illustrate("NAPE 16:0/18:1/18:2")                                       # slash order: sn-1 16:0, sn-2 18:1, N-acyl 18:2
+    assert acyl_chains(ill.mol, AMIDE) == [(18, 2)] and acyl_chains(ill.mol, ESTERS) == [(16, 0), (18, 1)]
+    assert ill.assumptions == ["N-acyl chain taken as the last chain in the name"]
+    ill = ls.illustrate("NAPE 16:0_18:1_18:2")                                       # underscores: the N-acyl chain is still the last one written, the sn positions are assumed
+    assert acyl_chains(ill.mol, AMIDE) == [(18, 2)]
+    assert ill.assumptions == ["N-acyl chain taken as the last chain in the name", "sn positions assumed: sn-1 16:0, sn-2 18:1"]
+    ill = ls.illustrate("NAPE 50:1")                                                  # a sum: nothing says which chain is on N, the most saturated one is drawn there
+    assert acyl_chains(ill.mol, AMIDE) == [(16, 0)] and "N-acyl chain assumed to be the most saturated one" in ill.assumptions and ill.split_atoms
+    ill = ls.illustrate("NAPE O-16:0_18:1_16:0")                                      # the ether chain is at sn-1 and cannot be the N-acyl chain
+    assert acyl_chains(ill.mol, AMIDE) == [(16, 0)] and acyl_chains(ill.mol, ESTER) == [(18, 1)]
+    ether = ill.mol.GetSubstructMatch(Chem.MolFromSmarts("[CH2;!$(C=O)]O[CH2][CH](OC(=O))[CH2]OP"))
+    assert chain_size(ill.mol, ether[0], ether[1]) == (16, 0)
+    ill = ls.illustrate("LNAPE 16:0_18:1")                                            # lyso: sn-1 acyl is the first chain, N-acyl the last
+    assert acyl_chains(ill.mol, AMIDE) == [(18, 1)] and acyl_chains(ill.mol, "[CX3](=O)([#6])O[CH2]") == [(16, 0)]
+
+
+def test_wax_ester_acid_and_alcohol_roles():
+    ester = "[CX3](=O)([#6])O[CH2][#6]"
+    ill = ls.illustrate("WE 16:0_18:1")                                              # the name gives no roles: the more saturated chain is the acid
+    assert acyl_chains(ill.mol, ester) == [(16, 0)]
+    m = ill.mol.GetSubstructMatch(Chem.MolFromSmarts(ester))
+    assert chain_size(ill.mol, m[4], m[3]) == (18, 1)
+    assert ill.assumptions == ["Fatty acid and fatty alcohol chains assumed: the more saturated chain as the acid"] and ill.split_atoms
+    assert ls.illustrate("WE 18:1_16:0").smiles == ill.smiles == ls.illustrate("WE 34:1").smiles == ls.illustrate("WE 16:0/18:1").smiles
+    assert ls.illustrate("WE 16:0_16:0").assumptions == [] and ls.illustrate("WE 18:2_18:2").assumptions == []
+
+
+def test_fatty_aldehyde_is_an_aldehyde():
+    ill = ls.illustrate("FAL 18:2")
+    assert ill.mol.HasSubstructMatch(Chem.MolFromSmarts("[CH1](=O)[CH2]")) and ill.formula == "C18H32O"
+    smiles, _, split = ls._single_chain("FAL", None, {"C": 16, "DB": 1, "O": 0}, [])             # the sum-level path marks the chain and still keeps the aldehyde H
+    assert split and "[CH:4](=O)" in smiles
+    assert CalcMolFormula(Chem.MolFromSmiles(re.sub(r":\d+\]", "]", smiles))) == "C16H30O"
+
+
+def test_phosphosphingolipids_are_natural_d_erythro_and_have_the_stated_heads():
+    for name, head in (("CerP d18:1/16:0", "[CH2]OP(=O)([OH])[OH]"), ("CerPE d18:1/16:0", "[CH2]OP(=O)([OH])OCC[NH2]"), ("IPC d18:1/16:0", "[CH2]OP(=O)([OH])O[C;R]"),
+                       ("MIPC d18:1/16:0", "[CH2]OP(=O)([OH])O[C;R]")):
+        mol = ls.illustrate(name).mol
+        assert mol.HasSubstructMatch(Chem.MolFromSmarts(head)), name
+        assert cip_codes(mol, "[CH](N)([CH2]O)[CH](O)C=C") == ["S", "R"], name       # (2S,3R), as in sphingosine
+    assert cip(ls.illustrate("S1P d18:1").mol)[0] == ["S", "R"]
+
+
+def test_an_added_class_example_through_the_page_shows_the_notes():
+    o = run("GlcADG 16:0_18:2")
+    assert o["assumptions"]["items"] == [GLCA_NOTE, "sn positions assumed: sn-1 16:0, sn-2 18:2"]
+    assert o["lipid_plus"]["values"]["L1"] == "DG-HexA 34:2" and "structure" in o
+    o = run("MIPC d18:1/16:0")
+    assert o["assumptions"]["items"][1:] == ["Inositol drawn as myo-inositol, phosphate at C1", "Hexose drawn as α-mannose on inositol O2 (MIPC)"]

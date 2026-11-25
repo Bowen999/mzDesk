@@ -1238,5 +1238,9 @@
   "Meaning": "含义",
   "On bits": "置位",
   "Open a fingerprint to see its set bits (counted from 0).": "展开指纹查看其置位的位（从 0 起计）。",
-  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS、MACCS、Klekota-Roth 和 ECFP4（半径 2，2048 位），由 scikit-fingerprints 计算。"
+  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS、MACCS、Klekota-Roth 和 ECFP4（半径 2，2048 位），由 scikit-fingerprints 计算。",
+  "Chains with sn positions": "含 sn 位置的链",
+  "Species and Molecular species have no sn positions.": "Species 和 Molecular species 不含 sn 位置。",
+  "Structural species": "Structural species",
+  "Structural species has them: it appears when the name gives the sn order with /.": "Structural species 含 sn 位置：当名称用 / 给出 sn 顺序时显示。"
 }

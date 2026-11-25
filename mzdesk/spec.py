@@ -131,13 +131,16 @@ def table(columns, title=None, caption=None, key=None, id=None, help=None, row_h
     return _extras({"type": "table", "title": title, "columns": columns, "caption": caption, "key": key, "id": id},
                    help=help, row_help=row_help, page_size=page_size, compact=compact, column_help=column_help)
 def cards(items, title=None, key=None, id=None, help=None, style=None):
-    """Cards. items: (label, unit) or (label, unit, help). data: {"values": {label: "value" | {"value", "note"?, "help"?}}}
+    """Cards. items: (label, unit), (label, unit, help) or (label, unit, help, True). data: {"values": {label: "value" | {"value", "note"?, "help"?}}}
+    An item with True as its 4th element is optional: after a run it is shown only when the run gives it a value (before a run it is a blank card).
     style="metric": compact metric cards (muted label, 20px value, small note / unit line). The "?" sits after each label."""
     its = []
     for label, unit, *rest in items:
         it = {"label": label, "unit": unit}
         if rest and rest[0]:
             it["help"] = rest[0]
+        if len(rest) > 1 and rest[1]:
+            it["optional"] = True
         its.append(it)
     return _extras({"type": "cards", "title": title, "items": its, "key": key, "id": id}, help=help, style=style)
 def figure(label, key=None, id=None, help=None, span=None):
@@ -411,11 +414,13 @@ MODULES = [
         [dict(text("name", "Lipid name", placeholder="PC 16:0/18:1"), required=True)],
         [cards([("L1", "Sum composition"), ("L2", "Chains"), ("L3", "Chains with groups")], "LIPID+", id="lipid_plus", style="metric",
                help="No sn positions. — = the name does not give that level."),
-         cards([("Species", "Sum composition"), ("Molecular species", "Chains")], "LIPID MAPS", id="lipid_maps", style="metric",
-               help="— = cannot be written from this input; the ? says why."),
+         cards([("Species", "Sum composition"), ("Molecular species", "Chains"), ("Structural species", "Chains with sn positions", None, True)],
+               "LIPID MAPS", id="lipid_maps", style="metric",
+               help=["Species and Molecular species have no sn positions.", "Structural species has them: it appears when the name gives the sn order with /.",
+                     "— = cannot be written from this input; the ? says why."]),
          figure("Illustrative structure", id="structure"),
          notes(None, id="no_structure"),
-         notes("Assumptions", id="assumptions", collapsed=True),
+         notes("Assumptions", id="assumptions"),
          notes("Flags", id="flags", collapsed=True)],
         subgroup="molecular", live=True, example={"name": "PC 16:0/18:1"}, based_on=["LIPID+", "RDKit"]),
 

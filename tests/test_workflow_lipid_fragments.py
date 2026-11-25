@@ -142,6 +142,70 @@ def test_a_class_without_a_template_keeps_its_names_and_skips_the_rest():
     assert r["warnings"] == []
 
 
+def fake_fragments(monkeypatch):
+    """Step 3 without MetFrag: only the names, the structure and the answer text are under test."""
+    got = {"adduct": "[M-H]-", "auto": True, "values": {"Explained peaks": "4 / 13", "Explained intensity": "91.6"}, "warnings": [], "blocks": []}
+    monkeypatch.setattr(lf, "step_fragments", lambda q, smiles: ("done", "fake", [], got))
+
+
+def run_blocks(monkeypatch, name):
+    fake_fragments(monkeypatch)
+    r = lf.run_query(lf.parse_inputs(form(name)))
+    return r, {b["id"]: b for b in r["blocks"]}
+
+
+def test_the_assumptions_are_shown_not_folded_and_say_which_chain_is_where(monkeypatch):
+    r, blocks = run_blocks(monkeypatch, "PC 18:2_18:0")
+    assert blocks["assumptions"]["data"]["items"] == ["C=C positions assumed", "sn positions assumed: sn-1 18:0, sn-2 18:2"]
+    assert not blocks["assumptions"].get("collapsed")
+    assert r["answer"]["level"] == "Assumed parts"
+    assert r["answer"]["level_label"] == "Assumed: C=C positions; sn positions (sn-1 18:0, sn-2 18:2). Shaded parts of the structure are assumed."
+
+
+def test_the_assumed_label_follows_the_real_assumptions():
+    assert lf.assumed_label(["Chains split by the default rule", "C=C positions assumed", "sn positions assumed: sn-1 16:0, sn-2 18:1"]) == \
+        "Assumed: chain split; C=C positions; sn positions (sn-1 16:0, sn-2 18:1). Shaded parts of the structure are assumed."
+    assert lf.assumed_label(["Group positions assumed", "Untyped O drawn as OH"]) == "Assumed: group positions. Shaded parts of the structure are assumed."
+    assert lf.assumed_label(["Inositol drawn without stereochemistry"]) == "The name does not give every detail; the shaded parts of the structure are assumed."
+
+
+def test_the_assumed_label_names_the_head_group_choices_of_the_added_classes():
+    assert lf.assumed_label(["C=C positions assumed", "Hexuronic acid drawn as α-glucuronic acid", "sn positions assumed: sn-1 16:0, sn-2 18:2"]) == \
+        "Assumed: C=C positions; sn positions (sn-1 16:0, sn-2 18:2); hexuronic acid drawn as α-glucuronic acid. Shaded parts of the structure are assumed."
+    assert lf.assumed_label(["Hexose drawn as β-galactose (MGDG)"]) == "Assumed: hexose drawn as β-galactose (MGDG)."            # nothing is shaded: no sentence about shading
+    assert lf.assumed_label(["Inositol drawn without stereochemistry", "Phosphate position assumed: 4-"]) == "Assumed: phosphate position assumed: 4-."
+
+
+# A made-up GlcADG 16:0_18:2 [M-H]- MS2 (theoretical masses of the head, the two fatty acid anions, the two fatty acid losses and the precursor; not a measured spectrum)
+GLCADG_MS2 = ("150.0412 3\n175.02481 15\n193.03538 8\n255.23295 60\n279.23295 100\n300.1033 2\n487.29126 6\n511.29126 4\n767.53149 25")
+
+
+@needs_java
+def test_an_added_class_is_explained_end_to_end_glcadg():
+    r = lf.run_query(lf.parse_inputs(form("GlcADG 16:0_18:2", mz="767.5315", **{"ms2": {"source": "Paste", "value": GLCADG_MS2}})))
+    assert [s["status"] for s in r["steps"]] == ["done", "done", "done"]
+    assert r["answer"]["statement"] == "The illustrative structure of GlcADG 16:0_18:2 explains 7 of 9 peaks (97.8 % of the intensity)."
+    assert r["answer"]["level"] == "Assumed parts"
+    assert r["answer"]["level_label"] == ("Assumed: C=C positions; sn positions (sn-1 16:0, sn-2 18:2); hexuronic acid drawn as α-glucuronic acid. "
+                                          "Shaded parts of the structure are assumed.")
+    assert dict(r["answer"]["facts"])["Formula"] == "C43H76O11" and dict(r["answer"]["facts"])["Adduct"] == "[M-H]- (Auto)"
+    blocks = {b["id"]: b for b in r["blocks"]}
+    assert blocks["assumptions"]["data"]["items"] == ["C=C positions assumed", "Hexuronic acid drawn as α-glucuronic acid", "sn positions assumed: sn-1 16:0, sn-2 18:2"]
+    explained = {row[0]: row[2] for row in blocks["peaks"]["data"]["rows"]}
+    assert all(explained[mz] == "MetFrag fragment" for mz in ("175.0248", "193.0354", "255.2329", "279.2330", "487.2913", "511.2913"))      # head and fatty acid anions, acid losses
+    assert explained["767.5315"] == "Precursor ion" and explained["150.0412"] == explained["300.1033"] == "Not explained"
+
+
+def test_a_slash_order_gives_no_sn_assumption_and_the_structural_species_shows_in_the_cards(monkeypatch):
+    r, blocks = run_blocks(monkeypatch, "PC 18:1/16:0")
+    assert blocks["lipid_maps"]["data"]["values"] == {"Species": "PC 34:1", "Molecular species": "PC 16:0_18:1", "Structural species": "PC 18:1/16:0"}
+    assert [i["label"] for i in blocks["lipid_maps"]["items"]] == ["Species", "Molecular species", "Structural species"]
+    assert blocks["assumptions"]["data"]["items"] == ["C=C positions assumed"]
+    assert r["answer"]["level_label"] == "Assumed: C=C positions. Shaded parts of the structure are assumed."
+    _, blocks = run_blocks(monkeypatch, "PC 18:2_18:0")
+    assert "Structural species" not in blocks["lipid_maps"]["data"]["values"]
+
+
 # ---------------------------------------------------------------- whole runs (MetFrag)
 @needs_java
 def test_a_name_runs_end_to_end():

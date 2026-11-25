@@ -9,7 +9,10 @@ SMILES 里的原子序号（atom map）是位标记，读回来后清零：
   FLAG_SPLIT 4  按默认规则拆出来的链（名字只给了总量或没有顺序的链）
 
 支持的类：甘油磷脂（PC PE PS PG PI PA，含 lyso / ether）、DG TG MG（含 ether）、CL、Cer SM SPB Cer-Hex Cer-Hex2、
-FA FOH CAR FA-etn FA-amide、胆固醇型固醇酯（ST-oacyl，CE / SE）、FAHFA。其余类没有示意结构（NoStructureForClass）。
+FA FOH CAR FA-etn FA-amide、胆固醇型固醇酯（ST-oacyl，CE / SE）、FAHFA。
+糖甘油脂 DG/MG-Hex、-Hex2、-HexA、-sq（MGDG DGDG GlcADG SQDG 及其 MG / ether 形式）；甘油三甲基甜菜碱类 DGTS DGTA DGCC（含 lyso）；
+PE-me PE-me2 PA-OEt PA-OMe PE-nacyl（NAPE，含 lyso / ether）PI-phos(2,3)、BMP、CL-lyso；
+Cer-phos Cer-phos-etn Cer-Ins-phos Cer-Hex-Ins-phos SPB-phos；WE FAL。其余类没有示意结构（NoStructureForClass）。
 
 出图前有一道分子式核对（illustrate）：画出来的 C、H、N、O、P、S 个数必须等于"类常数 + LIPID+ 解析出的总量 (C, DB, O)"，对不上就不出图（Unsupported），
 这样链太短丢了 C=C、未分型的氧没画上或多画了之类的拼装错误不会变成一张和名字不符的图。
@@ -256,6 +259,32 @@ PL_HEAD = {
     "PC": "P(=O)([O-])OCC[N+](C)(C)C", "PE": "P(=O)(O)OCCN", "PS": "P(=O)(O)OC[C@H](N)C(=O)O",
     "PG": "P(=O)(O)OCC(O)CO", "PI": "P(=O)(O)OC1C(O)C(O)C(O)C(O)C1O", "PA": "P(=O)(O)O",
 }
+# 头基变体（类名里 base 之后那一段）：PL_VARIANT[(base, 变体)] = P 起头的头基；{N} 是 NAPE 的 N-酰基链
+PL_VARIANT = {
+    ("PE", "me"): "P(=O)(O)OCCNC", ("PE", "me2"): "P(=O)(O)OCCN(C)C", ("PE", "nacyl"): "P(=O)(O)OCCN{N}",
+    ("PA", "OEt"): "P(=O)(O)OCC", ("PA", "OMe"): "P(=O)(O)OC",
+    # 磷酸化的肌醇：环从 C1（接甘油磷酸）数起，PIP = PI4P，PIP2 = PI(4,5)P2，PIP3 = PI(3,4,5)P3；肌醇和 PI 一样不标构型
+    ("PI", "phos"): "P(=O)(O)OC1C(O)C(O)C(OP(=O)(O)O)C(O)C1O",
+    ("PI", "phos2"): "P(=O)(O)OC1C(O)C(O)C(OP(=O)(O)O)C(OP(=O)(O)O)C1O",
+    ("PI", "phos3"): "P(=O)(O)OC1C(O)C(OP(=O)(O)O)C(OP(=O)(O)O)C(OP(=O)(O)O)C1O",
+}
+VARIANT_NOTES = {("PI", "phos"): "Phosphate position assumed: 4-", ("PI", "phos2"): "Phosphate positions assumed: 4,5-",
+                 ("PI", "phos3"): "Phosphate positions assumed: 3,4,5-"}
+# 糖基（接在 sn-3 的 O 上，从异头碳写起）。名字只写 Hex / Hex2 / HexA，画天然的那一种（LIPID MAPS 的 MGDG / DGDG / GlcADG / SQDG 就是这些）。
+GAL_B = "[C@@H]1O[C@H](CO)[C@H](O)[C@H](O)[C@H]1O"                       # β-D-吡喃半乳糖苷（β-D-葡萄糖的 C4 翻转）
+GAL_A = "[C@H]1O[C@H](CO)[C@H](O)[C@H](O)[C@H]1O"                        # α-D-吡喃半乳糖苷
+GALGAL = "[C@@H]1O[C@H](CO%s)[C@H](O)[C@H](O)[C@H]1O" % GAL_A.replace("1", "2")      # α-D-Gal-(1→6)-β-D-Gal
+GLCA_A = "[C@H]1O[C@H](C(=O)O)[C@@H](O)[C@H](O)[C@H]1O"                  # α-D-吡喃葡萄糖醛酸苷（α-D-葡萄糖的 C6 氧化成 COOH）；LIPID MAPS LMGL05010088、Okazaki 2013 都是 α
+SQ_A = "[C@H]1O[C@H](CS(=O)(=O)O)[C@@H](O)[C@H](O)[C@H]1O"               # 6-脱氧-6-磺基-α-D-吡喃葡萄糖苷（磺酸基中性写法）
+MAN_A = "[C@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@@H]1O"                      # α-D-吡喃甘露糖苷（α-D-葡萄糖的 C2 翻转）
+SN3_TAIL = {"Hex": GAL_B, "Hex2": GALGAL, "HexA": GLCA_A, "sq": SQ_A}
+SN3_NOTES = {"Hex": "Hexose drawn as β-galactose (MGDG)", "Hex2": "Dihexose drawn as Gal(α1→6)Gal (DGDG)",
+             "HexA": "Hexuronic acid drawn as α-glucuronic acid"}
+# 甜菜碱型头基（接在 sn-3 的 O 上）。头基里的手性碳不标构型（LIPID MAPS 也不标）
+BETAINE = {"DGTS": "CCC(C(=O)[O-])[N+](C)(C)C",                           # 4'-O-(N,N,N-三甲基)高丝氨酸
+           "DGTA": "CC(C[N+](C)(C)C)C(=O)[O-]",                           # 2'-(羟甲基)-N,N,N-三甲基-β-丙氨酸
+           "DGCC": "C(C(=O)[O-])OCC[N+](C)(C)C"}                          # 羧基(羟甲基)胆碱：甘油-O-CH(COO-)-O-CH2CH2N+Me3
+MYO = "[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O"                  # D-肌-肌醇（C1 接磷酸，最后一个环原子是 C2），和 LIPID MAPS 的 PI 同一写法
 GLC = "O[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O"
 HEX2 = "OC1OC(CO)C(OC2OC(CO)C(O)C(O)C2O)C(O)C1O"
 GLYCEROL_C2 = "[C@@H]"          # 天然 sn-甘油：磷脂的甘油 C2 是 (R)
@@ -285,42 +314,97 @@ def name_sn_order(raw):
     return [(int(t.group(1)), int(t.group(2))) for t in toks]
 
 
-def _sn_note(raw, drawn, assumed):
-    """sn 位置的说明：名字用 / 给了顺序 -> 画的顺序和名字一致就不说，不一致说"名字里的顺序没用上"；没给顺序 -> assumed 为真时说"sn 位置是假设的"。
+def _chain_label(c):
+    """一条链在 sn 说明里的写法：[O-|P-]C:DB[;OH…]（P- 链的 DB 按名字的写法，不含乙烯基 C=C）。"""
+    mods = "".join(";%s%s" % (v if v > 1 else "", k) for k, v in sorted(c["toks"].items()) if v)
+    return "%s%d:%d%s" % (c["ether"] + "-" if c["ether"] in ("O", "P") else "", c["C"], c["DB"] - (1 if c["ether"] == "P" else 0), mods)
+
+
+def _sn_assumed_text(chs, positions):
+    """"sn positions assumed: sn-1 18:0, sn-2 18:2"：画出来的每个位置上是哪条链。chs 已按画的顺序排好。"""
+    return "sn positions assumed: " + ", ".join("%s %s" % (p, _chain_label(c)) for p, c in zip(positions, chs))
+
+
+def _sn_note(raw, drawn, assumed, placed=None):
+    """sn 位置的说明：名字用 / 给了顺序 -> 画的顺序和名字一致就不说，不一致说"名字里的顺序没用上"；没给顺序 -> assumed 为真时说"sn 位置是假设的"，
+    并说明每个位置画了哪条链（placed 是那段文字）。
     drawn：画出来的 sn-1、sn-2、…… 位置上的 (C, DB)，空位 (0, 0)。"""
     given = name_sn_order(raw) if raw else None
     if given is None:
-        return "sn positions assumed" if assumed else None
+        return (placed or "sn positions assumed") if assumed else None
     drawn = list(drawn) + [(0, 0)] * (len(given) - len(drawn))
     return None if given == drawn[:len(given)] else "sn order in the name is not used"
 
 
+SN_POSITIONS = ("sn-1", "sn-2", "sn-3")
+
+
+def _written_order(raw, chs, n, base, lyso, given=None):
+    """名字用 / 给全了链的顺序（没有 0:0 占位）时，按写的顺序放链（sn-1、sn-2、sn-3）；否则 None（用默认顺序）。
+    醚链（O- / P-）只能在 sn-1：写的顺序把它放在别处，或者按 C:DB 对不上链（对应不唯一）时，也是 None。"""
+    given = given if given is not None else (name_sn_order(raw) if raw else None)
+    if given is None or lyso or base == "MG" or len(given) != n or len(chs) != n or any(g == (0, 0) for g in given):
+        return None
+
+    def key(c):
+        return (c["C"], c["DB"] - (1 if c["ether"] == "P" else 0))
+
+    pool, out = list(chs), []
+    for g in given:
+        hits = [c for c in pool if key(c) == g]
+        if not hits or any((c["toks"], c["ether"]) != (hits[0]["toks"], hits[0]["ether"]) for c in hits):
+            return None
+        out.append(hits[0])
+        pool.remove(hits[0])
+    if any(c["ether"] for c in out[1:]):
+        return None
+    return out
+
+
 # ------------------------------------------------------------------ 各类的拼装；每个函数返回 (SMILES, 假设列表, 是否用了默认拆分)
+def _pick_nacyl(raw, chs):
+    """NAPE 的 N-酰基链：名字里 C:DB 写到的最后一条（SwissLipids 的第三格）；名字没给顺序（或对不上）时取最饱和、最短的酰基链。-> (下标, 是不是猜的)"""
+    cand = [i for i, c in enumerate(chs) if not c["ether"]]
+    if not cand:
+        raise Unsupported("no acyl chain left for the N-acyl")
+    toks = [(int(a), int(b)) for a, b in _CHAIN_TOKEN.findall(str(raw).split("|")[0]) if (a, b) != ("0", "0")] if raw else []
+    if len(toks) == len(chs):
+        hits = [i for i in cand if (chs[i]["C"], chs[i]["DB"]) == toks[-1]]
+        if hits:
+            return hits[0], False
+    return min(cand, key=lambda i: (chs[i]["DB"], chs[i]["C"])), True
+
+
 def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
     tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
     ether, lyso = "ether" in mods, "lyso" in mods
-    if mods - {"ether", "lyso"}:
+    variants = mods - {"ether", "lyso"}
+    v = next(iter(variants), None)
+    if len(variants) > 1 or (v is not None and not (
+            (base in PL_HEAD and (base, v) in PL_VARIANT) or (base in ("DG", "MG") and v in SN3_TAIL))):
         raise NoStructureForClass("class " + cf)
-    n = {"MG": 1, "DG": 2, "TG": 3}.get(base, 2)
-    if base in PL_HEAD and lyso:
+    nacyl = v == "nacyl"
+    n = {"MG": 1, "DG": 2, "TG": 3}.get(base, 2)             # 甘油上的链数
+    if lyso and (base in PL_HEAD or base in BETAINE):
         n = 1
+    n_all = n + (1 if nacyl else 0)                          # 加上 N-酰基链
     plas = linkage == "P"                                    # 缩醛（P-）：醚链是 O-CH=CH-R，C1=C2 是名字规定的，标签里的 DB 含它
     split = False
     if chs is None:                                          # L1：只有总量，拆链
         split = True
         if ether:
             best = None
-            ether_c = [(tot_c, tot_db)] if n == 1 else [(16, 0), (18, 0), (18, 1), (16, 1), (20, 0), (14, 0), (18, 2)]
+            ether_c = [(tot_c, tot_db)] if n_all == 1 else [(16, 0), (18, 0), (18, 1), (16, 1), (20, 0), (14, 0), (18, 2)]
             for ec in ether_c:
-                if plas and n != 1:
+                if plas and n_all != 1:
                     ec = (ec[0], ec[1] + 1)
                 if plas and ec[1] < 1:
                     continue
-                if n == 1:
+                if n_all == 1:
                     rest = []
                 else:
                     try:
-                        rest = split_sum(tot_c - ec[0], tot_db - ec[1], n - 1)
+                        rest = split_sum(tot_c - ec[0], tot_db - ec[1], n_all - 1)
                     except Unsupported:
                         continue
                 score = chain_w(ec[0], ec[1] - (1 if plas else 0)) + sum(chain_w(*x) for x in rest)
@@ -332,16 +416,28 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
             if not plas:
                 assump.append("Ether chain drawn as O-alkyl")
         else:
-            chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(tot_c, tot_db, n)]
+            chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(tot_c, tot_db, n_all)]
+        if nacyl:
+            i, _ = _pick_nacyl(None, chs)
+            chs[i]["nacyl"] = True
+            assump.append("N-acyl chain assumed to be the most saturated one")
         if tot_o:                                            # 多出来的氧：放在最后一条（最不饱和的）酰基链上当 OH
             acyl_idx = [i for i, c in enumerate(chs) if not c["ether"]] or [0]
             chs[acyl_idx[-1]]["toks"] = {"OH": tot_o}
             assump.append("Untyped O drawn as OH")
     else:
-        if len(chs) != n:
-            raise Unsupported("chain count %d, class needs %d" % (len(chs), n))
+        if len(chs) != n_all:
+            raise Unsupported("chain count %d, class needs %d" % (len(chs), n_all))
+        if nacyl:
+            i, guessed = _pick_nacyl(raw, chs)
+            chs[i]["nacyl"] = True
+            if guessed:
+                split = True
+                assump.append("N-acyl chain assumed to be the most saturated one")
+            else:
+                assump.append("N-acyl chain taken as the last chain in the name")
         if ether and not any(c["ether"] for c in chs):       # L2 的醚类：不知道哪条是醚链，取最饱和、最短的（P- 的取带 C=C 里最饱和的）
-            pool = [k for k in range(len(chs)) if chs[k]["DB"] >= 1] if plas else list(range(len(chs)))
+            pool = [k for k in range(len(chs)) if not chs[k].get("nacyl") and (chs[k]["DB"] >= 1 or not plas)]
             if not pool:
                 raise Unsupported("no chain can carry the vinyl ether")
             i = min(pool, key=lambda k: (chs[k]["DB"], chs[k]["C"]))
@@ -356,6 +452,8 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
             last["toks"] = dict(last["toks"])
             last["toks"]["OH"] = last["toks"].get("OH", 0) + tot_o - _total_o(chs)
             assump.append("Untyped O drawn as OH")
+    nac = [c for c in chs if c.get("nacyl")]
+    chs = [c for c in chs if not c.get("nacyl")]
 
     def frag(c):
         if c["ether"] == "P":
@@ -364,57 +462,114 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
             return chain_fragment("alkyl", c, split)
         return chain_fragment("acyl", c, split)
 
-    chs = sorted(chs, key=lambda c: (0 if c["ether"] else 1, c["DB"], c["C"]))        # 醚链在 sn-1；其余 DB 少的在前
+    given = name_sn_order(raw) if raw else None
+    if nacyl and given is not None:                          # 名字里的顺序最后一格是 N-酰基链
+        given = given[:n] if len(given) == n_all else None
+    chs = _written_order(raw, chs, n, base, lyso, given) or sorted(chs, key=lambda c: (0 if c["ether"] else 1, c["DB"], c["C"]))        # 醚链在 sn-1；其余 DB 少的在前
     fr = [frag(c) for c in chs]
-    head = "O" + PL_HEAD[base] if base in PL_HEAD else None
     c2 = GLYCEROL_C2
-    if n == 1 and base in PL_HEAD:                           # 溶血磷脂：sn-1 链，sn-2 OH
-        smi = "O(%s)C%s(O)C%s" % (fr[0], c2, head)
-    elif base == "MG":
-        smi = "O(%s)C%s(O)CO" % (fr[0], c2)
-    elif base in PL_HEAD:
-        smi = "O(%s)C%s(O%s)C%s" % (fr[0], c2, fr[1], head)
-    elif base == "DG":
-        smi = "O(%s)C%s(O%s)CO" % (fr[0], c2, fr[1])
+    if base in PL_HEAD:
+        head = PL_VARIANT[(base, v)] if v else PL_HEAD[base]
+        if nacyl:
+            head = head.replace("{N}", chain_fragment("acyl", nac[0], split))
+        tail3 = "O" + head
+    elif base in BETAINE:
+        tail3 = "O" + BETAINE[base]
+    elif base == "TG":
+        tail3 = "O" + fr[2]
     else:
-        smi = "O(%s)C%s(O%s)CO%s" % (fr[0], c2, fr[1], fr[2])
+        tail3 = "O" + SN3_TAIL.get(v, "")
+    smi = ("O(%s)C%s(O)C%s" % (fr[0], c2, tail3)) if n == 1 else ("O(%s)C%s(O%s)C%s" % (fr[0], c2, fr[1], tail3))
     if base == "PI":
         assump.append("Inositol drawn without stereochemistry")
     elif base == "PG":
         assump.append("Head-group glycerol drawn without stereochemistry")
+    elif base in BETAINE:
+        assump.append("Head-group stereocentre drawn without stereochemistry")
+    for note in (SN3_NOTES.get(v), VARIANT_NOTES.get((base, v))):
+        if note:
+            assump.append(note)
     acyl = [c for c in chs if not c["ether"]]                # 醚链（O- / P-）按约定在 sn-1，位置不是猜的
     assumed = (len(acyl) >= 2 and _distinct(acyl) > 1) or (n == 1 and not ether)
     drawn = [(c["C"], c["DB"] - (1 if c["ether"] == "P" else 0)) for c in chs]        # 名字里 P- 链的 DB 不含乙烯基 C=C
     drawn += [(0, 0)] * ({"MG": 3, "DG": 3, "TG": 3}.get(base, 2) - len(drawn))
-    note = _sn_note(raw, drawn, assumed)
+    drawn += [(c["C"], c["DB"]) for c in nac]
+    note = _sn_note(raw, drawn, assumed, _sn_assumed_text(chs, SN_POSITIONS))
     if note:
         assump.append(note)
     return smi, assump, split
 
 
-def _cardiolipin(chs, sm, assump, raw=None):
+def _cardiolipin(chs, sm, assump, raw=None, lyso=False):
+    n = 3 if lyso else 4
     split = chs is None
     if split:
-        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), 4)]
-    elif len(chs) != 4:
-        raise Unsupported("CL needs 4 chains")
+        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), n)]
+    elif len(chs) != n:
+        raise Unsupported("CL needs %d chains" % n)
     tot_o = sm.get("O", 0)
     if tot_o > _total_o(chs):                                # 未分型的氧 -> 最后一条链上的 OH
         chs[-1]["toks"] = dict(chs[-1]["toks"])
         chs[-1]["toks"]["OH"] = chs[-1]["toks"].get("OH", 0) + tot_o - _total_o(chs)
         assump.append("Untyped O drawn as OH")
     fr = [chain_fragment("acyl", c, split) for c in chs]
-    # 两个外侧甘油都是 sn-1,2-二酰基-sn-甘油-3-磷酸（都是 R；第二个从磷酸端写，标记要翻过来）；中间的甘油不标构型
-    smi = "O(%s)C[C@@H](O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O%s)CO%s" % tuple(fr)
-    note = _sn_note(raw, [(c["C"], c["DB"]) for c in chs], _distinct(chs) > 1)
+    if lyso:                                                 # MLCL：第二个甘油的 sn-2' 位是游离 OH
+        smi = "O(%s)C[C@@H](O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O)CO%s" % tuple(fr)
+        assump.append("Missing acyl position assumed at sn-2'")
+        placed = _sn_assumed_text(chs, ("sn-1", "sn-2", "sn-1'"))
+        drawn = [(c["C"], c["DB"]) for c in chs]
+    else:
+        # 两个外侧甘油都是 sn-1,2-二酰基-sn-甘油-3-磷酸（都是 R；第二个从磷酸端写，标记要翻过来）；中间的甘油不标构型
+        smi = "O(%s)C[C@@H](O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O%s)CO%s" % tuple(fr)
+        placed = _sn_assumed_text([chs[0], chs[1], chs[3], chs[2]], ("sn-1", "sn-2", "sn-1'", "sn-2'"))        # the SMILES writes the second glycerol from its C2 chain
+        drawn = [(c["C"], c["DB"]) for c in chs]
+    note = _sn_note(raw, drawn, _distinct(chs) > 1, placed)
     if note:
         assump.append(note)
     return smi, assump, split
 
 
+def _bmp(chs, sm, assump):
+    """BMP（LBPA）：sn-1-甘油磷酸-sn-1'-甘油（S,S），两条酰基链在 2、2' 位（天然 BMP）。两个甘油对称，哪条链放哪个甘油是同一个分子。"""
+    split = chs is None
+    if split:
+        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), 2)]
+    elif len(chs) != 2:
+        raise Unsupported("BMP needs 2 chains")
+    tot_o = sm.get("O", 0)
+    if tot_o > _total_o(chs):
+        chs[-1]["toks"] = dict(chs[-1]["toks"])
+        chs[-1]["toks"]["OH"] = chs[-1]["toks"].get("OH", 0) + tot_o - _total_o(chs)
+        assump.append("Untyped O drawn as OH")
+    fr = [chain_fragment("acyl", c, split) for c in chs]
+    smi = "OC[C@H](O%s)COP(=O)(O)OC[C@@H](O%s)CO" % tuple(fr)
+    assump.append("BMP drawn as S,S 2,2'-diacyl; acyl positions assumed")
+    return smi, assump, split
+
+
+def _wax_ester(chs, sm, assump):
+    """蜡酯：脂肪酸 + 脂肪醇。名字只给两条链（LIPID+ 里无序），哪条是酸、哪条是醇名字没说：取 DB 少的作酸（相同取短的），两条相同则不需要假设。
+    依据：LIPID MAPS 的蜡酯（295 个有结构的）里，两链 DB 不同时 C=C 在醇一侧的有 153 个、在酸一侧的 52 个。"""
+    split = chs is None
+    if split:
+        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), 2)]
+    elif len(chs) != 2:
+        raise Unsupported("WE needs 2 chains")
+    tot_o = sm.get("O", 0)
+    acid, alc = sorted(chs, key=lambda c: (c["DB"], c["C"]))
+    if tot_o > _total_o(chs):                                # 未分型的氧 -> 酸链上的 OH
+        acid["toks"] = dict(acid["toks"])
+        acid["toks"]["OH"] = acid["toks"].get("OH", 0) + tot_o - _total_o(chs)
+        assump.append("Untyped O drawn as OH")
+    if (acid["C"], acid["DB"], sorted(acid["toks"].items())) != (alc["C"], alc["DB"], sorted(alc["toks"].items())):
+        split = True
+        assump.append("Fatty acid and fatty alcohol chains assumed: the more saturated chain as the acid")
+    return "O(%s)%s" % (chain_fragment("acyl", acid, split), chain_fragment("alkyl", alc, split)), assump, split
+
+
 def _sphingolipid(cf, chs, sm, assump):
     tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
-    has_acyl = cf != "SPB"
+    has_acyl = cf not in ("SPB", "SPB-phos")
     split = False
     if chs is None:
         split = True
@@ -460,12 +615,19 @@ def _sphingolipid(cf, chs, sm, assump):
     if n_oh == 3:                                            # 植物鞘氨醇：1,3-二醇在模板里，这里只加 4-OH
         bt["OH"] = 1
     fb = chain_fragment("base", dict(C=b["C"], DB=b["DB"], toks=bt, t=(n_oh == 3)), split)
-    head = {"Cer": "O", "SM": "OP(=O)([O-])OCC[N+](C)(C)C", "SPB": "O", "Cer-Hex": GLC, "Cer-Hex2": HEX2}[cf]
+    ins = "OP(=O)(O)O" + MYO
+    head = {"Cer": "O", "SM": "OP(=O)([O-])OCC[N+](C)(C)C", "SPB": "O", "Cer-Hex": GLC, "Cer-Hex2": HEX2, "Cer-phos": "OP(=O)(O)O",
+            "Cer-phos-etn": "OP(=O)(O)OCCN", "SPB-phos": "OP(=O)(O)O", "Cer-Ins-phos": ins,
+            "Cer-Hex-Ins-phos": ins[:-1] + "O" + MAN_A}[cf]         # 肌醇的 C2（最后一个环原子）上接 α-Man
     assump.append("Natural configuration at the sphingoid base")
     if cf == "Cer-Hex":
         assump.append("Hexose drawn as β-glucose")
     elif cf == "Cer-Hex2":
         assump.append("Sugars drawn without stereochemistry")
+    elif cf in ("Cer-Ins-phos", "Cer-Hex-Ins-phos"):
+        assump.append("Inositol drawn as myo-inositol, phosphate at C1")
+        if cf == "Cer-Hex-Ins-phos":
+            assump.append("Hexose drawn as α-mannose on inositol O2 (MIPC)")
     if not has_acyl:
         return "N[C@@H](C%s)[C@H](O)%s" % (head, fb), assump, split
     fa = chain_fragment("acyl", chs[1], split, oh_pos=[2])
@@ -493,6 +655,8 @@ def _single_chain(cf, chs, sm, assump):
     if cf == "FOH":
         return "O" + chain_fragment("alkyl", c, split), assump, split
     f = chain_fragment("acyl", c, split)
+    if cf == "FAL":                                          # 醛基碳要带一个 H（带标记的碳是方括号原子，不会自动补 H）
+        return f.replace("[C:%d](=O)" % FLAG_SPLIT, "[CH:%d](=O)" % FLAG_SPLIT, 1) if split else f, assump, split
     if cf == "FA":
         return "O" + f, assump, split
     if cf == "CAR":
@@ -576,16 +740,20 @@ def build(r, raw=None):
     chs = chains_of(r) if r["level"] >= 2 else None
     chs = chs or None
     assump = []
-    if base in PL_HEAD or base in ("DG", "TG", "MG"):
+    if base in PL_HEAD or base in ("DG", "TG", "MG") or base in BETAINE:
         return _glycerolipid(cf, base, mods, chs, sm, assump, r["meta"].get("ether_linkage", ""), raw)
-    if cf == "CL":
-        return _cardiolipin(chs, sm, assump, raw)
+    if cf in ("CL", "CL-lyso"):
+        return _cardiolipin(chs, sm, assump, raw, lyso=cf == "CL-lyso")
+    if cf == "BMP":
+        return _bmp(chs, sm, assump)
     if base in ("Cer", "SM", "SPB"):
-        if cf not in ("Cer", "SM", "SPB", "Cer-Hex", "Cer-Hex2"):
+        if cf not in ("Cer", "SM", "SPB", "Cer-Hex", "Cer-Hex2", "Cer-phos", "Cer-phos-etn", "Cer-Ins-phos", "Cer-Hex-Ins-phos", "SPB-phos"):
             raise NoStructureForClass("class " + cf)
         return _sphingolipid(cf, chs, sm, assump)
-    if cf in ("FA", "FOH", "CAR", "FA-etn", "FA-amide"):
+    if cf in ("FA", "FOH", "CAR", "FA-etn", "FA-amide", "FAL"):
         return _single_chain(cf, chs, sm, assump)
+    if cf == "WE":
+        return _wax_ester(chs, sm, assump)
     if cf == "ST-oacyl":
         return _sterol_ester(chs, sm, assump)
     if cf == "FAHFA":
@@ -602,27 +770,41 @@ CLASS_CONST = {
     "Cer": (0, 1, 1, 1, 0, 0), "SM": (5, 13, 2, 4, 1, 0), "SPB": (0, 3, 1, 0, 0, 0), "Cer-Hex": (6, 11, 1, 6, 0, 0), "Cer-Hex2": (12, 21, 1, 11, 0, 0),
     "FA": (0, 0, 0, 2, 0, 0), "FOH": (0, 2, 0, 1, 0, 0), "CAR": (7, 13, 1, 4, 0, 0), "FA-etn": (2, 5, 1, 2, 0, 0), "FA-amide": (0, 1, 1, 1, 0, 0),
     "ST-oacyl": (0, -8, 0, 1, 0, 0), "FAHFA": (0, -2, 0, 3, 0, 0),
+    # 以下是后加的类，常数由已有类加上头基的分子式差得到（见下），并和 class_info 的 "class-intrinsic O" 以及 LIPID MAPS 的分子式逐个对过（tests）：
+    # 糖甘油脂 = DG / MG + 糖残基（己糖 C6H10O5、二己糖 C12H20O10、己糖醛酸 C6H8O6、磺基奎诺糖 C6H10O7S）
+    "DG-Hex": (9, 14, 0, 10, 0, 0), "DG-Hex2": (15, 24, 0, 15, 0, 0), "DG-HexA": (9, 12, 0, 11, 0, 0), "DG-sq": (9, 14, 0, 12, 0, 1),
+    "MG-Hex": (9, 16, 0, 9, 0, 0), "MG-Hex2": (15, 26, 0, 14, 0, 0), "MG-sq": (9, 16, 0, 11, 0, 1),
+    # 甜菜碱 = DG + C7H14NO2（DGTS、DGTA）或 C7H14NO3（DGCC）头基 - H
+    "DGTS": (10, 17, 1, 7, 0, 0), "DGTA": (10, 17, 1, 7, 0, 0), "DGCC": (10, 17, 1, 8, 0, 0),
+    # PE + CH2 / 2 CH2；PA + C2H4 / CH2；NAPE = PE + 酰基 - H；PIP = PI + HPO3（每个磷酸）；BMP 是 PG 的同分异构体
+    "PE-me": (6, 12, 1, 8, 1, 0), "PE-me2": (7, 14, 1, 8, 1, 0), "PA-OEt": (5, 9, 0, 8, 1, 0), "PA-OMe": (4, 7, 0, 8, 1, 0),
+    "PE-nacyl": (5, 8, 1, 9, 1, 0), "PI-phos": (9, 16, 0, 16, 2, 0), "PI-phos2": (9, 17, 0, 19, 3, 0), "PI-phos3": (9, 18, 0, 22, 4, 0),
+    "BMP": (6, 11, 0, 10, 1, 0),
+    # CerP = Cer + HPO3；PE-Cer = Cer + C2H6NO3P；IPC = CerP + 肌醇 - H2O；MIPC = IPC + 己糖残基；S1P = SPB + HPO3
+    "Cer-phos": (0, 2, 1, 4, 1, 0), "Cer-phos-etn": (2, 7, 2, 4, 1, 0), "Cer-Ins-phos": (6, 12, 1, 9, 1, 0), "Cer-Hex-Ins-phos": (12, 22, 1, 14, 1, 0),
+    "SPB-phos": (0, 4, 1, 3, 1, 0),
+    "WE": (0, 0, 0, 2, 0, 0), "FAL": (0, 0, 0, 1, 0, 0),             # 蜡酯 = 酸 + 醇 - H2O（两条链的 C、DB 相加，和 FA 同常数）；醛的 O 在头里
 }
 _ELEMENTS = "CHNOPS"
+LYSO_BASES = set(PL_HEAD) | {"CL", "DGTS", "DGCC"}               # 有 lyso 形式的类（MG 本身就是单链，DG / TG 没有 lyso）
 
 
 def expected_elements(r):
     """normalize 结果 -> 按 LIPID+ 总量算出的元素个数 {C, H, N, O, P, S}；类没有常数时为 None。"""
     cf = r["class_full"]
-    base, mods = cf.split("-")[0], cf.split("-")[1:]
+    parts = cf.split("-")
+    base = parts[0]
     sm = r["meta"].get("sum") or {}
     if not {"C", "DB"} <= set(sm):
         return None
-    if cf in CLASS_CONST:
-        const, rest = CLASS_CONST[cf], []
-    elif base in PL_HEAD or base in ("MG", "DG", "TG"):
-        const, rest = CLASS_CONST[base], mods
-    else:
+    rest = [m for m in parts[1:] if m in ("ether", "lyso")]            # ether、lyso 各 H +2、O -1
+    key = "-".join(m for m in parts if m not in ("ether", "lyso"))
+    if key not in CLASS_CONST:
         return None
-    if set(rest) - {"ether", "lyso"} or ("lyso" in rest and base not in PL_HEAD):
+    if ("ether" in rest and not (base in PL_HEAD or base in ("MG", "DG", "TG"))) or ("lyso" in rest and base not in LYSO_BASES):
         return None
-    c0, h0, n0, o0, p0, s0 = const
-    for _ in rest:                                           # ether、lyso 各 H +2、O -1
+    c0, h0, n0, o0, p0, s0 = CLASS_CONST[key]
+    for _ in rest:
         h0, o0 = h0 + 2, o0 - 1
     C, DB, O = sm["C"], sm["DB"], sm.get("O", 0)
     return dict(zip(_ELEMENTS, (c0 + C, h0 + 2 * C - 2 * DB, n0, o0 + O, p0, s0)))

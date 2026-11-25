@@ -24,7 +24,7 @@ export type Field = {
 export type Help = string | string[];
 export type Block = {
   type: string; title?: string | null; columns?: string[]; caption?: string | null;
-  items?: { label: string; unit?: string; help?: Help }[]; label?: string; key?: string | null; id?: string | null;
+  items?: { label: string; unit?: string; help?: Help; optional?: boolean }[]; label?: string; key?: string | null; id?: string | null;
   help?: Help;              // any block: static "?" popover next to the title (runtime data.help is added to it)
   style?: string;           // cards: "metric" = compact metric cards
   row_help?: boolean;       // table / grouptable: trailing "?" column for per-row help

@@ -107,12 +107,54 @@ def read_name(raw):
     return r
 
 
-def name_cards(r):
-    """The LIPID+ and LIPID MAPS card data of a normalize() result: {"lipid_plus": {...}, "lipid_maps": {...}}."""
+_LM_CHAIN = re.compile(r"^(?:[OP]-)?(\d+):(\d+)")
+_SN_CLASSES = {"PC", "PE", "PS", "PG", "PI", "PA", "DG", "TG"}        # glycerolipids / glycerophospholipids that carry sn-1, sn-2 (, sn-3)
+
+
+def structural_species(r, raw):
+    """LIPID MAPS "Structural species" (sn-resolved): the molecular species chains joined with "/" in the order the name was written.
+    Only for a glycero(phospho)lipid whose name gives every chain with "/" and no 0:0 placeholder; None otherwise, or when the chains cannot be matched
+    to the written order by C:DB (two different chains with the same C:DB)."""
+    from mzdesk.lipid.structure import name_sn_order
+
+    given = name_sn_order(raw) if raw else None
+    mol = r.get("LM_molecular")
+    if given is None or not isinstance(mol, str) or (0, 0) in given:
+        return None
+    base, *mods = str(r.get("class_full") or "").split("-")
+    if base not in _SN_CLASSES or "lyso" in mods:
+        return None
+    head, _, body = mol.partition(" ")
+    chains = body.split("_")
+    keys = []
+    for c in chains:
+        m = _LM_CHAIN.match(c)
+        if not m:
+            return None
+        keys.append((int(m.group(1)), int(m.group(2))))
+    if len(chains) != len(given) or sorted(keys) != sorted(given):
+        return None
+    out = []
+    for g in given:
+        hits = {c for c, k in zip(chains, keys) if k == g}
+        if len(hits) != 1:
+            return None
+        out.append(hits.pop())
+    if any(c[:2] in ("O-", "P-") for c in out[1:]):               # an ether chain is at sn-1 only: the drawing does not follow this order, so no row
+        return None
+    return head + " " + "/".join(out)
+
+
+def name_cards(r, raw=None):
+    """The LIPID+ and LIPID MAPS card data of a normalize() result: {"lipid_plus": {...}, "lipid_maps": {...}}.
+    raw (the typed name) adds the LIPID MAPS "Structural species" row when the name gives the sn order with "/"."""
+    maps = [("Species", _maps_value(r, "LM_species", "species")), ("Molecular species", _maps_value(r, "LM_molecular", "molecular"))]
+    sn = structural_species(r, raw)
+    if sn:
+        maps.append(("Structural species", sn))
     return {
         "lipid_plus": {"values": _present(L1=r["L1"], L2=r["L2"], L3=r["L3"])},
-        "lipid_maps": {"values": {k: v for k, v in (("Species", _maps_value(r, "LM_species", "species")),
-                                                    ("Molecular species", _maps_value(r, "LM_molecular", "molecular"))) if v}},
+        "lipid_maps": {"values": {k: v for k, v in maps if v}},
     }
 
 
@@ -121,7 +163,7 @@ def run_lipid_short_name(inputs):
     r = read_name(raw)
     _, svg, assumptions, no_structure = illustrate(r, raw)
     outputs = {
-        **name_cards(r),
+        **name_cards(r, raw),
         "no_structure": {"items": [no_structure] if no_structure else []},
         "assumptions": {"items": assumptions},
         "flags": {"items": flag_lines(r, raw)},

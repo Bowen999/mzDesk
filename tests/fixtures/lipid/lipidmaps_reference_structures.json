@@ -1,0 +1,121 @@
+{
+ "MGDG 16:0/18:1": {
+  "lm_id": "LMGL05010025",
+  "lm_name": "MGDG(16:0/18:1(9Z))",
+  "sys_name": "1-hexadecanoyl-2-(9Z-octadecenoyl)-3-O-beta-D-galactosyl-sn-glycerol",
+  "formula": "C43H80O10",
+  "smiles": "C(O[C@H]1[C@H](O)[C@@H](O)[C@@H](O)[C@@H](CO)O1)[C@]([H])(OC(CCCCCCC/C=C\\CCCCCCCC)=O)COC(CCCCCCCCCCCCCCC)=O"
+ },
+ "DGDG 18:2/18:2": {
+  "lm_id": "LMGL05010085",
+  "lm_name": "DGDG(18:2(9Z,12Z)/18:2(9Z,12Z))",
+  "sys_name": "1,2-di-(9Z,12Z-octadecadienoyl)-3-(alpha-D-galactosyl-1-6-beta-D-galactosyl)-sn-glycerol",
+  "formula": "C51H88O15",
+  "smiles": "O([C@H]1[C@H](O)[C@@H](O)[C@@H](O)[C@@H](CO[C@@H]2[C@H](O)[C@@H](O)[C@@H](O)[C@@H](CO)O2)O1)C[C@]([H])(OC(CCCCCCC/C=C\\C/C=C\\CCCCC)=O)COC(CCCCCCC/C=C\\C/C=C\\CCCCC)=O"
+ },
+ "SQDG 16:0/16:0": {
+  "lm_id": "LMGL05010004",
+  "lm_name": "SQDG(16:0/16:0)",
+  "sys_name": "1,2-dihexadecanoyl-3-(6'-sulfo-alpha-D-quinovosyl)-sn-glycerol",
+  "formula": "C41H78O12S",
+  "smiles": "[C@](CO[C@@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](CS(O)(=O)=O)O1)([H])(OC(CCCCCCCCCCCCCCC)=O)COC(=O)CCCCCCCCCCCCCCC"
+ },
+ "SQMG 16:0": {
+  "lm_id": "LMGL04010021",
+  "lm_name": "SQMG(16:0/0:0)",
+  "sys_name": "1-hexadecanoyl-3-(6'-sulfo-alpha-D-quinovosyl)-sn-glycerol",
+  "formula": "C25H48O11S",
+  "smiles": "[C@](CO[C@@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](CS(O)(=O)=O)O1)([H])(O)COC(=O)CCCCCCCCCCCCCCC"
+ },
+ "DGMG 16:0": {
+  "lm_id": "LMGL04010017",
+  "lm_name": "DGMG(16:0/0:0)",
+  "sys_name": "1-hexadecanoyl-3-O-(6'-O-alpha-D-galactosyl-beta-D-galactosyl)-sn-glycerol",
+  "formula": "C31H58O14",
+  "smiles": "C(O[C@H]1[C@H](O)[C@@H](O)[C@@H](O)[C@@H](CO[C@@H]2[C@H](O)[C@@H](O)[C@@H](O)[C@@H](CO)O2)O1)[C@]([H])(O)COC(CCCCCCCCCCCCCCC)=O"
+ },
+ "DGTS 16:0/16:0": {
+  "lm_id": "LMGL07010007",
+  "lm_name": "DGTS(16:0/16:0)",
+  "sys_name": "1,2-dihexadecanoyl-sn-glycero-3-O-(N,N,N-trimethyl)-homoserine",
+  "formula": "C42H81NO7",
+  "smiles": "[C@](COCCC(C(=O)[O-])[N+](C)(C)C)([H])(OC(CCCCCCCCCCCCCCC)=O)COC(CCCCCCCCCCCCCCC)=O"
+ },
+ "DGCC 16:0/16:0": {
+  "lm_id": "LMGL07010010",
+  "lm_name": "DGCC(16:0/16:0)",
+  "sys_name": "1,2-hexadecanoyl-sn-glycero-3-O-carboxy-(hydroxymethyl)-choline",
+  "formula": "C42H81NO8",
+  "smiles": "[C@](COC(C([O-])=O)OCC[N+](C)(C)C)([H])(OC(CCCCCCCCCCCCCCC)=O)COC(CCCCCCCCCCCCCCC)=O"
+ },
+ "LDGTS 16:0": {
+  "lm_id": "LMGL06010002",
+  "lm_name": "MGTS(16:0/0:0)",
+  "sys_name": "1-hexadecanoyl-sn-glycero-3-O-(N,N,N-trimethyl)-homoserine",
+  "formula": "C26H51NO6",
+  "smiles": "[C@](COCCC(C(=O)[O-])[N+](C)(C)C)([H])(O)COC(CCCCCCCCCCCCCCC)=O"
+ },
+ "PE-NMe 16:0/16:0": {
+  "lm_id": "LMGP02010337",
+  "lm_name": "PE-NMe(16:0/16:0)",
+  "sys_name": "1,2-dihexadecanoyl-sn-glycero-3-phospho-N-methylethanolamine",
+  "formula": "C38H76NO8P",
+  "smiles": "[C@](COP(=O)(O)OCCNC)([H])(OC(CCCCCCCCCCCCCCC)=O)COC(CCCCCCCCCCCCCCC)=O"
+ },
+ "PE-NMe2 16:0/16:0": {
+  "lm_id": "LMGP02010325",
+  "lm_name": "PE-NMe2(16:0/16:0)",
+  "sys_name": "1,2-dihexadecanoyl-sn-glycero-3-phospho-N,N-dimethylethanolamine",
+  "formula": "C39H78NO8P",
+  "smiles": "[C@](COP(=O)(O)OCCN(C)C)([H])(OC(CCCCCCCCCCCCCCC)=O)COC(CCCCCCCCCCCCCCC)=O"
+ },
+ "CerP d18:1/16:0": {
+  "lm_id": "LMSP02050002",
+  "lm_name": "CerP(d18:1/16:0)",
+  "sys_name": "N-(hexadecanoyl)-sphing-4-enine-1-phosphate",
+  "formula": "C34H68NO6P",
+  "smiles": "[C@](COP(=O)(O)O)([H])(NC(CCCCCCCCCCCCCCC)=O)[C@]([H])(O)/C=C/CCCCCCCCCCCCC"
+ },
+ "CerP d18:0/16:0": {
+  "lm_id": "LMSP02050003",
+  "lm_name": "CerP(d18:0/16:0)",
+  "sys_name": "N-(hexadecanoyl)-sphinganine-1-phosphate",
+  "formula": "C34H70NO6P",
+  "smiles": "[C@](COP(=O)(O)O)([H])(NC(CCCCCCCCCCCCCCC)=O)[C@]([H])(O)CCCCCCCCCCCCCCC"
+ },
+ "CerPE d14:1/18:0": {
+  "lm_id": "LMSP03020001",
+  "lm_name": "CerPE(d14:1(4E)/18:0)",
+  "sys_name": "N-(octadecanoyl)-tetradecasphing-4-enine-1-phosphoethanolamine",
+  "formula": "C34H69N2O6P",
+  "smiles": "C(CN)OP(OC[C@]([H])(NC(CCCCCCCCCCCCCCCCC)=O)[C@]([H])(O)/C=C/CCCCCCCCC)(=O)O"
+ },
+ "WE 16:0_16:0": {
+  "lm_id": "LMFA07010001",
+  "lm_name": "Palmityl palmitate",
+  "sys_name": "hexadecanyl hexadecanoate",
+  "formula": "C32H64O2",
+  "smiles": "CCCCCCCCCCCCCCCC(OCCCCCCCCCCCCCCCC)=O"
+ },
+ "FAL 7:0": {
+  "lm_id": "LMFA06000001",
+  "lm_name": "Enanthaldehyde",
+  "sys_name": "heptanal",
+  "formula": "C7H14O",
+  "smiles": "C([H])(CCCCCC)=O"
+ },
+ "GlcADG 16:0/16:0": {
+  "lm_id": "LMGL05010088",
+  "lm_name": "alpha-GlcADAG(16:0/16:0)",
+  "sys_name": "1,2-dihexadecanoyl-3-O-alpha-D-glucuronosyl-sn-glycerol",
+  "formula": "C41H76O11",
+  "smiles": "O([C@@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](C(=O)O)O1)C[C@]([H])(OC(CCCCCCCCCCCCCCC)=O)COC(CCCCCCCCCCCCCCC)=O"
+ },
+ "PI 16:0/18:1": {
+  "lm_id": "LMGP06010001",
+  "lm_name": "PI 16:0/18:1(9Z)",
+  "sys_name": "1-hexadecanoyl-2-(9Z-octadecenoyl)-sn-glycero-3-phospho-(1'-myo-inositol)",
+  "formula": "C43H81O13P",
+  "smiles": "[C@]([H])(OC(CCCCCCC/C=C\\CCCCCCCC)=O)(COP(=O)(O)O[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O)COC(CCCCCCCCCCCCCCC)=O"
+ }
+}

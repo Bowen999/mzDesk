@@ -142,7 +142,7 @@ def pick_adduct(smiles, positive, precursor_mz):
 def step_names(q):
     from mzdesk.api.runners import lipid as lipid_page
 
-    cards = lipid_page.name_cards(q.lipid)
+    cards = lipid_page.name_cards(q.lipid, q.name)
     flags = lipid_page.flag_lines(q.lipid, q.name)
     blocks = [_module_block("lipid_short_name", "lipid_plus", cards["lipid_plus"]),
               _module_block("lipid_short_name", "lipid_maps", cards["lipid_maps"])]
@@ -229,11 +229,37 @@ def run_query(q, progress=None):
     if got.get(3):
         blocks += got[3]["blocks"]
     if got[2] and got[2]["assumptions"]:
-        blocks.append(notes_block("assumptions", "Assumptions", got[2]["assumptions"], collapsed=True))
+        blocks.append(notes_block("assumptions", "Assumptions", got[2]["assumptions"], collapsed=False))
     flags = (got.get(1) or {}).get("flags") or []
     if flags:
         blocks.append(notes_block("flags", "Flags", flags, collapsed=True))
     return make_result(PIPELINE_ID, steps, answer(q, got), blocks, _warnings(q, steps, got))
+
+
+SN_ASSUMED = "sn positions assumed"
+# 名字没写、画图时选了一种的头基 / 链角色（图上没有色标，只在这句里说）
+HEAD_CHOICES = ("Hexose drawn as", "Dihexose drawn as", "Hexuronic acid drawn as", "Phosphate position", "N-acyl chain", "BMP drawn as",
+                "Fatty acid and fatty alcohol", "Missing acyl position")
+
+
+def assumed_label(assumptions):
+    """What the name does not give, from the real assumptions: "Assumed: sn positions (sn-1 18:0, sn-2 18:2); C=C positions. Shaded parts of the structure are assumed." """
+    parts, heads = [], []
+    for a in assumptions:
+        if a.startswith(SN_ASSUMED):
+            chains = a[len(SN_ASSUMED):].lstrip(": ")
+            parts.append("sn positions" + (f" ({chains})" if chains else ""))
+        elif a == "Chains split by the default rule":
+            parts.append("chain split")
+        elif a == "C=C positions assumed":
+            parts.append("C=C positions")
+        elif a == "Group positions assumed":
+            parts.append("group positions")
+        elif a.startswith(HEAD_CHOICES):
+            heads.append(a[0].lower() + a[1:])
+    if not parts and not heads:
+        return "The name does not give every detail; the shaded parts of the structure are assumed."
+    return f"Assumed: {'; '.join(parts + heads)}." + (" Shaded parts of the structure are assumed." if parts else "")
 
 
 def answer(q, got):
@@ -253,7 +279,7 @@ def answer(q, got):
         statement = f"{who} explains {n} of {total} peaks ({v['Explained intensity']} % of the intensity)."
         level, level_label = None, None
         if struct and struct["illustrative"] and struct["assumptions"]:
-            level, level_label = "Assumed parts", "The name does not give every detail; the shaded parts of the structure are assumed."
+            level, level_label = "Assumed parts", assumed_label(struct["assumptions"])
         return make_answer(statement, level, level_label, facts)
     if struct is None and q.lipid is not None:
         return make_answer(f"{label} has no illustrative structure, so the fragments were not explained. {NO_STRUCTURE_HINT}", facts=facts)

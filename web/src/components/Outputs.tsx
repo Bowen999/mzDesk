@@ -148,7 +148,7 @@ export function OutputBlock({ block, data, status }: { block: Block; data?: Bloc
     case "cards": return (
       <div className="out">
         <Title block={block} data={data} status={shown} />
-        <div className={"cards" + (block.style === "metric" ? " metric" : "")}>{block.items!.map(it => {
+        <div className={"cards" + (block.style === "metric" ? " metric" : "")}>{block.items!.filter(it => !(it.optional && data && data.values?.[it.label] === undefined)).map(it => {
           const [value, note, vhelp] = cardParts(data?.values?.[it.label]);
           const lines = helpLines(it.help, vhelp);
           const label = t(it.label, specContext(block.id, it.label));          // a cards label stays English in the spec (it is the key into the run's values): the dictionary translates it here

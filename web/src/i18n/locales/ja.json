@@ -1238,5 +1238,9 @@
   "Meaning": "意味",
   "On bits": "オンビット",
   "Open a fingerprint to see its set bits (counted from 0).": "フィンガープリントを開くと、オンのビット（0 始まり）を表示します。",
-  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS、MACCS、Klekota-Roth、ECFP4（半径 2、2048 ビット）を scikit-fingerprints で計算します。"
+  "PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints.": "PubChem CACTVS、MACCS、Klekota-Roth、ECFP4（半径 2、2048 ビット）を scikit-fingerprints で計算します。",
+  "Chains with sn positions": "sn 位置付きの鎖",
+  "Species and Molecular species have no sn positions.": "Species と Molecular species には sn 位置が含まれません。",
+  "Structural species": "Structural species",
+  "Structural species has them: it appears when the name gives the sn order with /.": "Structural species には含まれます。名称が / で sn の順序を示す場合に表示されます。"
 }
