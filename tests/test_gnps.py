@@ -334,6 +334,28 @@ def test_fastmasst_failures_are_not_zero_hits(tmp_path, monkeypatch):
     assert r.status_code == 502 and "offline" in r.json()["detail"]
 
 
+@pytest.mark.parametrize("error, expected", [
+    ({"error": "<urlopen error [Errno -2] Name or service not known>"}, "maintenance or has moved"),
+    ({"error": "__ERR__ <urlopen error [Errno 8] nodename nor servname provided, or not known>"}, "does not resolve"),
+    ({"error": "HTTP Error 503: Service Unavailable"}, "probably for maintenance (HTTP 503)"),
+    ({"error": "HTTP Error 502: Bad Gateway"}, "down or restarting (HTTP 502)"),
+    ("timeout after 300s waiting for the search (limit 300s)", "did not finish it in time"),
+    ({"error": "<urlopen error timed out>"}, "did not respond"),
+    ({"error": "not-json", "raw": "x"}, "returned an error: not-json"),
+])
+def test_fastmasst_server_errors_are_explained(error, expected):
+    assert expected in web._fasst_reason(error)
+
+
+def test_fastmasst_dns_failure_is_reported_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("MZDESK_CACHE_DIR", str(tmp_path))
+    dns = {"error": "<urlopen error [Errno -2] Name or service not known>"}
+    monkeypatch.setattr(g, "fasst_search", lambda *a, **k: ({"error": dns}, {"task_id": None, "raw": None, "elapsed_s": 0, "n_poll_errors": 0}))
+    r = _post("gnps_fastmasst", spectrum={"source": "Paste", "value": "100 1"}, precursor_mz="300", library="both")
+    detail = r.json()["detail"]
+    assert r.status_code == 502 and detail.count("api.fasst.gnps2.org") == 1 and "Errno" not in detail and "try again later" in detail
+
+
 def test_reference_and_suspect_library_hits_are_separate(tmp_path, monkeypatch):
     monkeypatch.setenv("MZDESK_CACHE_DIR", str(tmp_path))
     raw = [{"USI": "mzspec:GNPS:GNPS-LIBRARY:accession:A", "Dataset": "GNPS Library", "Cosine": 0.9,

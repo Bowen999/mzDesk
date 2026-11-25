@@ -2,6 +2,11 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.2 (2026-11-25)
+
+- [Spectrum in Which Set](/docs/gnps_fastmasst): when the GNPS2 fastMASST server is down or busy, the error now says so in plain words (address does not resolve, HTTP 502/503/504, timeout, no answer), once, with "Please try again later." It no longer shows the raw network error for each library.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.1 (2026-11-22)
 
 - [Properties & Groups](/docs/properties): new **Fingerprints** blocks with PubChem CACTVS, MACCS, Klekota-Roth and Morgan/ECFP4 (scikit-fingerprints): a summary, the set bits of each fingerprint, and two downloads (set bits as CSV, full 0/1 strings).
