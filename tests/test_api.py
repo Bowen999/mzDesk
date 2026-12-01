@@ -106,7 +106,7 @@ def test_the_workflows():
         (1, "Adduct"), (2, "Formula"), (3, "Library search"), (4, "MS-FINDER structures"), (5, "FRIGID structures"),
         (6, "Merge and re-rank"), (7, "Isomer check"), (8, "Answer")]
     assert "structure" not in {f["id"] for f in esi["inputs"] if f.get("id")}       # the old "Candidate structure" field is gone
-    assert len(esi["examples"]) == 2
+    assert [[e["label"] for e in p["examples"]] for p in PIPELINES] == [["Caffeine"], ["Glycine"], ["Caffeine"], ["PG 18:1/18:1"]]
     assert [s["title"] for s in targeted["stages"]] == ["Identity", "Platform", "Separation", "Ionization", "Adducts", "Non-MS detection",
                                                         "Derivatization", "Known methods", "Theoretical m/z"]
     assert [s["title"] for s in ei_ms["stages"]] == ["Spectrum cleanup", "EI library search", "Derivatization markers", "Candidates", "Derivatives",

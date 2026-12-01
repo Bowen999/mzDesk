@@ -4,7 +4,7 @@
   "root": { "groups": "group", "subgroups": "group", "pipelines": "pipeline", "modules": "module" },
   "kinds": {
     "group": { "text": ["title"] },
-    "module": { "text": ["title", "one_liner", "network"], "children": { "inputs": "field", "outputs": "block" } },
+    "module": { "text": ["title", "one_liner", "network", "example_label"], "children": { "inputs": "field", "outputs": "block" } },
     "pipeline": { "text": ["title", "one_liner", "network"], "children": { "inputs": "field", "examples": "example" } },
     "example": { "text": ["label"] },
     "field": { "text": ["label", "help", "placeholder", "auto_label", "caption", "columns"], "lookup": ["section", "options"] },

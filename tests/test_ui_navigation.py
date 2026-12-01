@@ -94,12 +94,12 @@ def test_results_survive_navigation_and_clear_only_current_page(browser):
     from selenium.webdriver.support.ui import WebDriverWait
 
     browser.get(URL.rstrip("/") + "/modules/structure_formats")
-    button(browser, "Load example").click()
-    button(browser, "Run Structure & Formats").click()
+    button(browser, "example: Testosterone").click()
+    button(browser, "Run").click()
     visible_text(browser, "Structure result retained")
     browser.find_element(By.CSS_SELECTOR, 'a[href$="/pipelines/esi_ms2_annotation"]').click()
-    button(browser, "Load example: Caffeine, library match").click()
-    button(browser, "Run workflow").click()
+    button(browser, "example: Caffeine").click()
+    button(browser, "Run").click()
     visible_text(browser, "Workflow result retained")
 
     browser.back()
@@ -120,13 +120,13 @@ def test_results_survive_navigation_and_clear_only_current_page(browser):
 def test_run_finishes_while_another_page_is_open(browser):
     browser.get(URL.rstrip("/") + "/modules/structure_formats")
     browser.execute_script("window.__delayModule = true")
-    button(browser, "Load example").click()
-    button(browser, "Run Structure & Formats").click()
+    button(browser, "example: Testosterone").click()
+    button(browser, "Run").click()
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support.ui import WebDriverWait
     WebDriverWait(browser, 5).until(lambda d: d.execute_script("return !!window.__releaseModule"))
     browser.find_element(By.CSS_SELECTOR, 'a[href$="/pipelines/esi_ms2_annotation"]').click()
-    button(browser, "Run workflow")
+    button(browser, "Run")
     browser.execute_script("window.__releaseModule()")
     browser.back()
     visible_text(browser, "Old structure result")
@@ -138,8 +138,8 @@ def test_clear_ignores_a_late_result(browser):
 
     browser.get(URL.rstrip("/") + "/modules/structure_formats")
     browser.execute_script("window.__delayModule = true")
-    button(browser, "Load example").click()
-    button(browser, "Run Structure & Formats").click()
+    button(browser, "example: Testosterone").click()
+    button(browser, "Run").click()
     WebDriverWait(browser, 5).until(lambda d: d.execute_script("return !!window.__releaseModule"))
     button(browser, "Clear").click()
     visible_text(browser, "previous run may still finish")
@@ -147,8 +147,8 @@ def test_clear_ignores_a_late_result(browser):
     WebDriverWait(browser, 5).until(lambda d: d.execute_script("return window.__oldModuleDone"))
     assert not browser.find_elements(By.XPATH, "//main//*[not(ancestor::*[@hidden]) and contains(text(), 'Old structure result')]")
     # Run a fresh request: if the old one can overwrite it, the page's state is not isolated.
-    button(browser, "Load example").click()
-    button(browser, "Run Structure & Formats").click()
+    button(browser, "example: Testosterone").click()
+    button(browser, "Run").click()
     visible_text(browser, "Structure result retained")
     assert len(browser.find_elements(By.CSS_SELECTOR, '[data-module="structure_formats"] .verdict')) == 1
 
@@ -190,15 +190,15 @@ def test_clear_workflow_ignores_a_late_start(browser):
 
     browser.get(URL.rstrip("/") + "/pipelines/esi_ms2_annotation")
     browser.execute_script("window.__delayWorkflow = true")
-    button(browser, "Load example: Caffeine, library match").click()
-    button(browser, "Run workflow").click()
+    button(browser, "example: Caffeine").click()
+    button(browser, "Run").click()
     WebDriverWait(browser, 5).until(lambda d: d.execute_script("return !!window.__releaseWorkflow"))
     button(browser, "Clear").click()
     visible_text(browser, "previous workflow may still finish")
     browser.execute_script("window.__delayWorkflow = false; window.__releaseWorkflow()")
     # A new run is allowed, and only that run should be polled and displayed.
-    button(browser, "Load example: Caffeine, library match").click()
-    button(browser, "Run workflow").click()
+    button(browser, "example: Caffeine").click()
+    button(browser, "Run").click()
     visible_text(browser, "Workflow result retained")
     assert browser.execute_script("return window.__workflowPolls") == 1
 
@@ -209,14 +209,14 @@ def test_switching_pages_dismisses_pending_network_confirmation(browser):
 
     browser.get(URL.rstrip("/") + "/modules/structure_formats")
     browser.find_element(By.CSS_SELECTOR, 'a[href$="/pipelines/esi_ms2_annotation"]').click()
-    button(browser, "Run workflow")
+    button(browser, "Run")
     browser.back()
-    button(browser, "Load example").click()
+    button(browser, "example: Testosterone").click()
     browser.find_element(By.CSS_SELECTOR, 'button[aria-label="Internet search"]').click()
-    button(browser, "Run Structure & Formats").click()
+    button(browser, "Run").click()
     WebDriverWait(browser, 5).until(lambda d: d.find_elements(By.CSS_SELECTOR, '[role="dialog"][aria-modal="true"]'))
     browser.forward()
-    button(browser, "Run workflow")
+    button(browser, "Run")
     WebDriverWait(browser, 5).until(lambda d: not d.find_elements(By.CSS_SELECTOR, '[role="dialog"][aria-modal="true"]'))
     assert browser.execute_script("return window.__moduleCalls") == 0
 

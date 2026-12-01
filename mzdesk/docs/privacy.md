@@ -13,12 +13,12 @@ The server keeps:
 
 | What | Content |
 |---|---|
-| Usage counts | Time, page, module, status, run time, browser family, the referring site and a visitor ID. No IP address and no inputs. |
+| Usage counts | Time, page, module or download/export event, status, run time, whether a run used the built-in example or your own input, browser family, the referring site, a two-letter country/region code, a same-browser returning flag (yes/no) and a daily visitor ID. No IP address and no inputs. |
 | Lookup cache | The answers of compound lookups, filed under the request, which holds the name, ID, InChIKey or SMILES looked up. An answer is reused for 30 days, then deleted. |
 | Crash reports | The error and where it happened. Input fields are listed by name and size, not by value. |
 | Feedback | What you write and the screenshots you attach. See [Feedback](/docs/feedback). |
 
-No IP address is written to disk: the web server keeps no access log. The visitor ID is a hash of a secret key, the day, the IP address and the browser. A visitor counts once a day and cannot be followed from one day to the next.
+No IP address is written to disk: the web server keeps no access log. The country/region code is looked up from the address in memory and only the two-letter code is saved. The visitor ID is a hash of a secret key, the day, the IP address and the browser. A visitor counts once a day and cannot be followed from one day to the next on the server.
 
 ## Local version
 

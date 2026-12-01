@@ -61,10 +61,8 @@ details.form-section[open] > :not(summary) { animation: fold-in .22s var(--ease-
 @keyframes fold-in { from { opacity: 0; transform: translateY(-4px); } }
 .gnps-advanced > summary { color: var(--ink-2); }
 .actions { margin-top: 20px; padding-top: 18px; }
-.btn { transition: background .15s, border-color .15s, transform .12s, box-shadow .15s; }
-.btn:active:not(:disabled) { transform: translateY(1px) scale(.985); }
-.chip, .tab, .rx-opt, .pill { transition: color .15s, background .15s, border-color .15s, transform .12s; }
-.chip:active, .tab:active { transform: scale(.97); }
+.btn { transition: background-color .15s ease, border-color .15s ease, color .15s ease, filter .15s ease, transform .15s var(--ease-out), box-shadow .15s var(--ease-out); }
+.chip, .tab, .rx-opt, .pill { transition: color .15s ease, background-color .15s ease, border-color .15s ease, transform .15s var(--ease-out), box-shadow .15s var(--ease-out); }
 .input-summary { animation: fold-in .25s var(--ease-out); }
 
 /* ---------------------------------------------------------------- alerts: the one contrast colour */
@@ -210,10 +208,9 @@ details.tl-details > summary:focus-visible { outline: 2px solid var(--accent); o
 .chip-item a:hover { color: var(--accent); }
 .chip-more {
   padding: 2px 11px; color: var(--accent-ink); background: var(--accent-bg); border: 1px solid var(--accent-line); border-radius: 999px;
-  font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.55; cursor: pointer; transition: background .15s, transform .12s;
+  font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.55; cursor: pointer; transition: background-color .15s ease, transform .15s var(--ease-out);
 }
 .chip-more:hover { background: var(--accent-line); }
-.chip-more:active { transform: scale(.97); }
 @keyframes chip-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .chip-item { animation: none; } }
 
@@ -241,10 +238,9 @@ details.tl-details > summary:focus-visible { outline: 2px solid var(--accent); o
 /* ---------------------------------------------------------------- long tables fold: the first rows, then one button */
 .fold-more {
   display: block; width: 100%; margin-top: 6px; padding: 7px 12px; color: var(--accent-ink); background: var(--accent-bg); border: 1px solid var(--accent-line);
-  border-radius: 8px; font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: background .15s, transform .12s;
+  border-radius: 8px; font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: background-color .15s ease, transform .15s var(--ease-out);
 }
 .fold-more:hover { background: var(--accent-line); }
-.fold-more:active { transform: scale(.99); }
 .nav-sub-links { animation: fold-in .2s var(--ease-out); }
 .fields > .field-slot:first-child > .field-heading { margin-top: 0; padding-top: 0; border-top: 0; }
 
@@ -270,3 +266,174 @@ details.tl-details > summary:focus-visible { outline: 2px solid var(--accent); o
 .crash-page { max-width: 560px; }
 .crash-text { color: var(--muted); }
 @media (max-width: 640px) { .report-row { grid-template-columns: auto minmax(0, 1fr); } .report-row .badge { justify-self: start; } .report-title { grid-column: 1 / -1; } }
+
+/* ---------------------------------------------------------------- tactile click feedback: ~60 ms press-in, 150 ms spring release */
+.link-btn { display: inline-block; }
+
+.page-button, .fv-open, .workflow-tabs button, .gm-site, .copy, .feedback-add, input::file-selector-button,
+.rail-btn, .rail-item, .theme-switch button, .lang-btn, .feedback-btn, .sidebar .lock-btn, .menu-btn,
+.hp-btn, .fv-close, .feedback-close, .feedback-shot-x, .mol3d-reset, .cand-toggle, .gt-link,
+.link-btn, .cell-expand, .cell-depict,
+.nav-link, .nav-sub-title, .internet-switch, .lang-menu button,
+.gm-row, .gt-head, .gt-toggle, .report-row,
+details.form-section > summary, .gnps-advanced > summary, details.tl-details > summary, .tl-node,
+.out-details > summary, .answer-details > summary, .setup-log summary, .alert details summary,
+.radio-row label, .check-line {
+  transition: color .15s ease, background-color .15s ease, border-color .15s ease, opacity .15s ease, transform .15s var(--ease-out), box-shadow .15s var(--ease-out);
+}
+
+/* buttons, example/pill chips, tabs, reagent/site pills, pagination, View and Copy */
+.btn:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px) scale(.98); box-shadow: none; filter: brightness(.95);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+.btn.secondary:active:not(:disabled):not([aria-disabled="true"]),
+.btn.ghost:active:not(:disabled):not([aria-disabled="true"]) {
+  filter: none; background-color: var(--hover);
+}
+.chip:active:not(:disabled):not([aria-disabled="true"]),
+.tab:active:not(:disabled):not([aria-disabled="true"]),
+.rx-opt:active:not(:disabled):not([aria-disabled="true"]),
+button.pill.has-help:active:not(:disabled):not([aria-disabled="true"]),
+.gm-site:active:not(:disabled):not([aria-disabled="true"]),
+.fv-open:active:not(:disabled):not([aria-disabled="true"]),
+.page-button:active:not(:disabled):not([aria-disabled="true"]),
+.workflow-tabs button:active:not(:disabled):not([aria-disabled="true"]),
+.copy:active:not(:disabled):not([aria-disabled="true"]),
+.feedback-add:active:not(:disabled):not([aria-disabled="true"]),
+input:not(:disabled)::file-selector-button:active {
+  transform: translateY(1px) scale(.98); background-color: var(--hover); box-shadow: none;
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+.chip.on:active:not(:disabled):not([aria-disabled="true"]),
+.tab.on:active:not(:disabled):not([aria-disabled="true"]),
+.rx-opt.on:active:not(:disabled):not([aria-disabled="true"]),
+.gm-site.on:active:not(:disabled):not([aria-disabled="true"]),
+.workflow-tabs button.selected:active:not(:disabled):not([aria-disabled="true"]),
+.chip-more:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px) scale(.98); background-color: var(--accent-line);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+.fold-more:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px) scale(.99); background-color: var(--accent-line);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+
+/* compact icon buttons and inline text triggers */
+.rail-btn:active:not(:disabled):not([aria-disabled="true"]),
+.rail-item:active:not(:disabled):not([aria-disabled="true"]),
+.theme-switch button:active:not(:disabled):not([aria-disabled="true"]),
+.lang-btn:active:not(:disabled):not([aria-disabled="true"]),
+.feedback-btn:active:not(:disabled):not([aria-disabled="true"]),
+.sidebar .lock-btn:active:not(:disabled):not([aria-disabled="true"]),
+.menu-btn:active:not(:disabled):not([aria-disabled="true"]),
+.hp-btn:active:not(:disabled):not([aria-disabled="true"]),
+.fv-close:active:not(:disabled):not([aria-disabled="true"]),
+.feedback-close:active:not(:disabled):not([aria-disabled="true"]),
+.feedback-shot-x:active:not(:disabled):not([aria-disabled="true"]),
+.mol3d-reset:active:not(:disabled):not([aria-disabled="true"]),
+.cand-toggle:active:not(:disabled):not([aria-disabled="true"]),
+.gt-link:active:not([aria-disabled="true"]) {
+  transform: scale(.96);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+.link-btn:active:not(:disabled):not([aria-disabled="true"]),
+.cell-expand:active:not(:disabled):not([aria-disabled="true"]),
+.cell-depict:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px) scale(.97); opacity: .8;
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+
+/* sidebar links, switches and menus */
+.nav-link:active:not([aria-disabled="true"]),
+.nav-sub-title:active:not(:disabled):not([aria-disabled="true"]),
+.internet-switch:not(.soon):active:not(:disabled):not([aria-disabled="true"]),
+.lang-menu button:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(.985); background-color: var(--hover);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+.sidebar-blue .nav-link:not(.active):active:not([aria-disabled="true"]),
+.sidebar-blue .nav-sub-title:active:not(:disabled):not([aria-disabled="true"]),
+.sidebar-blue .rail-item:not(.active):active:not(:disabled):not([aria-disabled="true"]),
+.sidebar-blue .sidebar .rail-btn:active:not(:disabled):not([aria-disabled="true"]),
+.sidebar-blue .internet-switch:not(.soon):active:not(:disabled):not([aria-disabled="true"]),
+.sidebar-blue .sidebar .feedback-btn:active:not(:disabled):not([aria-disabled="true"]),
+.sidebar-blue .sidebar .lang-btn:active:not(:disabled):not([aria-disabled="true"]),
+.sidebar-blue .sidebar .lock-btn:active:not(:disabled):not([aria-disabled="true"]),
+.sidebar-blue .theme-switch button:not(.on):active:not(:disabled):not([aria-disabled="true"]) {
+  background-color: rgba(255, 255, 255, .16);
+}
+.sidebar-blue .nav-link.active:active:not([aria-disabled="true"]),
+.sidebar-blue .rail-item.active:active:not(:disabled):not([aria-disabled="true"]),
+.sidebar-blue .theme-switch button.on:active:not(:disabled):not([aria-disabled="true"]) {
+  background-color: rgba(255, 255, 255, .9);
+}
+
+/* disclosures, option labels, functional-group cards and group-table headers */
+details.form-section > summary, .gnps-advanced > summary, .setup-log summary, .alert details summary { transform-origin: left center; }
+details.form-section > summary:active,
+.gnps-advanced > summary:active,
+.out-details > summary:active,
+.answer-details > summary:active,
+.setup-log summary:active,
+.alert details summary:active {
+  transform: translateY(1px) scale(.985); color: var(--ink);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+details.tl-details > summary:active { background-color: var(--hover); transition-duration: 60ms; }
+details.tl-details > summary:active .tl-node { transform: scale(.94); transition-duration: 60ms; }
+.radio-row label:not(:has(:disabled)):active,
+.check-line:not(:has(:disabled)):active {
+  transform: scale(.98);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+.gm-row:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px) scale(.985); background-color: var(--hover);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+.gm-row.on:active:not(:disabled):not([aria-disabled="true"]) { background-color: var(--accent-line); }
+.gt-head:active:not(:has(.gt-link:active, .hp-btn:active)) { background-color: var(--hover); transition-duration: 60ms; }
+.gt-head:active:not(:has(.gt-link:active, .hp-btn:active)) .gt-toggle {
+  transform: translateY(1px) scale(.99); transform-origin: left center;
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+
+/* clickable table and report rows: surface tint + inner toggle press only (no transform on <tr>) */
+.out-table tbody tr.cand-row:active:not(:has(a:active, button:not(.cand-toggle):active)) > td,
+.out-table tr.row-open:active:not(:has(a:active, button:active)) > td {
+  background-color: var(--hover); transition: background-color 60ms ease;
+}
+.out-table tr.row-open.is-shown:active:not(:has(a:active, button:active)) > td { background-color: var(--accent-line); }
+.out-table tbody tr.cand-row:active:not(:has(a:active, button:not(.cand-toggle):active)) .cand-toggle {
+  transform: scale(.94); background-color: var(--accent-bg);
+  transition-duration: 60ms; transition-timing-function: ease-out;
+}
+.report-row:active:not(:disabled):not([aria-disabled="true"]) { background-color: var(--hover); transition-duration: 60ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .chip, .tab, .rx-opt, .pill, .chip-more, .fold-more,
+  .page-button, .fv-open, .workflow-tabs button, .gm-site, .copy, .feedback-add, input::file-selector-button,
+  .rail-btn, .rail-item, .theme-switch button, .lang-btn, .feedback-btn, .sidebar .lock-btn, .menu-btn,
+  .hp-btn, .fv-close, .feedback-close, .feedback-shot-x, .mol3d-reset, .cand-toggle, .gt-link,
+  .link-btn, .cell-expand, .cell-depict,
+  .nav-link, .nav-sub-title, .internet-switch, .lang-menu button,
+  .gm-row, .gt-head, .gt-toggle, .report-row,
+  details.form-section > summary, .gnps-advanced > summary, details.tl-details > summary, .tl-node,
+  .out-details > summary, .answer-details > summary, .setup-log summary, .alert details summary,
+  .radio-row label, .check-line {
+    transition: none;
+  }
+  .btn:active, .chip:active, .tab:active, .rx-opt:active, button.pill.has-help:active, .chip-more:active, .fold-more:active,
+  .page-button:active, .fv-open:active, .workflow-tabs button:active, .gm-site:active, .copy:active, .feedback-add:active, input::file-selector-button:active,
+  .rail-btn:active, .rail-item:active, .theme-switch button:active, .lang-btn:active, .feedback-btn:active, .sidebar .lock-btn:active, .menu-btn:active,
+  .hp-btn:active, .fv-close:active, .feedback-close:active, .feedback-shot-x:active, .mol3d-reset:active, .cand-toggle:active, .gt-link:active,
+  .link-btn:active, .cell-expand:active, .cell-depict:active,
+  .nav-link:active, .nav-sub-title:active, .internet-switch:active, .lang-menu button:active,
+  .gm-row:active, .gt-head:active .gt-toggle,
+  details.form-section > summary:active, .gnps-advanced > summary:active, details.tl-details > summary:active .tl-node,
+  .out-details > summary:active, .answer-details > summary:active, .setup-log summary:active, .alert details summary:active,
+  .radio-row label:active, .check-line:active,
+  .out-table tbody tr.cand-row:active .cand-toggle {
+    transform: none;
+  }
+}

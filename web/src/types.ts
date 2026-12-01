@@ -36,7 +36,7 @@ export type Block = {
 };
 export type Module = {
   id: string; title: string; cls: string; group: string; subgroup: string | null; live: boolean;
-  one_liner: string; inputs: Field[]; outputs: Block[]; example: Record<string, any> | null;
+  one_liner: string; inputs: Field[]; outputs: Block[]; example: Record<string, any> | null; example_label?: string;
   network?: string;          // what the page sends online; present only on pages that use the internet
   based_on?: string[];       // what the page is built on ("MetFrag", "mzDesk"): the line at its foot
 };

@@ -2,6 +2,14 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.6 (2026-12-01)
+
+- Every workflow and module now has one example button that names its input, such as **example: Caffeine**, translated into the six interface languages.
+- Module pages no longer show grey placeholder boxes before a run or while a run is in progress, matching the workflows.
+- Buttons, tabs, chips, sidebar links and table controls now give immediate press feedback when clicked.
+- [Privacy and Internet Search](/docs/privacy): usage counts now also record a two-letter country code (resolved in memory without storing IP addresses) and anonymous conversion counts for the maintainer statistics page.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.5 (2026-11-25)
 
 - [Spectrum in Which Set](/docs/gnps_fastmasst): when the GNPS2 fastMASST API address (api.fasst.gnps2.org) fails, mzDesk now runs the same search on the address the fastMASST web page uses (fasst.gnps2.org). Since 2026-11-25 the API address no longer resolves, so searches failed although the web page worked. These searches have no task ID. The run information says which address answered.

@@ -53,25 +53,26 @@ export function ModuleHead({ mod }: { mod: Module; spec?: Spec }) {
   return <PageHead icon={moduleIcon(mod)} title={mod.title} flow={mod.one_liner} preview={!mod.live} />;
 }
 
-/** Everything under the inputs once a run has a result (or is running): the verdict, the warnings and the output blocks.
+/** Everything under the inputs once a run has a result: the verdict, the warnings and the output blocks.
  *  The Session report draws it with ok = true. */
-export function ModuleResults({ mod, result, ok, busy, stale }:
+export function ModuleResults({ mod, result, ok, stale }:
   { mod: Module; result: RunResult | null; ok: boolean; busy: boolean; seconds?: number | null; stale: boolean }) {
   const t = useT();
+  if (!ok || !result) return null;
   const gnps = mod.subgroup === "gnps";
   return (
     <>
-      {ok && stale && <div className="alert warn">{t("Inputs changed. Run again to update the results.")}</div>}
-      {ok && result?.verdict && (
+      {stale && <div className="alert warn">{t("Inputs changed. Run again to update the results.")}</div>}
+      {result.verdict && (
         <div className="verdict" aria-live="polite">
           <p className="verdict-text"><RichText text={result.verdict} /></p>
         </div>
       )}
-      {ok && gnps && !!result!.warnings?.length && <div className="alert warn gnps-notices" role="note">
-        <ul>{result!.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+      {gnps && !!result.warnings?.length && <div className="alert warn gnps-notices" role="note">
+        <ul>{result.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
       </div>}
-      {ok && !gnps && result!.warnings?.map((w, i) => <div className="alert warn" key={i}>{w}</div>)}
-      <OutputList blocks={mod.outputs} outputs={ok ? result!.outputs : null} hide={ok ? coveredCards(mod.outputs, result!.outputs, result!.verdict) : []} live={mod.live} busy={busy} />
+      {!gnps && result.warnings?.map((w, i) => <div className="alert warn" key={i}>{w}</div>)}
+      <OutputList blocks={mod.outputs} outputs={result.outputs} hide={coveredCards(mod.outputs, result.outputs, result.verdict)} live={mod.live} busy={false} />
     </>
   );
 }
@@ -89,17 +90,19 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
   const guard = useNetworkGuard();                 // asks before an online run while Internet search is off
   const ticket = useRef(0);       // Clear or a newer run invalidates an older response
   const confirming = useRef(false);
+  const runSourceRef = useRef<"own" | "example">("own");
   const valuesRef = useRef(values);
   valuesRef.current = values;
   const errorRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const elapsed = useElapsed(run.busy);
-  useEffect(() => { ticket.current++; dropRun("module", id); if (mod) { setValues(initialValues(mod.inputs)); setRun(IDLE); setEditing(true); setErrors({}); setFormError(""); } }, [id]);
+  useEffect(() => { ticket.current++; runSourceRef.current = "own"; dropRun("module", id); if (mod) { setValues(initialValues(mod.inputs)); setRun(IDLE); setEditing(true); setErrors({}); setFormError(""); } }, [id]);
   useEffect(() => { if (!active) guard.cancel(); }, [active, guard.cancel]);
   useEffect(() => { if (run.error) errorRef.current?.focus(); }, [run.error]);
   if (!mod) return <p className="page">{t("Unknown module.")}</p>;
 
   const subgroup = spec.subgroups.find(s => s.id === mod.subgroup)?.title;
+  const exampleLabel = (mod as Module & { example_label?: string }).example_label;
   const gnps = mod.subgroup === "gnps";
   const signature = JSON.stringify(values);
   const ok = run.result?.status === "ok" && !run.busy;
@@ -111,6 +114,7 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
   const runLabel = run.busy ? <><span className="spinner" aria-hidden="true" />{elapsed !== null && elapsed >= 1 ? t("Running · {n} s", { n: Math.floor(elapsed) }) : t("Running…")}</> : t("Run");
 
   const update = (fid: string, v: any) => {
+    runSourceRef.current = "own";
     setValues(prev => ({ ...prev, [fid]: v }));
     if (errors[fid]) setErrors(prev => { const next = { ...prev }; delete next[fid]; return next; });
     if (formError) setFormError("");
@@ -123,6 +127,7 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
   const loadExample = () => {
     if (!mod.example) return;
     ticket.current++; confirming.current = false; guard.cancel(); dropRun("module", mod.id);
+    runSourceRef.current = "example";
     setValues({ ...initialValues(mod.inputs), ...mod.example });
     setRun(IDLE);
     setEditing(true);
@@ -133,6 +138,7 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
   const clear = () => {
     ticket.current++;
     confirming.current = false;
+    runSourceRef.current = "own";
     guard.cancel();
     dropRun("module", mod.id);
     setValues(initialValues(mod.inputs));
@@ -171,8 +177,10 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
     if (!ready || ticket.current !== mine) return;
     setNetNote("");
     const t0 = performance.now(), started = signature;
-    setRun(r => ({ ...IDLE, busy: true, result: r.result, signature: r.signature }));
+    dropRun("module", mod.id);
+    setRun({ ...IDLE, busy: true, signature: started });
     try {
+      if (typeof window !== "undefined") (window as unknown as { __mzdeskRunSource?: string }).__mzdeskRunSource = runSourceRef.current;
       const result = await runModule(mod.id, payload);
       if (ticket.current !== mine) return;
       const seconds = (performance.now() - t0) / 1000;
@@ -235,7 +243,7 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
           <div className="actions">
             <button className="btn" onClick={go} disabled={run.busy} aria-busy={run.busy}>{runLabel}</button>
             <button className="btn ghost" type="button" onClick={clear}>{t("Clear")}</button>
-            {mod.example && <button className="btn secondary" type="button" disabled={run.busy} onClick={loadExample}>{t("Load example")}</button>}
+            {mod.example && <button className="btn secondary" type="button" disabled={run.busy} onClick={loadExample}>{exampleLabel ? t("example: {name}", { name: exampleLabel }) : t("Load example")}</button>}
             {ok && !stale && <button className="btn ghost" type="button" onClick={() => setEditing(false)}>{t("Hide inputs")}</button>}
             <span className="msg" aria-live="polite">
               {netNote || (run.result?.status === "placeholder" && t("Not connected yet: nothing computes on this page."))}
@@ -250,7 +258,7 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
           {run.log && <details><summary>{t("Tool log")}</summary><pre className="code">{run.log}</pre></details>}
         </div>)}
 
-      <ModuleResults mod={mod} result={run.result} ok={ok} busy={run.busy} stale={stale} />
+      {ok && <ModuleResults mod={mod} result={run.result} ok={ok} busy={run.busy} stale={stale} />}
       <PageFoot id={mod.id} basedOn={mod.based_on} />
       {guard.dialog}
     </div>

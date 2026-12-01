@@ -6,7 +6,7 @@ This page takes you from opening mzDesk to your first result in about three minu
 
 1. Open [mzdesk.com](https://mzdesk.com).
 2. In the sidebar, under **Workflows**, click **MS/MS Annotation**.
-3. Click **Caffeine, library match**. The form fills with a caffeine MS/MS spectrum and its precursor m/z, 195.0877.
+3. Click **example: Caffeine**. The form fills with a caffeine MS/MS spectrum and its precursor m/z, 195.0877.
 4. Click **Run**. The bar shows the current step, for example `Step 3 of 8 · Library search`.
 5. Read the answer card at the top of the results.
 6. Click **Session report** in the sidebar to download everything on screen. See [Session Report](/docs/session-report).
@@ -40,7 +40,7 @@ Below the card:
 7. **Theme, language and the bug button** for [feedback](/docs/feedback).
 8. **Page head**. The page name and one line: what you give, an arrow, what you get.
 9. **Input form**. A `*` marks a required field. Workflows keep rarely used options under **Advanced**. See [Inputs and Formats](/docs/inputs).
-10. **Run** and **Clear**, then the example buttons: **Load example** on a module, one button per example on a workflow. **Clear** empties the form and the results.
+10. **Run**, **Clear** and the example button (such as **example: Caffeine**). **Clear** empties the form and the results.
 11. **Progress bar**, then the answer, tables and figures. A `?` opens a short explanation. See [Reading Results](/docs/reading-results).
 12. **Steps timeline** (workflows). One row per step with its status, a note and its time. Click a step to see its tables.
 
@@ -48,6 +48,6 @@ The foot of every page names the tools it is **Based on** (see [Licenses and Bas
 
 ## Next
 
-- Try a module: open **Library Search** and click **Load example**.
+- Try a module: open **Library Search** and click **example: Caffeine**.
 - Use your own data: [Inputs and Formats](/docs/inputs).
 - Run mzDesk on your own computer: [Local Version](/docs/local-version).

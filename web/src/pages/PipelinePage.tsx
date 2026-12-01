@@ -114,8 +114,9 @@ export function PipelinePage({ id, spec, active }: { id: string; spec: Spec; act
   const guard = useNetworkGuard();               // asks before an online run while Internet search is off
   const ticket = useRef(0);                      // Clear, a newer run or unmount ends polling of an older job
   const confirming = useRef(false);
+  const runSourceRef = useRef<"own" | "example">("own");
   useEffect(() => {
-    ticket.current++; dropRun("workflow", id);
+    ticket.current++; runSourceRef.current = "own"; dropRun("workflow", id);
     setValues(initialValues(pipe ? pipe.inputs : [])); setJob(null); setBusy(false); setHasStartedJob(false); setError(""); setErrors({}); setRequestedAdduct(null);
     return () => { ticket.current++; };
   }, [id]);
@@ -124,17 +125,20 @@ export function PipelinePage({ id, spec, active }: { id: string; spec: Spec; act
 
   const shown = visibleFields(pipe.inputs, values);
   const update = (fid: string, v: any) => {
+    runSourceRef.current = "own";
     setValues(prev => ({ ...prev, [fid]: v }));
     if (errors[fid]) setErrors(prev => { const next = { ...prev }; delete next[fid]; return next; });
     if (netNote) setNetNote("");
   };
   const loadExample = (example: Record<string, any>) => {
     ticket.current++; confirming.current = false; guard.cancel(); dropRun("workflow", pipe.id);
+    runSourceRef.current = "example";
     setValues({ ...initialValues(pipe.inputs), ...example }); setJob(null); setBusy(false); setHasStartedJob(false); setError(""); setErrors({}); setRequestedAdduct(null); setNetNote("");
   };
   const clear = () => {
     ticket.current++;
     confirming.current = false;
+    runSourceRef.current = "own";
     guard.cancel();
     dropRun("workflow", pipe.id);
     setValues(initialValues(pipe.inputs)); setJob(null); setBusy(false); setHasStartedJob(false); setError("");
@@ -171,6 +175,7 @@ export function PipelinePage({ id, spec, active }: { id: string; spec: Spec; act
     const t0 = performance.now();
     try {
       setRequestedAdduct(requestedAdductOf(pipe.id, payload));
+      if (typeof window !== "undefined") (window as unknown as { __mzdeskRunSource?: string }).__mzdeskRunSource = runSourceRef.current;
       const { job_id } = await startPipeline(pipe.id, payload);
       if (ticket.current !== mine) return;
       setHasStartedJob(true);
@@ -221,7 +226,7 @@ export function PipelinePage({ id, spec, active }: { id: string; spec: Spec; act
           <button className="btn" onClick={run} disabled={busy} aria-busy={busy}>{busy ? <><span className="spinner" aria-hidden="true" />{t("Running…")}</> : t("Run")}</button>
           <button className="btn ghost" type="button" onClick={clear}>{t("Clear")}</button>
           {(pipe.examples ?? []).map(ex => (
-            <button className="btn secondary" type="button" key={ex.label} disabled={busy} onClick={() => loadExample(ex.values)}>{ex.label}</button>))}
+            <button className="btn secondary" type="button" key={ex.label} disabled={busy} onClick={() => loadExample(ex.values)}>{t("example: {name}", { name: ex.label })}</button>))}
           <span className="msg" aria-live="polite">{netNote}</span>
         </div>
       </div>

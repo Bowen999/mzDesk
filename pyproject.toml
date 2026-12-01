@@ -20,7 +20,7 @@ packages = { find = { include = ["mzdesk", "mzdesk.*"] } }
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "third_party_licenses/*.txt"]
 
 [tool.setuptools.package-data]
-mzdesk = ["lib/*.js", "lib/*.LICENSE.txt", "lib/*.jar", "lib/msfinder/*.ini", "lib/msfinder/*.cs", "lib/msfinder/win/*", "lib/frigid/*", "ms2/frigid_driver/*.py", "static/**/*", "docs/*.md", "docs/img/*.svg", "install/*", "data/**/*", "gnps/data/*", "lipid_name_map/data/**/*"]
+mzdesk = ["api/*.bin", "lib/*.js", "lib/*.LICENSE.txt", "lib/*.jar", "lib/msfinder/*.ini", "lib/msfinder/*.cs", "lib/msfinder/win/*", "lib/frigid/*", "ms2/frigid_driver/*.py", "static/**/*", "docs/*.md", "docs/img/*.svg", "install/*", "data/**/*", "gnps/data/*", "lipid_name_map/data/**/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "mzdesk.__version__" }

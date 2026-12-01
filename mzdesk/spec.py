@@ -211,12 +211,14 @@ def grouptable(columns, title=None, id=None, help=None, caption=None, key=None, 
 
 
 # ---- 模块 ----
-def module(id, title, cls, one_liner, inputs, outputs, group="modules", subgroup=None, live=False, example=None, network=None, based_on=None):
+def module(id, title, cls, one_liner, inputs, outputs, group="modules", subgroup=None, live=False, example=None, example_label=None, network=None, based_on=None):
     """network: a sentence saying what the page sends online; the frontend asks first when Internet search is off.
     based_on: short names of what the page relies on, the most important first, at most 4 (external engines / models / data, then "mzDesk" for its own rules);
     the frontend writes "Based on …" at the foot of the page."""
     m = {"id": id, "title": title, "cls": cls, "group": group, "subgroup": subgroup, "live": live,
          "one_liner": one_liner, "inputs": inputs, "outputs": outputs, "example": example}
+    if example_label:
+        m["example_label"] = example_label
     if network:
         m["network"] = network
     if based_on:
@@ -342,7 +344,7 @@ MODULES = [
                help="Suspect names are propagated annotations.", compact=True),
          table(["Search", "Candidates", "Verified", "Diagnostic pass", "Not selected", "Fetch failed"], "Diagnostic verification", id="verification"),
          downloads("Full results", id="downloads")], subgroup="gnps", live=True,
-        example={"spectrum": _paste(LEUCINE_GNPS_MS2), "precursor_mz": "132.102", "name": "L-leucine"},
+        example={"spectrum": _paste(LEUCINE_GNPS_MS2), "precursor_mz": "132.102", "name": "L-leucine"}, example_label="L-Leucine",
         network="The spectrum is sent to GNPS2 fastMASST, and hits are verified through the public GNPS USI service. GNPS2 Explorer is asked for the titles of the hit datasets; only the dataset accessions are sent.",
         based_on=["fastMASST", "GNPS", "Pan-ReDU"]),
 
@@ -357,7 +359,7 @@ MODULES = [
          downloads("Full results", id="downloads"),
          table(["Status", "Dataset", "Source", "Files", "Positive", "Negative", "Alternating", "Unknown", "Other"], "Datasets", id="datasets", page_size=10, compact=True),
          table(["Column", "Value", "Files"], "Matched metadata values", id="values", page_size=10, compact=True)],
-        subgroup="gnps", live=True, example={"organism": "Mus musculus", "body_part": "brain", "min_files": 13, "polarity": "both"},
+        subgroup="gnps", live=True, example={"organism": "Mus musculus", "body_part": "brain", "min_files": 13, "polarity": "both"}, example_label="Mouse brain",
         based_on=["Pan-ReDU", "GNPS"]),
 
     module("gnps_massql", "Fragment Pattern", "A", "MS file + fragment or neutral-loss query → matching MS2 spectra",
@@ -368,7 +370,7 @@ MODULES = [
          downloads("Full results", id="downloads"),
          table(["Scan", "Precursor m/z", "RT (min)", "Polarity", "Charge", "Peaks", "Title", "Matched conditions"], "Matching spectra", id="matches", page_size=10, compact=True)], subgroup="gnps", live=True,
         example={"query": "QUERY scaninfo(MS2DATA) WHERE MS2PROD=44.04942:TOLERANCEMZ=0.01",
-                 "input_file": {"name": "leucine-example.mgf", "base64": _MASSQL_EXAMPLE}},
+                 "input_file": {"name": "leucine-example.mgf", "base64": _MASSQL_EXAMPLE}}, example_label="L-Leucine",
         based_on=["MassQL", "pyOpenMS"]),
 
     module("identity", "Identity", "B", "Compound → names, IDs, classification",
@@ -386,7 +388,7 @@ MODULES = [
          table(["Species", "Source"], "Species", id="species"),
          table(["Source", "Grade", "Vendors"], "Standards & availability", id="standards"),
          table(["Source", "Signal", "Hazard statements"], "GHS safety", id="ghs")],
-        subgroup="molecular", live=True, example={"structure": _name("aspirin"), "kind": "Auto"},
+        subgroup="molecular", live=True, example={"structure": _name("aspirin"), "kind": "Auto"}, example_label="Aspirin",
         network="Identity looks the compound up in PubChem and UniChem, then loads classification and background from public sources.",
         based_on=["PubChem", "UniChem", "LOTUS", "ClassyFire"]),
 
@@ -396,7 +398,7 @@ MODULES = [
          {**structure("structure_3", "Compound 3", optional=True), "label_field": True}],
         [compare("Compounds", id="compare", help="3D: one low-energy conformer."),
          formats("Structure in every format", "Structure formats", id="formats")],
-        subgroup="molecular", live=True, example={"structure": _name("testosterone")}, based_on=["RDKit"]),
+        subgroup="molecular", live=True, example={"structure": _name("testosterone")}, example_label="Testosterone", based_on=["RDKit"]),
 
     module("properties", "Properties & Groups", "B", "Compound → formula, masses, descriptors, functional groups",
         [structure()],
@@ -408,7 +410,7 @@ MODULES = [
                help="PubChem CACTVS, MACCS, Klekota-Roth and ECFP4 (radius 2, 2048 bits), computed with scikit-fingerprints."),
          grouptable(["Bit", "Meaning"], "On bits", id="fp_bits", help="Open a fingerprint to see its set bits (counted from 0)."),
          downloads("Fingerprint files", id="fp_downloads")],
-        subgroup="molecular", live=True, example={"structure": _name("kaempferol")}, based_on=["RDKit", "scikit-fingerprints", "mzDesk"]),
+        subgroup="molecular", live=True, example={"structure": _name("kaempferol")}, example_label="Kaempferol", based_on=["RDKit", "scikit-fingerprints", "mzDesk"]),
 
     module("lipid_short_name", "Lipid Short Name", "B", "Lipid shorthand → standardized names and an illustrative structure",
         [dict(text("name", "Lipid name", placeholder="PC 16:0/18:1"), required=True)],
@@ -422,7 +424,7 @@ MODULES = [
          notes(None, id="no_structure"),
          notes("Assumptions", id="assumptions"),
          notes("Flags", id="flags", collapsed=True)],
-        subgroup="molecular", live=True, example={"name": "PC 16:0/18:1"}, based_on=["LIPID+", "RDKit"]),
+        subgroup="molecular", live=True, example={"name": "PC 16:0/18:1"}, example_label="PC 16:0/18:1", based_on=["LIPID+", "RDKit"]),
 
     # ---- Detectability：7 页。只有 Platform 的脂质组 / 代谢组部分接了引擎，其余都是占位 ----
     module("platform_fit", "Platform", "A", "Compound → suitable platforms: lipidomics, metabolomics, CIL Metabolomics, GC-MS",
@@ -431,7 +433,7 @@ MODULES = [
                 help=["Yes: expected to work. Partial: after derivatization. No: not expected.", "The ? on a tile gives the reason."]),
          reaction("Why and how", id="reactions",
                   help=["Pick a reagent to highlight its reactive groups.", "Masses are monoisotopic."])],
-        subgroup="detectability", live=True, example={"structure": _name("L-tyrosine")}, based_on=["RDKit", "mzDesk"]),
+        subgroup="detectability", live=True, example={"structure": _name("L-tyrosine")}, example_label="L-Tyrosine", based_on=["RDKit", "mzDesk"]),
 
     module("separation", "Separation", "B", "Compound + pH → charge, logD, suitable separation modes",
         [structure(), slider("ph", "Mobile phase pH", 1, 13, 0.1, 2.7)],
@@ -446,7 +448,7 @@ MODULES = [
          table(["Site", "pKa", "Type"], "Ionizable sites", id="sites",
                help=["Site: element and atom number (from 1).", "Acid loses H; base takes H."]),
          notes("Notes", id="rule_hits", collapsed=True)],
-        subgroup="detectability", live=True, example={"structure": _name("ibuprofen"), "ph": 2.7}, based_on=["MolGpKa", "RDKit", "mzDesk"]),
+        subgroup="detectability", live=True, example={"structure": _name("ibuprofen"), "ph": 2.7}, example_label="Ibuprofen", based_on=["MolGpKa", "RDKit", "mzDesk"]),
 
     module("ionization", "Ionization", "B", "Compound + pH → ESI polarity and EI usability",
         [structure(), slider("ph", "Mobile phase pH", 1, 13, 0.1, 2.7)],
@@ -454,7 +456,7 @@ MODULES = [
                help=["Polarity: the better ESI mode (+, −, both); poor = weak in both.", "Hover a chip for the reason."]),
          figure("Ionizable sites", id="sites_structure", span="half", help="Coral: acid. Teal: base. Violet: both. Label: atom and pKa."),
          notes("Rule hits", id="rule_hits", collapsed=True)],
-        subgroup="detectability", live=True, example={"structure": _name("lidocaine"), "ph": 2.7}, based_on=["MolGpKa", "NEIMS", "mzDesk"]),
+        subgroup="detectability", live=True, example={"structure": _name("lidocaine"), "ph": 2.7}, example_label="Lidocaine", based_on=["MolGpKa", "NEIMS", "mzDesk"]),
 
     module("adducts", "Adducts", "B", "Compound + ion mode + additive → expected ions, strongest first",
         [structure(), radio("ion_mode", "Ion mode", ["Positive", "Negative"]),
@@ -466,7 +468,7 @@ MODULES = [
          notes("Rule hits", id="rule_hits", collapsed=True)],
         subgroup="detectability", live=True,
         example={"structure": _name("POPC"),
-                 "ion_mode": "Negative", "additive": "Ammonium formate", "alkali": True},
+                 "ion_mode": "Negative", "additive": "Ammonium formate", "alkali": True}, example_label="POPC",
         based_on=["MolGpKa", "mzDesk"]),
 
     module("non_ms", "Non-MS Detection", "B", "Compound → suitability for UV, fluorescence, CAD / ELSD / RI",
@@ -475,7 +477,7 @@ MODULES = [
                 help=["yes = good, partial = possible, no = poor.", "UV/PDA: chromophore strength and λmax. FLD: native fluorescence."]),
          figure("Chromophores", id="chromophore_structure", span="half", help="Blue: strong. Amber: weak. Numbers are atom numbers (from 1)."),
          notes("Rule hits", id="rule_hits", collapsed=True)],
-        subgroup="detectability", live=True, example={"structure": _name("quinine"), "mobile_phase": "Water/methanol + formic acid"},
+        subgroup="detectability", live=True, example={"structure": _name("quinine"), "mobile_phase": "Water/methanol + formic acid"}, example_label="Quinine",
         based_on=["RDKit", "mzDesk"]),
 
     module("derivatization", "Derivatization", "B", "Compound + reagents → reactive groups, derivative formula and mass",
@@ -491,7 +493,7 @@ MODULES = [
                help=["Labels = reagent groups added.", "Heavy mass: ¹³C₂-labelled reagent (CIL only)."]),
          reaction("Reactions", id="deriv_reactions",
                   help=["×n = number of groups.", "Pick a reagent to highlight its reactive groups."])],
-        subgroup="detectability", live=True, example={"structure": _name("D-glucose")}, based_on=["RDKit", "mzDesk"]),
+        subgroup="detectability", live=True, example={"structure": _name("D-glucose")}, example_label="D-Glucose", based_on=["RDKit", "mzDesk"]),
 
     module("known_methods", "Known Methods", "B", "Compound → published methods, or those of similar compounds",
         [structure(), multiselect("sources", "Sources", ["Japanese Pharmacopoeia", "RepoRT"])],
@@ -502,7 +504,7 @@ MODULES = [
                help=["Same compound; stereo is noted per row.", "? on a row: reference and conditions. RT: RepoRT only."]),
          grouptable(["Source", "Test / dataset", "Column", "Mobile phase", "Detector", "RT (min)"], "Similar compounds", id="similar", row_help=True,
                     help="Click a compound to see its methods.")],
-        subgroup="detectability", live=True, example={"structure": _name("captopril"), "sources": ["Japanese Pharmacopoeia", "RepoRT"]},
+        subgroup="detectability", live=True, example={"structure": _name("captopril"), "sources": ["Japanese Pharmacopoeia", "RepoRT"]}, example_label="Captopril",
         based_on=["Japanese Pharmacopoeia", "RepoRT", "RDKit"]),
 
     # ---- MS1 ----
@@ -516,7 +518,7 @@ MODULES = [
                     help=["One group per formula and adduct, closest first.", "Groups below the isotope threshold are hidden."])],
         subgroup="ms1", live=True,
         example={"precursor": _prec("130.1087"), "tol_ppm": "5", "databases": ["HMDB", "PubChem"],
-                 "ms1": METFORMIN_MS1, "resolution": "Unit mass", "isotope_min": "0.8"},
+                 "ms1": METFORMIN_MS1, "resolution": "Unit mass", "isotope_min": "0.8"}, example_label="Metformin",
         network="Mass Search queries PubChem through NCBI E-utilities and PUG REST; every database is searched in its PubChem copy.",
         based_on=["PubChem", "IsoSpecPy"]),
 
@@ -529,7 +531,7 @@ MODULES = [
          table(["Peak", "m/z", "Relative abundance (%)"], "Isotope pattern", id="pattern",
                help=["M uses the most abundant isotope of every element.", "(a), (b): peaks resolved at this resolution."]),
          figure("Theoretical isotope pattern", id="pattern_plot")],
-        subgroup="ms1", live=True, example={"structure": _name("crisaborole"), "precursor": _prec("", adduct="[M+H]+"), "resolution": "Orbitrap 60k"},
+        subgroup="ms1", live=True, example={"structure": _name("crisaborole"), "precursor": _prec("", adduct="[M+H]+"), "resolution": "Orbitrap 60k"}, example_label="Crisaborole",
         based_on=["IsoSpecPy", "mzDesk"]),
 
     # ---- Spectrum（subgroup id 仍是 ms2）----
@@ -545,7 +547,7 @@ MODULES = [
          formats("Cleaned spectrum in every format", "Formats", id="formats")],
         subgroup="ms2", live=True,
         example={"spectrum": _paste(SULFAMETHOXAZOLE_MASSBANK_MS2), "precursor_mz": "252.0448", "ion_mode": "Negative",
-                 "noise_pct": "1", "normalize": "Base peak = 100", "remove_precursor": True},
+                 "noise_pct": "1", "normalize": "Base peak = 100", "remove_precursor": True}, example_label="Sulfamethoxazole",
         based_on=["mzDesk"]),
 
     module("ms2_similarity", "Similarity", "A", "Two MS2 spectra → similarity scores and a mirror plot",
@@ -560,7 +562,7 @@ MODULES = [
          table(["Category", "Metric", "Score", "Matched peaks", "≥ threshold", "Note"], "Scores", id="scores")],
         subgroup="ms2", live=True,
         example={"query": _paste("197.04643 10\n255.22775 92\n256.23184 31\n277.60822 10\n283.24814 20"),
-                 "reference": _paste("197.04643 8\n255.22775 100\n256.23184 28\n277.60822 7\n283.24814 22")},
+                 "reference": _paste("197.04643 8\n255.22775 100\n256.23184 28\n277.60822 7\n283.24814 22")}, example_label="MS2 pair",
         based_on=["matchms", "ms_entropy", "MS2DeepScore", "Spec2Vec"]),
 
     module("ms2_library", "Library Search", "A", "MS/MS or EI spectrum → ranked library matches",
@@ -578,7 +580,7 @@ MODULES = [
                help=["Hit: any selected metric ≥ threshold.", "Ranked by the first selected metric; ties: more matched peaks."]),
          figure("Mirror: query vs top hit", id="mirror", help="Up: query. Down: top hit. Dark: matched peaks.")],
         subgroup="ms2", live=True,
-        example={"spectrum_type": "MS/MS", "ms2": _paste(CAFFEINE_MASSBANK_MS2), "precursor": _prec("195.0877")},
+        example={"spectrum_type": "MS/MS", "ms2": _paste(CAFFEINE_MASSBANK_MS2), "precursor": _prec("195.0877")}, example_label="Caffeine",
         based_on=["MassBank", "GNPS", "matchms", "ms_entropy"]),
 
     module("ms2_reference", "Reference Spectra", "A", "Structure → recorded library spectra of the compound",
@@ -599,7 +601,7 @@ MODULES = [
          refspectrum("Selected spectrum", id="shown",
                      help=["The first row, or the record named in Plot record, until you click another row.",
                            "With my spectrum: the scores and a mirror plot."])],
-        subgroup="ms2", live=True, example={"structure": _name("caffeine")},
+        subgroup="ms2", live=True, example={"structure": _name("caffeine")}, example_label="Caffeine",
         based_on=["MassBank", "GNPS", "RDKit", "ms_entropy"]),
 
     module("ms1_formula", "Formula Annotation", "A", "Precursor m/z + isotopes + MS2 → ranked molecular formulas",
@@ -612,7 +614,7 @@ MODULES = [
          figure("MS2 fragment formulas · top candidate", id="fragments_plot"),
          table(["m/z", "Rel. intensity (%)", "Fragment formula", "Δ ppm", "Neutral loss", "Other fits"], id="fragments")],
         subgroup="ms2", live=True,
-        example={"precursor": _prec("237.1022"), "ms1": CARBAMAZEPINE_MS1, "ms2": _paste(CARBAMAZEPINE_MASSBANK_MS2)},
+        example={"precursor": _prec("237.1022"), "ms1": CARBAMAZEPINE_MS1, "ms2": _paste(CARBAMAZEPINE_MASSBANK_MS2)}, example_label="Carbamazepine",
         based_on=["BUDDY"]),
 
     module("ms2_structure", "Structure Prediction", "A", "Precursor + MS2 spectrum → ranked candidate structures",
@@ -625,7 +627,7 @@ MODULES = [
          table(["Rank", "Formula", "Neutral mass", "Mass error (mDa)", "Score"], "Formula candidates", id="formulas",
                help=["Score: mass accuracy, isotope pattern and MS2 fit.", "Mass error (mDa) = observed − theoretical."])],
         subgroup="ms2", live=True,
-        example={"precursor": _prec("195.0877"), "ms2": _paste(CAFFEINE_MSFINDER_MS2)},
+        example={"precursor": _prec("195.0877"), "ms2": _paste(CAFFEINE_MSFINDER_MS2)}, example_label="Caffeine",
         based_on=["MS-FINDER"]),
 
     module("ms2_denovo", "De Novo Structure", "A", "Precursor + MS2 spectrum → generated candidate structures",
@@ -636,7 +638,7 @@ MODULES = [
          table(["Rank", "Structure", "SMILES", "Formula", "Score", "InChIKey (2D)"], "Generated candidates", id="candidates",
                help="Score: similarity to the fingerprint predicted from the spectrum.")],
         subgroup="ms2", live=True,
-        example={"precursor": _prec("195.0877"), "ms2": _paste(CAFFEINE_MSFINDER_MS2), "formula": "C8H10N4O2"},
+        example={"precursor": _prec("195.0877"), "ms2": _paste(CAFFEINE_MSFINDER_MS2), "formula": "C8H10N4O2"}, example_label="Caffeine",
         based_on=["FRIGID", "BUDDY"]),
 
     module("ms2_ei", "EI-MS Prediction", "A", "Structure → predicted 70 eV EI spectrum",
@@ -645,7 +647,7 @@ MODULES = [
          figure("Predicted EI spectrum", id="spectrum", help="Unit mass resolution."),
          table(["m/z", "Rel. intensity (%)"], "Peaks", id="peaks"),
          formats("Predicted spectrum in every format", "Formats", id="formats")],
-        subgroup="ms2", live=True, example={"structure": _name("cholesterol")}, based_on=["NEIMS"]),
+        subgroup="ms2", live=True, example={"structure": _name("cholesterol")}, example_label="Cholesterol", based_on=["NEIMS"]),
 
     module("ms2_esi", "MS/MS Prediction", "A", "Structure + adduct → predicted MS/MS at 10 / 20 / 40 eV",
         [structure(), select("adduct", "Adduct", ESI_ADDUCTS, "[M+H]+")],
@@ -654,7 +656,7 @@ MODULES = [
          figure("High energy (40 eV)", id="spectrum_high"),
          table(["Energy", "m/z", "Rel. intensity (%)", "Fragment"], "Peaks", "Fragment: formula · SMILES", id="peaks"),
          formats("Predicted spectra (one record per energy)", "Formats", id="formats")],
-        subgroup="ms2", live=True, example={"structure": _name("caffeine"), "adduct": "[M+H]+"}, based_on=["CFM-ID", "MSRB"]),
+        subgroup="ms2", live=True, example={"structure": _name("caffeine"), "adduct": "[M+H]+"}, example_label="Caffeine", based_on=["CFM-ID", "MSRB"]),
 
     module("ms2_fragments", "Fragment Explanation", "A", "Structure + MS2 spectrum → explained peaks and fragments",
         [structure(label="Candidate structure"), precursor(label="Precursor m/z (optional)", adducts=METFRAG_ADDUCTS), spectrum(),
@@ -664,7 +666,7 @@ MODULES = [
          figure("Observed spectrum", id="spectrum"),
          table(["Observed m/z", "Rel. intensity (%)", "Kind", "Ion formula", "Theoretical m/z", "Δ ppm", "Neutral loss", "Fragment structure"], id="peaks")],
         subgroup="ms2", live=True,
-        example={"structure": _name("DOPG"), "precursor": _prec("", "Negative", "[M-H]-"), "ms2": _paste(PG_36_2_MS2)},
+        example={"structure": _name("DOPG"), "precursor": _prec("", "Negative", "[M-H]-"), "ms2": _paste(PG_36_2_MS2)}, example_label="DOPG",
         based_on=["MetFrag"]),
 
     module("exclusivity", "Alternative Explanations", "A", "Compound or formula + m/z → same-formula compounds, isobars, isomers",
@@ -686,7 +688,7 @@ MODULES = [
                    "Atoms covered": "Share of heavy atoms inside the coloured fragments.",
                    "Fragments": "View: explained peaks drawn on the structure."})],
         subgroup="ms2", live=True,
-        example={"structure": _name("caffeine"), "precursor": _prec("195.0877"), "ms2": _paste(CAFFEINE_MSFINDER_MS2)},
+        example={"structure": _name("caffeine"), "precursor": _prec("195.0877"), "ms2": _paste(CAFFEINE_MSFINDER_MS2)}, example_label="Caffeine",
         network="Name / ID inputs are resolved online. The same-formula and isobaric tables and isomer candidate search query PubChem with the formula or mass; MetFrag runs locally.",
         based_on=["PubChem", "MetFrag"]),
 
@@ -710,7 +712,7 @@ MODULES = [
          table(["Predicted CCS (Å²)", "Tolerance %", "Test median error %", "Test 95th percentile %", "Training domain"], "Prediction", id="prediction", row_help=True,
                help="Shown only when no measured value exists; the ? gives the model and its error."),
          notes("Assumptions", id="notes", help="Comparison rules, tolerances, model and data source.")],
-        subgroup="orthogonal", live=True, example={"structure": _name("caffeine"), "adduct": "[M+H]+", "observed": "140.4", "platform": "DTIMS (single field)", "gas": "N₂"},
+        subgroup="orthogonal", live=True, example={"structure": _name("caffeine"), "adduct": "[M+H]+", "observed": "140.4", "platform": "DTIMS (single field)", "gas": "N₂"}, example_label="Caffeine",
         based_on=["CCSbase", "mzDesk"]),
 
     module("mrm", "MRM Transitions", "B", "Pick <b>precursor–product pairs</b> and <b>collision energies</b> for a targeted method.",
@@ -724,7 +726,7 @@ MODULES = [
          formats("Method table (CSV)", id="method_table"),
          notes("Assumptions", id="notes")], subgroup=None, live=True,
         example={"start_from": "My spectrum", "ion_mode": "Positive", "n_transitions": 3, "ce_unit": "eV",
-                 "ms2": _paste("BEGIN IONS\nPEPMASS=195.0877\n" + CAFFEINE_MASSBANK_MS2 + "\nEND IONS")},
+                 "ms2": _paste("BEGIN IONS\nPEPMASS=195.0877\n" + CAFFEINE_MASSBANK_MS2 + "\nEND IONS")}, example_label="Caffeine",
         based_on=["CFM-ID", "MassBank", "MetFrag"]),
 
     module("calculator", "Calculator", "B", "Masses, concentrations, retention times → ppm error, dilution, CE, Kovats RI",
@@ -742,7 +744,7 @@ MODULES = [
          notes("Assumptions", id="notes")], subgroup=None, live=True,
         example={"ppm_theoretical": 260.1645, "ppm_observed": 260.1651, "lab_smiles": PROPRANOLOL, "lab_label": "13C3", "lab_adduct": "[M+H]+",
                  "conc_value": 25.935, "conc_from": "mg/L", "conc_to": "µM", "conc_mw": 259.35, "target_conc": 10, "final_volume": 10,
-                 "ce_nce": 30, "ce_mz": 260.1645, "ce_z": 1, "alkanes": "C8 8.00\nC9 9.00\nC10 10.00\nC11 11.00", "ri_rt": 9.50},
+                 "ce_nce": 30, "ce_mz": 260.1645, "ce_z": 1, "alkanes": "C8 8.00\nC9 9.00\nC10 10.00\nC11 11.00", "ri_rt": 9.50}, example_label="Propranolol",
         based_on=["IsoSpecPy", "mzDesk"]),
 
     # ---- DMPK（非核心）----
@@ -755,7 +757,7 @@ MODULES = [
          figure("Features with metabolite hits marked (m/z vs RT)", id="features_plot"), notes("Assumptions", id="notes")], subgroup="dmpk", live=True,
         example={"structure": _name("acetaminophen"), "precursor": _prec("152.0706", "Positive", "[M+H]+"),
                  "features": "m/z RT Intensity\n152.0706 3.2 100000\n168.0655 2.1 18000\n328.1027 2.8 9000\n232.0274 3.5 4000",
-                 "shifts": ["+O (hydroxylation)", "−2H (dehydrogenation)", "+C6H8O6 glucuronide", "+SO3 sulfate"], "tol_ppm": 10},
+                 "shifts": ["+O (hydroxylation)", "−2H (dehydrogenation)", "+C6H8O6 glucuronide", "+SO3 sulfate"], "tol_ppm": 10}, example_label="Acetaminophen",
         based_on=["IsoSpecPy", "mzDesk"]),
 
     module("som", "Site of Metabolism", "B", "Which <b>atoms</b> are metabolized first.",
@@ -771,7 +773,7 @@ MODULES = [
          table(["Parameter", "Value", "Unit", "Assumption"], caption="Scaling factors used", id="parameters"),
          notes("Assumptions", id="notes")], subgroup="dmpk", live=True,
         example={"timecourse": "Time (min)\t% remaining\n0\t100\n5\t82\n15\t61\n30\t40\n45\t26",
-                 "system": "Liver microsomes", "protein": 0.5, "species": "Human"},
+                 "system": "Liver microsomes", "protein": 0.5, "species": "Human"}, example_label="Microsomes",
         based_on=["mzDesk"]),
 
     module("nca", "NCA Pharmacokinetics", "B", "<b>Non-compartmental parameters</b> from a concentration–time profile.",
@@ -782,7 +784,7 @@ MODULES = [
          figure("Concentration–time (semi-log) with λz fit", id="profile_plot"), table(["Parameter", "Value", "Unit", "Method"], id="parameters"),
          notes("Assumptions", id="notes")], subgroup="dmpk", live=True,
         example={"profile": "Time (h) Concentration (ng/mL)\n0.5 42\n1 88\n2 131\n4 152\n6 121\n8 84\n12 41\n24 9",
-                 "dose": 100, "route": "Oral", "lambda_points": 4},
+                 "dose": 100, "route": "Oral", "lambda_points": 4}, example_label="Oral PK",
         based_on=["mzDesk"]),
 
     module("sil_is", "Isotope-Labelled Internal Standard", "B", "Which <b>labelling</b> to buy: mass shift, stable positions, crosstalk.",
@@ -805,7 +807,7 @@ MODULES = [
                help=["Candidates: ⁷Li / ⁶Li, ⁹Be, ⁴⁵Sc, ⁷²Ge / ⁷⁴Ge, ⁸⁹Y, ¹⁰³Rh, ¹¹⁵In, ¹⁵⁹Tb, ¹⁶⁵Ho, ¹⁷⁵Lu, ¹⁸⁵Re, ²⁰⁹Bi; the analyte element itself is excluded.",
                      "Combined distance = 0.5 × (|candidate isotope mass − analyte average mass| / analyte average mass + |candidate IE − analyte IE| / analyte IE); lower is better. First ionization energies are from NIST ASD for all offered elements.",
                      "This ranks only mass and first-ionization-energy closeness. It does not model recovery, ionization suppression, contamination, stability or instrument-specific response."])],
-        subgroup="inorganic", live=True, example={"element": "As", "matrix": list(MATRIX_ELEMENTS)}, based_on=["IsoSpecPy", "NIST ASD", "mzDesk"]),
+        subgroup="inorganic", live=True, example={"element": "As", "matrix": list(MATRIX_ELEMENTS)}, example_label="As", based_on=["IsoSpecPy", "NIST ASD", "mzDesk"]),
 
     module("icp_interferences", "Interferences", "B", "Enumerate isotope-specific atomic isobars, M²⁺ ions and 2–3-atom polyatomic ions at an ICP-MS target nominal mass.",
         [text("target", "Target isotope", "75As", "75As or As-75"),
@@ -819,7 +821,7 @@ MODULES = [
                      "Likelihood score = product of constituent natural isotope abundances. It is not an intensity or ion-formation probability. Rows are score-sorted and capped at 50. No collision/reaction-cell recommendation is made."]),
          notes("Scope & assumptions", id="notes", collapsed=True)],
         subgroup="inorganic", live=True,
-        example={"target": "75As", "matrix": list(MATRIX_ELEMENTS), "max_atoms": "3", "charge_states": ["1+", "2+"]}, based_on=["IsoSpecPy", "mzDesk"]),
+        example={"target": "75As", "matrix": list(MATRIX_ELEMENTS), "max_atoms": "3", "charge_states": ["1+", "2+"]}, example_label="75As", based_on=["IsoSpecPy", "mzDesk"]),
 
     module("icp_idms", "Isotope Dilution (IDMS)", "B", "Single-spike, mole-based isotope dilution with composition-specific molar masses, ratio sensitivity and an optimal-blend hint.",
         [select("element", "Element", list(ELEMENT_SYMBOLS), "Ag"),
@@ -838,7 +840,7 @@ MODULES = [
          notes("Equation & limits", id="notes", collapsed=True)],
         subgroup="inorganic", live=True,
         example={"element": "Ag", "isotope_a": "107Ag", "isotope_b": "109Ag", "a_x": "", "b_x": "", "a_y": "0.01", "b_y": "0.99",
-                 "spike_concentration": "10", "spike_unit": "µg/g", "m_x": "1", "m_y": "0.5", "r_b": "1"},
+                 "spike_concentration": "10", "spike_unit": "µg/g", "m_x": "1", "m_y": "0.5", "r_b": "1"}, example_label="Ag",
         based_on=["IsoSpecPy", "mzDesk"]),
 
     module("icp_massbias", "Mass Bias & δ Values", "B", "Correct isotope ratios with three mass-bias laws or standard–sample bracketing, and convert between ratios and δ values.",
@@ -871,7 +873,7 @@ MODULES = [
         subgroup="inorganic", live=True,
         example={"mb_a": "107Ag", "mb_b": "109Ag", "mb_measured_std": "0.99", "mb_true_std": "1", "mb_measured_sample": "0.995",
                  "bracket_sample": "0.995", "bracket_before": "0.990", "bracket_after": "0.992", "bracket_true": "1",
-                 "delta_sample": "1.002", "delta_standard": "1", "delta_per_mil": "2"},
+                 "delta_sample": "1.002", "delta_standard": "1", "delta_per_mil": "2"}, example_label="107Ag/109Ag",
         based_on=["IsoSpecPy", "mzDesk"]),
 
     module("icp_sp", "Single-Particle ICP-MS", "B", "Convert detected particle-event signals to spherical diameter and number concentration using dissolved-standard calibration and transport efficiency.",
@@ -896,7 +898,7 @@ MODULES = [
         subgroup="inorganic", live=True,
         example={"material": "Au", "custom_formula": "", "density": "", "element": "Au", "sensitivity": "1000",
                  "sensitivity_unit": SENSITIVITY_DWELL, "dwell_ms": "1", "flow": "0.3", "transport_pct": "5", "background": "2",
-                 "intensities": "5054.728\n6200\n4500", "n_events": "3", "acquisition_s": "60", "threshold": "3000"},
+                 "intensities": "5054.728\n6200\n4500", "n_events": "3", "acquisition_s": "60", "threshold": "3000"}, example_label="Au",
         based_on=["IsoSpecPy", "mzDesk"]),
 ]
 
@@ -1101,8 +1103,7 @@ PIPELINES = [
      # (CASMI medians 44 s / 95 s when run, caffeine 6-11 s): conservative middles; Isomer check re-runs MS-FINDER (CASMI median 7.8 s, caffeine 4.5-9 s)
      "stages": [stage(1, "Adduct", 6.0), stage(2, "Formula", 0.5), stage(3, "Library search", 4.0), stage(4, "MS-FINDER structures", 20.0),
                 stage(5, "FRIGID structures", 40.0), stage(6, "Merge and re-rank", 0.5), stage(7, "Isomer check", 8.0), stage(8, "Answer", 0.1)],
-     "examples": [{"label": "Caffeine, library match", "values": _caffeine_example(LIBRARIES, CAFFEINE_MASSBANK_MS2)},
-                  {"label": "Caffeine, no library (MS-FINDER)", "values": _caffeine_example([], CAFFEINE_MSFINDER_MS2)}]},
+     "examples": [{"label": "Caffeine", "values": _caffeine_example(LIBRARIES, CAFFEINE_MASSBANK_MS2)}]},
     {"id": "ei_ms_annotation", "title": "EI MS Annotation",
      "one_liner": "EI spectrum (GC-MS) → candidate metabolites with evidence",
      "based_on": ["NEIMS", "MassBank", "RDKit", "mzDesk"],
@@ -1120,10 +1121,8 @@ PIPELINES = [
      # cache) and 0.25-0.3 s afterwards, every other step is 0.01-0.13 s (NEIMS 0.13 s cold); stats DB: 3 runs, median 7.1 s in total
      "stages": [stage(1, "Spectrum cleanup", 0.1), stage(2, "EI library search", 7.0), stage(3, "Derivatization markers", 0.05), stage(4, "Candidates", 0.2),
                 stage(5, "Derivatives", 0.2), stage(6, "NEIMS prediction", 0.5), stage(7, "Similarity and rerank", 0.1), stage(8, "Kovats RI", 0.05), stage(9, "Answer", 0.1)],
-     "examples": [{"label": "Glycine, 3 TMS (MassBank MSBNK-RIKEN-PR010014)",
-                   "values": {"spectrum": _paste(EI_GLYCINE_3TMS), "derivatization": EI_DERIVATIZATIONS[0], "molecular_ion": "291"}},
-                  {"label": "Dipentyl phthalate, high resolution (MassBank MSBNK-NILU-NL0043)",
-                   "values": {"spectrum": _paste(EI_DIPENTYL_PHTHALATE), "derivatization": EI_DERIVATIZATIONS[0]}}]},
+     "examples": [{"label": "Glycine",
+                   "values": {"spectrum": _paste(EI_GLYCINE_3TMS), "derivatization": EI_DERIVATIZATIONS[0], "molecular_ion": "291"}}]},
     {"id": "targeted_method", "title": "Targeted Method",
      "one_liner": "Compound → method sheet: platform, column, pH, polarity, main ion, methods",
      "based_on": ["MolGpKa", "PubChem", "RepoRT", "mzDesk"],
@@ -1138,8 +1137,7 @@ PIPELINES = [
      # stats DB: 5 runs, median 4.7 s in total
      "stages": [stage(1, "Identity", 1.5), stage(2, "Platform", 0.2), stage(3, "Separation", 0.4), stage(4, "Ionization", 0.2), stage(5, "Adducts", 2.0),
                 stage(6, "Non-MS detection", 0.1), stage(7, "Derivatization", 0.1), stage(8, "Known methods", 0.3), stage(9, "Theoretical m/z", 0.1)],
-     "examples": [{"label": "Caffeine, any platform", "values": {"structure": _name("caffeine"), "additive": "Formic acid", "instrument": "Any"}},
-                  {"label": "D-Glucose, GC-MS", "values": {"structure": _name("D-glucose"), "additive": "Formic acid", "instrument": "GC-MS"}}]},
+     "examples": [{"label": "Caffeine", "values": {"structure": _name("caffeine"), "additive": "Formic acid", "instrument": "Any"}}]},
     {"id": "lipid_fragments", "title": "Lipid Fragment Explanation",
      "one_liner": "Lipid name or structure + MS2 spectrum → names, illustrative structure, explained peaks",
      "based_on": ["LIPID+", "MetFrag", "RDKit"],
@@ -1158,11 +1156,8 @@ PIPELINES = [
                            number("tol_abs", "Absolute tolerance (Da)", 0.002, 0.001), number("tol_ppm", "Relative tolerance (ppm)", 10.0, 1))),
      # expected_s: names and the drawing are local (0.05-0.3 s); one MetFrag run at depth 3 on a lipid is 1.5-3 s (JVM start included)
      "stages": [stage(1, "Lipid name", 0.1), stage(2, "Structure", 0.3), stage(3, "Fragment explanation", 2.5)],
-     "examples": [{"label": "PG 18:1/18:1, negative",
+     "examples": [{"label": "PG 18:1/18:1",
                    "values": {"lipid": {"mode": LIPID_NAME_MODE, "value": "PG 18:1/18:1"}, "precursor": _prec("773.5359", "Negative", "Auto"),
-                              "ms2": _paste(PG_36_2_MS2), "tree_depth": 3}},
-                  {"label": "PG 36:2, chains assumed",
-                   "values": {"lipid": {"mode": LIPID_NAME_MODE, "value": "PG 36:2"}, "precursor": _prec("773.5359", "Negative", "Auto"),
                               "ms2": _paste(PG_36_2_MS2), "tree_depth": 3}}]},
 ]
 

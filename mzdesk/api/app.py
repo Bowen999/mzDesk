@@ -106,9 +106,13 @@ def get_docs_img(name: str):
                     headers={"Cache-Control": "public, max-age=300", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
 
 
+def _run_source(request: Request) -> str:
+    return "example" if request.headers.get("x-mzdesk-source", "").strip().lower() == "example" else "own"
+
+
 @app.post("/api/modules/{module_id}/run")
 def run_module(module_id: str, inputs: dict, request: Request):
-    """Runs the module and records the run (module, status, time) for the stats page."""
+    """Runs the module and records the run (module, status, time, input source) for the stats page."""
     t0, status = time.perf_counter(), 200
     try:
         out = _run_module(module_id, inputs)
@@ -119,7 +123,7 @@ def run_module(module_id: str, inputs: dict, request: Request):
         raise
     finally:
         if module_id in _modules:
-            stats.record(request, "run", module=module_id, status=status, ms=round(1000 * (time.perf_counter() - t0)))
+            stats.record(request, "run", module=module_id, status=status, ms=round(1000 * (time.perf_counter() - t0)), source=_run_source(request))
 
 
 def _run_module(module_id, inputs):
@@ -144,10 +148,16 @@ def _run_module(module_id, inputs):
 
 @app.post("/api/track")
 def track(body: dict, request: Request):
-    """Page view beacon from the frontend (path inside the app, document.referrer)."""
+    """Page view and anonymous conversion event beacon from the frontend (path, referrer, returning flag, export)."""
+    kind = str(body.get("kind") or "view").strip().lower()
+    returning = bool(body.get("returning"))
     path = str(body.get("path") or "")[:200]
-    if path and not path.startswith("/stats"):
-        stats.record(request, "view", path=path, ref=str(body.get("ref") or ""))
+    if kind == "export":
+        target = str(body.get("module") or "session_report")[:60]
+        stats.record(request, "export", path=path, module=target, returning=returning)
+        return {"ok": True}
+    if path and not path.startswith("/stats") and not path.startswith("/reports"):
+        stats.record(request, "view", path=path, ref=str(body.get("ref") or ""), returning=returning)
     return {"ok": True}
 
 
@@ -316,7 +326,7 @@ def _run_job_now(job_id, pipeline_id, runner, query, request):
     except Exception as exc:  # noqa: BLE001 - the job reports it; the thread must not die silently
         ref = reports.record_crash(exc, f"pipeline {pipeline_id}")
         error = f"{pipeline_id} failed: {type(exc).__name__}: {security.scrub(exc)} (ref {ref})"
-    stats.record(request, "run", module=pipeline_id, status=500 if error else 200, ms=round(1000 * (time.perf_counter() - t0)))
+    stats.record(request, "run", module=pipeline_id, status=500 if error else 200, ms=round(1000 * (time.perf_counter() - t0)), source=_run_source(request))
     with _jobs_lock:                                      # last: a client that sees "done" knows the run is over
         job = _jobs.get(job_id)
         if job:

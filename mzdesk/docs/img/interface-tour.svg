@@ -1,12 +1,12 @@
 <svg viewBox="0 0 720 540" xmlns="http://www.w3.org/2000/svg">
 <title>The mzDesk window</title>
-<desc>A schematic of the mzDesk window. Down the left, the sidebar: the logo, the module groups, the workflows, the Internet search switch, the Session report button, Docs, and the theme, language and feedback buttons. On the right, the page: its head, the input form, the Run and example buttons, then the progress bar, the answer and the steps. Twelve numbered marks, in the margins, point at these parts.</desc>
+<desc>A schematic of the mzDesk window. Down the left, the sidebar: the logo, the module groups, the workflows, the Internet search switch, the Session report button, Docs, and the theme, language and feedback buttons. On the right, the page: its head, the input form, the Run, Clear and example buttons, then the progress bar, the answer and the steps. Twelve numbered marks, in the margins, point at these parts.</desc>
 <!--
 Numbers in this figure (the list on the Quick Start page uses the same):
  1 logo, version, collapse button        7 theme, language, feedback          
  2 module groups (and the Calculator)    8 page head                          
  3 workflows                             9 input form                         
- 4 Internet search switch (local)       10 Run, Clear and the example buttons 
+ 4 Internet search switch (local)       10 Run, Clear and the example button  
  5 Session report                       11 progress bar, answer, candidates   
  6 Docs                                 12 steps timeline (workflows)        
 -->
@@ -67,8 +67,7 @@ Numbers in this figure (the list on the Quick Start page uses the same):
 <circle class="fg-dot" cx="702" cy="150.0" r="11"/><text class="fg-dot-text" x="702" y="150.0" dy=".35em" text-anchor="middle">9</text>
 <rect class="fg-fill-accent" x="274" y="240" width="64" height="32" rx="8"/><text class="fg-dot-text" x="306" y="256" dy=".35em" text-anchor="middle">Run</text>
 <rect class="fg-box" x="346" y="240" width="64" height="32" rx="8"/><text class="fg-small" x="378.0" y="256" dy=".35em" text-anchor="middle">Clear</text>
-<rect class="fg-box" x="418" y="240" width="104" height="32" rx="8"/><text class="fg-small" x="470.0" y="256" dy=".35em" text-anchor="middle">Example 1</text>
-<rect class="fg-box" x="530" y="240" width="104" height="32" rx="8"/><text class="fg-small" x="582.0" y="256" dy=".35em" text-anchor="middle">Example 2</text>
+<rect class="fg-box" x="418" y="240" width="148" height="32" rx="8"/><text class="fg-small" x="492.0" y="256" dy=".35em" text-anchor="middle">example: Caffeine</text>
 <path class="fg-line" d="M678 240H682V272H678M682 256.0H691"/>
 <circle class="fg-dot" cx="702" cy="256.0" r="11"/><text class="fg-dot-text" x="702" y="256.0" dy=".35em" text-anchor="middle">10</text>
 <text class="fg-small" x="274" y="304">Step 2 of 8 · Formula</text><text class="fg-small" x="646" y="304" text-anchor="end">22%</text>

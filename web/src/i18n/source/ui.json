@@ -366,6 +366,7 @@
   "done",
   "drawn structure",
   "empty",
+  "example: {name}",
   "failed",
   "finished {when}",
   "fragment peaks; precursor and isotopes left out",

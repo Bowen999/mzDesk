@@ -143,17 +143,35 @@ def test_rules_are_read_the_same_way_as_in_the_browser():
                        "inputs": [{"type": "select", "id": "s", "label": "Mode", "options": ["", "Quick", "100"], "value": "Quick", "section": "Advanced", "help": ["Tip one", "Tip two"]},
                               {"type": "precursor", "id": "p", "ion_modes": ["Negative"], "adducts": {"Negative": ["[M-H]-"]}, "visible_when": {"field": "s", "equals": "Full"}}],
                        "examples": [{"label": "Caffeine", "values": {"s": "Quick"}}]}],
-        "modules": [{"id": "m", "title": "Peaks", "one_liner": "x → y", "network": "Sent online.", "example": {"a": "Positive"},
+        "modules": [{"id": "m", "title": "Peaks", "one_liner": "x → y", "network": "Sent online.", "example": {"a": "Positive"}, "example_label": "Aspirin",
                      "inputs": [{"type": "table", "id": "t", "label": "Alkanes", "columns": ["Carbon", "RT"], "caption": "Per line", "placeholder": "2.7", "auto_label": "Auto"}],
                      "outputs": [{"type": "table", "id": "o", "title": "Hits", "columns": ["Name", "Score"], "help": "Tip", "column_help": {"Score": "Higher is better"}},
                                  {"type": "cards", "id": "c", "title": "Totals", "items": [{"label": "Best", "unit": "ppm", "help": "Hint"}, {"label": "Count", "unit": "%"}]},
                                  {"type": "figure", "label": "Plot"}]}],
     }
     assert spec_i18n.displayed_strings(fake) == sorted([
-        "Modules", "Flow", "A → B", "Mode", "Tip one", "Tip two", "Caffeine", "Peaks", "x → y", "Sent online.", "Alkanes", "Carbon", "RT", "Per line", "Auto",
+        "Modules", "Flow", "A → B", "Mode", "Tip one", "Tip two", "Caffeine", "Peaks", "x → y", "Sent online.", "Aspirin", "Alkanes", "Carbon", "RT", "Per line", "Auto",
         "Hits", "Name", "Score", "Tip", "Higher is better", "Totals", "ppm", "Hint", "Plot"])
     # lookup: section titles, cards item labels and the options of a select (without the empty choice and what has no letter); not adducts, ion modes or visible_when
     assert spec_i18n.lookup_strings(fake) == ["Advanced", "Best", "Count", "Quick"]
+
+
+def test_every_shown_task_has_one_concise_localized_example_label():
+    s = spec()
+    listed = set(spec_i18n.translatable_strings(s))
+    assert len(s["pipelines"]) == 4 and len(s["modules"]) == 29
+    for pipe in s["pipelines"]:
+        assert len(pipe["examples"]) == 1, pipe["id"]
+        label = pipe["examples"][0]["label"]
+        assert isinstance(label, str) and 1 <= len(label) <= 20 and "example" not in label.lower(), (pipe["id"], label)
+        assert label in listed, (pipe["id"], label)
+    for mod in s["modules"]:
+        assert mod.get("example") and isinstance(mod.get("example_label"), str), mod["id"]
+        label = mod["example_label"]
+        assert 1 <= len(label) <= 20 and "example" not in label.lower(), (mod["id"], label)
+        assert label in listed, (mod["id"], label)
+    assert [_locale(lang)["example: {name}"] for lang in spec_i18n.LANGUAGES] == [
+        "示例: {name}", "例: {name}", "Beispiel: {name}", "Exemple : {name}", "Ejemplo: {name}"]
 
 
 def test_a_context_is_read_per_block_and_listed_as_text_and_context(monkeypatch):

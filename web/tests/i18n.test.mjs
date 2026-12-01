@@ -16,6 +16,8 @@ const { FieldInput, summarizeInputs } = await ssr.load("/src/components/Fields.t
 const { RichText, emphasize } = await ssr.load("/src/components/Help.tsx");
 const { buildHtml } = await ssr.load("/src/report/build.ts");
 const { networkUses } = await ssr.load("/src/network.ts");
+const { ModulePage, ModuleResults } = await ssr.load("/src/pages/ModulePage.tsx");
+const { PipelinePage } = await ssr.load("/src/pages/PipelinePage.tsx");
 after(() => ssr.close());
 afterEach(() => setLang("en"));
 
@@ -484,4 +486,57 @@ test("the Session report's own text is in the language of the page; ids, dates, 
   ]) assert.ok(german.includes(piece), piece);
   setLang("en");
   assert.equal(report(), english, "back to English: the same file as before");
+});
+
+test("task pages render localized 'example: {name}' across all six languages, and ModulePage renders no pre-run or busy skeletons", () => {
+  const dict = lang => JSON.parse(readFileSync(join(here, `../src/i18n/locales/${lang}.json`), "utf8"));
+  for (const lang of ["zh", "ja", "de", "fr", "es"]) setDictionary(lang, dict(lang));
+
+  const baseSpec = {
+    version: "1.2.6",
+    groups: [{ id: "modules", title: "Modules" }, { id: "pipelines", title: "Workflows" }],
+    subgroups: [{ id: "ms2", title: "Spectrum" }],
+    pipelines: [{
+      id: "wf", title: "MS/MS Annotation", one_liner: "A → B", based_on: ["BUDDY"],
+      inputs: [{ type: "text", id: "q", label: "Query" }],
+      stages: [{ id: 1, title: "Adduct", modules: [], expected_s: 1 }],
+      examples: [{ label: "Caffeine", values: { q: "caffeine" } }],
+    }],
+    modules: [{
+      id: "mod", title: "Reference Spectra", cls: "A", group: "modules", subgroup: "ms2", live: true,
+      one_liner: "A → B", based_on: ["MassBank"], example: { q: "caffeine" }, example_label: "Caffeine",
+      inputs: [{ type: "text", id: "q", label: "Query" }],
+      outputs: [{ type: "cards", id: "summary", title: "Summary", items: [{ label: "Best hit", unit: "" }] },
+                { type: "table", id: "hits", title: "Hits", columns: ["Name"] }],
+    }],
+  };
+
+  const expected = [
+    ["en", "example: Caffeine"],
+    ["zh", "示例: 咖啡因"],
+    ["ja", "例: カフェイン"],
+    ["de", "Beispiel: Koffein"],
+    ["fr", "Exemple : Caféine"],
+    ["es", "Ejemplo: Cafeína"],
+  ];
+  for (const [lang, buttonText] of expected) {
+    setLang(lang);
+    const localized = localizeSpec(baseSpec);
+    const modHtml = ssr.render(ModulePage, { id: "mod", spec: localized, active: true });
+    const pipeHtml = ssr.render(PipelinePage, { id: "wf", spec: localized, active: true });
+    assert.ok(modHtml.includes(`>${buttonText}</button>`), `module ${lang}: ${buttonText}`);
+    assert.ok(pipeHtml.includes(`>${buttonText}</button>`), `pipeline ${lang}: ${buttonText}`);
+    assert.ok(!modHtml.includes("skeleton"), `module ${lang}: no pre-run skeleton cards`);
+    assert.ok(!modHtml.includes("out-block"), `module ${lang}: no pre-run output blocks`);
+  }
+
+  setLang("en");
+  const mod = baseSpec.modules[0];
+  assert.equal(ssr.render(ModuleResults, { mod, result: null, ok: false, busy: false, stale: false }), "");
+  assert.equal(ssr.render(ModuleResults, { mod, result: null, ok: false, busy: true, stale: false }), "");
+  const okHtml = ssr.render(ModuleResults, {
+    mod, ok: true, busy: false, stale: false,
+    result: { status: "ok", verdict: "Matched caffeine.", warnings: [], outputs: { summary: { values: { "Best hit": "Caffeine" } }, hits: { rows: [["Caffeine"]] } } },
+  });
+  assert.ok(okHtml.includes("Matched caffeine.") && okHtml.includes("Caffeine") && !okHtml.includes("skeleton"));
 });

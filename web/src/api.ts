@@ -16,8 +16,19 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return r.json();
 }
-const post = <T,>(url: string, body: unknown) =>
-  json<T>(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post = <T,>(url: string, body: unknown, extraHeaders?: Record<string, string>) =>
+  json<T>(url, { method: "POST", headers: { "Content-Type": "application/json", ...extraHeaders }, body: JSON.stringify(body) });
+
+function consumeRunSource(): "example" | "own" {
+  try {
+    const win = (typeof window !== "undefined" ? window : undefined) as { __mzdeskRunSource?: string } | undefined;
+    const raw = win?.__mzdeskRunSource;
+    if (win) win.__mzdeskRunSource = "own";
+    return raw === "example" ? "example" : "own";
+  } catch {
+    return "own";
+  }
+}
 
 /** Where the app is served: "/" (mzdesk.com and the local version); a sub-path only when built with MZDESK_BASE=/sub/ npm run build. */
 export const BASE = import.meta.env.BASE_URL;
@@ -35,9 +46,11 @@ export const getVersions = (signal?: AbortSignal) => json<Versions>(`${BASE}api/
 
 /** The long notes of a page (Docs page): markdown text. */
 export const getDocs = (id: string) => json<{ id: string; markdown: string }>(`${BASE}api/docs/${id}`);
-export const runModule = (id: string, inputs: unknown) => post<RunResult>(`${BASE}api/modules/${id}/run`, inputs);
+export const runModule = (id: string, inputs: unknown) =>
+  post<RunResult>(`${BASE}api/modules/${id}/run`, inputs, { "X-MzDesk-Source": consumeRunSource() });
 /** A workflow runs as a background job: start it, then poll getJob until its status is not "running". */
-export const startPipeline = (id: string, inputs: unknown) => post<{ job_id: string; status: string }>(`${BASE}api/pipelines/${id}/run`, inputs);
+export const startPipeline = (id: string, inputs: unknown) =>
+  post<{ job_id: string; status: string }>(`${BASE}api/pipelines/${id}/run`, inputs, { "X-MzDesk-Source": consumeRunSource() });
 export const getJob = (jobId: string) => json<Job>(`${BASE}api/pipelines/jobs/${jobId}`);
 
 /** The fragment view ("View" button): computed when asked. Start the job, then poll it until its status is done or error. */
@@ -73,23 +86,88 @@ export const getInstallJob = (jobId: string) => json<SetupJob>(`${BASE}api/local
 export const cancelInstall = (jobId: string) => post<{ ok: boolean }>(`${BASE}api/local/jobs/${jobId}/cancel`, {});
 export const getUpdate = () => json<UpdateInfo>(`${BASE}api/update`);
 
+/** Anonymous same-browser returning flag: compares stored YYYY-MM-DD in localStorage without sending any date or ID. */
+function checkReturningToday(): boolean {
+  try {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const seen = localStorage.getItem("mzdesk_seen_day") || "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(seen) && seen < today) {
+      localStorage.setItem("mzdesk_seen_day", today);
+      localStorage.setItem("mzdesk_returning_day", today);
+      return true;
+    }
+    if (!seen || seen > today) localStorage.setItem("mzdesk_seen_day", today);
+    return localStorage.getItem("mzdesk_returning_day") === today;
+  } catch {
+    return false;
+  }
+}
+
 /** Page view beacon for the stats page (fire and forget; never shows an error). */
 export function trackView(path: string) {
   try {
+    const returning = checkReturningToday();
     void fetch(`${BASE}api/track`, { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
-      body: JSON.stringify({ path, ref: document.referrer }) }).catch(() => undefined);
+      body: JSON.stringify({ path, ref: document.referrer, returning }) }).catch(() => undefined);
   } catch { /* ignore */ }
 }
 
+/** Client-side conversion event beacon (e.g. session report zip export). */
+export function trackEvent(kind: "export", module: string) {
+  try {
+    const returning = checkReturningToday();
+    const path = typeof window !== "undefined" ? window.location.pathname : "";
+    void fetch(`${BASE}api/track`, { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+      body: JSON.stringify({ kind, module, path, returning }) }).catch(() => undefined);
+  } catch { /* ignore */ }
+}
+
+export type StatsDownloads = { total: number; install_sh: number; install_ps1: number; wheel: number };
+export type StatsKpis = {
+  visitors: number; new_visitors: number; returning_visitors: number; views: number;
+  opened_users: number; activated_users: number; activation_rate: number;
+  succeeded_users: number; engaged_users: number; engaged_rate: number;
+  runs: number; succeeded_runs: number; success_rate: number; runs_per_activated: number;
+  exports: number; export_users: number; downloads: StatsDownloads; high_intent: number;
+};
+export type StatsFunnelStep = { id: string; label: string; users: number; step_pct: number; overall_pct: number; note: string };
+export type StatsCountry = {
+  country: string; visitors: number; share_pct: number; activated: number;
+  activation_pct: number; runs: number; downloads: number;
+};
+export type StatsChannel = { channel: string; visitors: number; activated: number; conversion_pct: number; runs: number };
+export type StatsIntent = {
+  example_runs: number; example_users: number; own_runs: number; own_users: number;
+  untracked_runs: number; untracked_users: number; example_to_own_users: number; example_to_own_pct: number;
+};
+export type StatsTask = {
+  module: string; kind: "workflow" | "module"; users: number; runs: number;
+  errors: number; error_pct: number; avg_ms: number; median_ms: number;
+};
 export type Stats = {
   days: number; generated: string;
   totals: Record<"today" | "7d" | "range" | "all", { views: number; runs: number; visitors: number }>;
-  daily: { day: string; views: number; runs: number; visitors: number }[];
+  daily: { day: string; views: number; runs: number; visitors: number; activated?: number }[];
   modules: { module: string; runs: number; errors: number; avg_ms: number }[];
   pages: { path: string; views: number }[];
   referrers: { host: string; views: number }[];
   browsers: { browser: string; visitors: number }[];
   errors: { time: string; module: string; status: number }[];
+  growth?: {
+    window: { start: string; end: string; prev_start: string; prev_end: string };
+    current: StatsKpis; previous: StatsKpis;
+    deltas: {
+      visitors: number | null; activated_users: number | null; engaged_users: number | null;
+      runs: number | null; high_intent: number | null;
+      activation_rate_pp: number | null; success_rate_pp: number | null; engaged_rate_pp: number | null;
+    };
+  };
+  funnel?: StatsFunnelStep[];
+  geography?: { mapped_visitors: number; unmapped_visitors: number; countries: StatsCountry[] };
+  channels?: StatsChannel[];
+  intent?: StatsIntent;
+  tasks?: StatsTask[];
 };
 export const getStats = (password: string, days: number) => post<Stats>(`${BASE}api/stats`, { password, days });
 

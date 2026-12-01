@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { trackEvent } from "../api";
 import { useT } from "../i18n";
 import type { Spec } from "../types";
 import { buildReport } from "./build";
@@ -38,6 +39,7 @@ export function ReportButton({ spec, rail = false }: { spec: Spec; rail?: boolea
       const r = await buildReport(spec);
       if (!r) return;
       download(r.blob, r.filename);
+      trackEvent("export", "session_report");
       setNote({ text: t("Saved {filename}", { filename: r.filename }), bad: false });
     } catch (e: any) {
       setNote({ text: t("Report failed: {error}", { error: String(e?.message ?? e) }), bad: true });

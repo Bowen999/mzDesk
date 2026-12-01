@@ -54,7 +54,7 @@ def test_the_spec_entry():
     assert fields["precursor"]["adducts"] == spec.METFRAG_ADDUCTS and fields["precursor"]["header_fallback"]
     assert fields["ms2"]["required"] and not fields["precursor"].get("required")
     assert "network" not in PIPE and PIPE["based_on"] == ["LIPID+", "MetFrag", "RDKit"]
-    assert [e["values"]["lipid"]["value"] for e in PIPE["examples"]] == ["PG 18:1/18:1", "PG 36:2"]
+    assert [(e["label"], e["values"]["lipid"]["value"]) for e in PIPE["examples"]] == [("PG 18:1/18:1", "PG 18:1/18:1")]
 
 
 # ---------------------------------------------------------------- form
