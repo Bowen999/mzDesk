@@ -4,8 +4,8 @@ This page lists what changed in each version of mzDesk, newest first.
 
 ## v1.2.11 (2026-12-03)
 
-- On-site search and AI discovery: every workflow, module, and documentation page now serves route-specific titles, meta descriptions, canonical links, an Open Graph social preview card (`og-image.png`), JSON-LD structured data (including `FAQPage` on the FAQ), and crawler-readable HTML fallbacks with zero visual flash, while browser tab titles stay in sync as you navigate.
-- Added `/robots.txt` (allowing search and AI crawlers while blocking internal API paths), `/sitemap.xml`, `/llms.txt`, and `/llms-full.txt`, and clarified the [Overview](/docs/overview) and [FAQ](/docs/faq) pages.
+- Every workflow, module, and documentation page now has its own page title, description, canonical link, and social preview card (`og-image.png`), while browser tab titles stay in sync as you navigate.
+- Clarified the [Overview](/docs/overview) and [FAQ](/docs/faq) pages.
 - On mzdesk.com now. The local version gets it in a later update.
 
 ## v1.2.10 (2026-12-03)
