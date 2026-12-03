@@ -4,7 +4,7 @@ import { React, startSsr } from "./ssr-helper.mjs";
 
 const ssr = await startSsr("peak-modal");
 const { RowsTable, cellKind, cellSearchText, cellText, isChipList, nowrapColumns } = await ssr.load("/src/components/Blocks.tsx");
-const { FormulaText, formatSignedPpm } = await ssr.load("/src/components/PeakModal.tsx");
+const { FormulaText, baseFormula, buildPeakSummary, clampZoom, formatSignedPpm } = await ssr.load("/src/components/PeakModal.tsx");
 const { ReportModeContext } = await ssr.load("/src/report/mode.ts");
 after(() => ssr.close());
 
@@ -95,4 +95,70 @@ test("FormulaText renders clean chemical subscripts and charge superscripts, and
   assert.equal(formatSignedPpm(-1.26), "−1.3");
   assert.equal(formatSignedPpm(-0.02), "0.0");
   assert.equal(formatSignedPpm(null), "—");
+});
+
+test("clampZoom snaps to 25% steps within [100, 250]", () => {
+  assert.equal(clampZoom(100), 100);
+  assert.equal(clampZoom(75), 100);
+  assert.equal(clampZoom(125), 125);
+  assert.equal(clampZoom(150), 150);
+  assert.equal(clampZoom(250), 250);
+  assert.equal(clampZoom(300), 250);
+  assert.equal(clampZoom(137), 125);
+  assert.equal(clampZoom(138), 150);
+  assert.equal(clampZoom(Number.NaN), 100);
+});
+
+test("buildPeakSummary groups m/z, signal and formula once without repeating identical values on lipid rules", () => {
+  assert.equal(baseFormula("C24H51NO7P+"), "C24H51NO7P");
+  assert.equal(baseFormula("C16H31O2-"), "C16H31O2");
+
+  const lipidPeak = {
+    mz: 496.3398, rel: 42.0, on: true, kind: "Input tail · [LPC(16:0)+H]+ · MetFrag", role: "tail_input",
+    rows: [
+      ["Ion formula", "C24H51NO7P"],
+      ["Theor. m/z", "496.3398"],
+      ["Mass error", "+0.1 ppm"],
+      ["Neutral loss", "182.1670"],
+      ["Rel. intensity", "42.0 %"],
+      ["Extra note", "custom"],
+    ],
+    annotations: [
+      { role: "tail_input", label: "16:0", name: "[LPC(16:0)+H]+", chain: "16:0", ion_type: "LPC+H", formula: "C24H51NO7P+", theo_mz: 496.3398, err_ppm: 0.1 },
+      { role: "tail_input", label: "12:0", name: "[M+H - 12:0 ketene]+", chain: "12:0", ion_type: "NL ketene", formula: "", theo_mz: 496.3398, err_ppm: 0.1 },
+      { role: "tail_other", label: "alt", name: "Different isomer ion", chain: "18:1", ion_type: "Alt", formula: "C25H53NO6P+", theo_mz: 496.3412, err_ppm: -2.8 },
+    ],
+  };
+
+  const s = buildPeakSummary(lipidPeak, 4);
+  assert.equal(s.obsMz, "496.3398");
+  assert.equal(s.theoMz, "496.3398");
+  assert.equal(s.massErr, "+0.1 ppm");
+  assert.equal(s.relIntensity, "42.0 %");
+  assert.equal(s.neutralLoss, "182.1670");
+  assert.equal(s.formula, "C24H51NO7P");
+  assert.deepEqual(s.extraRows, [["Extra note", "custom"]]);
+
+  assert.equal(s.rules.length, 3);
+  // First two rules share primary m/z and formula (ignoring trailing '+'), so no diff suffix
+  assert.equal(s.rules[0].diffTheo, false);
+  assert.equal(s.rules[0].diffFormula, false);
+  assert.equal(s.rules[1].diffTheo, false);
+  assert.equal(s.rules[1].diffFormula, false);
+  // Third rule genuinely differs in both m/z (> 0.0001 Da) and formula
+  assert.equal(s.rules[2].diffTheo, true);
+  assert.equal(s.rules[2].diffFormula, true);
+
+  // Rule-only peak without MetFrag rows falls back cleanly to primary annotation
+  const ruleOnly = buildPeakSummary({
+    mz: 568.3398, rel: 15.0, on: true, kind: "Class tail (other)", role: "tail_other",
+    rows: [["Rel. intensity", "15.0 %"]],
+    annotations: [{ role: "tail_other", label: "22:6", name: "[LPC(22:6)+H]+", chain: "22:6", ion_type: "LPC+H", formula: "C30H51NO7P+", theo_mz: 568.3398, err_ppm: 0.0 }],
+  }, 4);
+  assert.equal(ruleOnly.obsMz, "568.3398");
+  assert.equal(ruleOnly.theoMz, "568.3398");
+  assert.equal(ruleOnly.massErr, "0.0 ppm");
+  assert.equal(ruleOnly.formula, "C30H51NO7P+");
+  assert.equal(ruleOnly.rules[0].diffTheo, false);
+  assert.equal(ruleOnly.rules[0].diffFormula, false);
 });

@@ -1282,5 +1282,9 @@
   "Peak measurements": "峰测量值",
   "Rel. intensity": "相对强度",
   "Show peak details": "显示峰详情",
-  "Theor. m/z": "理论 m/z"
+  "Theor. m/z": "理论 m/z",
+  "Reset zoom": "重置缩放",
+  "Zoom in": "放大",
+  "Zoom out": "缩小",
+  "Lipid rules": "脂质规则"
 }

@@ -27,7 +27,7 @@ Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPI
 - **Diagnostic fragments** (green): class-specific headgroup ions and precursor headgroup neutral losses, plus universal glycerophospholipid phosphate backbone ions (`PO3-`, `H2PO4-`, `G3P-H2O`, labelled as backbone).
 - **Tail chain fragments**: matched across all possible tail chains for that lipid class (the 206-chain C4–C36 catalog, not limited to the input lipid's chains). Fragments matching the input lipid's own chains are highlighted as **Input tail** (amber); fragments matching other possible chains of the same class are highlighted separately as **Class tail (other)** (purple).
 - **Explained peaks and intensity**: counts MetFrag fragments, diagnostic ions and input-chain tail fragments. Non-input (**Other class tails**) matches are highlighted and summarized separately without inflating the input lipid's **Explained peaks** or **Explained intensity** (unless MetFrag also explains that peak).
-- **Click to enlarge**: click any explained or annotated peak in the MS2 spectrum, or any fragment structure or annotated **Kind** tag in the **Peaks** table, to open an enlarged detail modal with a crisp vector 2D structure (when available), SMILES, matched lipid fragment rules and full peak measurements.
+- **Click to enlarge**: click any explained or annotated peak in the MS2 spectrum, or any fragment structure or annotated **Kind** tag in the **Peaks** table, to open an enlarged detail modal with a zoomable, draggable vector 2D structure (100%–250%, when available) above a single grouped table of peak measurements, formula, SMILES and matched lipid rules.
 
 ### Run notes
 

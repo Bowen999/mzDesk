@@ -1282,5 +1282,9 @@
   "Peak measurements": "Mesures du pic",
   "Rel. intensity": "Intensité rel.",
   "Show peak details": "Afficher les détails du pic",
-  "Theor. m/z": "m/z théor."
+  "Theor. m/z": "m/z théor.",
+  "Reset zoom": "Réinitialiser le zoom",
+  "Zoom in": "Zoom avant",
+  "Zoom out": "Zoom arrière",
+  "Lipid rules": "Règles lipidiques"
 }

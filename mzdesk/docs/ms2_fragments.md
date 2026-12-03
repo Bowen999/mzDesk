@@ -13,7 +13,7 @@ Give a candidate structure and an MS2 spectrum. Get the peaks the structure expl
 ### Observed spectrum
 
 - Hover a peak: fragment formula, Δ ppm, neutral loss and fragment structure.
-- Click an explained peak in the spectrum, or any fragment structure in the **Peaks** table, to open an enlarged detail modal with a crisp vector 2D structure, SMILES and peak measurements.
+- Click an explained peak in the spectrum, or any fragment structure in the **Peaks** table, to open an enlarged detail modal with a zoomable, draggable vector 2D structure (100%–250%) above a single grouped table of peak measurements, formula and SMILES.
 
 ### Run notes
 

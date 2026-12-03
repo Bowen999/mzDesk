@@ -1282,5 +1282,9 @@
   "Peak measurements": "Mediciones del pico",
   "Rel. intensity": "Intens. rel.",
   "Show peak details": "Mostrar detalles del pico",
-  "Theor. m/z": "m/z teór."
+  "Theor. m/z": "m/z teór.",
+  "Reset zoom": "Restablecer el zoom",
+  "Zoom in": "Acercar",
+  "Zoom out": "Alejar",
+  "Lipid rules": "Reglas lipídicas"
 }

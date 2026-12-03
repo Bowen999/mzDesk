@@ -1282,5 +1282,9 @@
   "Peak measurements": "ピーク測定値",
   "Rel. intensity": "相対強度",
   "Show peak details": "ピークの詳細を表示",
-  "Theor. m/z": "理論 m/z"
+  "Theor. m/z": "理論 m/z",
+  "Reset zoom": "ズームをリセット",
+  "Zoom in": "拡大",
+  "Zoom out": "縮小",
+  "Lipid rules": "脂質ルール"
 }

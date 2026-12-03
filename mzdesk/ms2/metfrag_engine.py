@@ -169,7 +169,7 @@ def render_frag_png(smi, size=(240, 170)):
         return ""
 
 
-def render_frag_svg(smi, size=(360, 240)):
+def render_frag_svg(smi, size=(520, 300)):
     """Best-effort 2D SVG depiction of a fragment SMILES (transparent, styled for light & dark themes via <ThemedSvg>)."""
     m = _parse_frag_mol(smi)
     if m is None:

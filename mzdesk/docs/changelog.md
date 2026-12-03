@@ -2,6 +2,11 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.8 (2026-12-02)
+
+- [Lipid Fragment Explanation](/docs/lipid_fragments) and [Fragment Explanation](/docs/ms2_fragments): redesigned the peak detail modal into an enlarged, minimalist layout featuring a larger vector fragment structure (520×300 RDKit SVG, ~3.4× area), interactive 100%–250% zoom and drag-panning, and a single grouped table below the structure that eliminates duplicate m/z and formula readouts.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.7 (2026-12-02)
 
 - [Lipid Fragment Explanation](/docs/lipid_fragments) and [Fragment Explanation](/docs/ms2_fragments): click any explained or annotated peak in the MS2 spectrum, or any fragment structure (or annotated **Kind** badge) in the **Peaks** table, to open an enlarged detail modal with a crisp vector 2D structure, SMILES, matched rules and peak measurements.
