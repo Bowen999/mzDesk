@@ -129,10 +129,12 @@ export type FoundGroup = { family: string; name: string; count: number; smarts: 
 /** Structure & formats: one card per compound (2D SVG + 3D molblock) and the formats of each compound. */
 export type CompareCompound = { label: string; formula?: string; svg?: string; mol3d?: string };
 export type FormatSet = { label: string; formats: Record<string, string> };
+export type FigureLegendItem = { key: string; color: string; label: string };
 export type BlockData = {
   rows?: Row[]; values?: Record<string, CardValue>; text?: string; formats?: Record<string, string>; items?: string[];
   files?: { name: string; content: string; mime?: string }[];
   plotly?: { data: any[]; layout: any }; peaks?: PeakCard[]; only_colored_labels?: boolean; svg?: string; img?: string; mol3d?: string;
+  legend?: FigureLegendItem[];                                 // figure (SVG): colour swatches + labels rendered beneath the drawing
   help?: Help; count?: number | string;                       // any block: runtime "?" text; table / grouptable: count pill next to the title
   fragments?: FragmentQuery;                                   // table: the spectrum behind its "View" (fragment) cells
   note?: string;                                               // table / grouptable: one muted line under the block title (may use the inline markup of help text)

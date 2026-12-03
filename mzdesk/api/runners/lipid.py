@@ -70,9 +70,10 @@ def _reject_text(result, raw):
     return texts.REASON_TEXT.get(result["reason"], result["reason"])
 
 
-def illustrate(result, raw):
+def illustrate(result, raw, *, legend=False):
     """(Illustration or None, svg or None, assumptions, note). When nothing can be drawn, the note is one sentence and the rest is empty.
-    The Lipid Fragment Explanation workflow (mzdesk/workflows/lipid_fragments.py) explains the spectrum with this same structure."""
+    The Lipid Fragment Explanation workflow (mzdesk/workflows/lipid_fragments.py) explains the spectrum with this same structure.
+    By default the SVG omits the baked-in RDKit legend so the frontend can render a crisp, localized HTML legend bar from draw.legend_items(ill)."""
     from mzdesk.lipid import draw, structure as ls
 
     try:
@@ -89,7 +90,7 @@ def illustrate(result, raw):
     assumptions = list(ill.assumptions)
     if ls.positions_in_name(raw):
         assumptions.insert(0, "Positions given in the name are not used")
-    return ill, draw.illustration_svg(ill), assumptions, None
+    return ill, draw.illustration_svg(ill, legend=legend), assumptions, None
 
 
 def read_name(raw):
@@ -159,9 +160,11 @@ def name_cards(r, raw=None):
 
 
 def run_lipid_short_name(inputs):
+    from mzdesk.lipid import draw
+
     raw = str(inputs.get("name") or "").strip()
     r = read_name(raw)
-    _, svg, assumptions, no_structure = illustrate(r, raw)
+    ill, svg, assumptions, no_structure = illustrate(r, raw)
     outputs = {
         **name_cards(r, raw),
         "no_structure": {"items": [no_structure] if no_structure else []},
@@ -169,7 +172,11 @@ def run_lipid_short_name(inputs):
         "flags": {"items": flag_lines(r, raw)},
     }
     if svg:
-        outputs["structure"] = {"svg": svg}
+        structure = {"svg": svg}
+        legend = draw.legend_items(ill)
+        if legend:
+            structure["legend"] = legend
+        outputs["structure"] = structure
     return {"outputs": outputs, "warnings": []}
 
 

@@ -1286,5 +1286,12 @@
   "Reset zoom": "Réinitialiser le zoom",
   "Zoom in": "Zoom avant",
   "Zoom out": "Zoom arrière",
-  "Lipid rules": "Règles lipidiques"
+  "Lipid rules": "Règles lipidiques",
+  "C=C position assumed": "Position C=C supposée",
+  "Group position assumed": "Position du groupe supposée",
+  "Chains split by default rule": "Chaînes réparties selon la règle par défaut",
+  "sn position assumed": "Position sn supposée",
+  "Legend": "Légende",
+  "One structure that fits the name, built from templates.": "Une structure correspondant au nom, construite à partir de modèles.",
+  "Shaded parts are assumed: the name does not give them.": "Les parties colorées sont supposées : le nom ne les précise pas."
 }

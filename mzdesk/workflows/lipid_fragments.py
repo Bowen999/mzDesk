@@ -239,12 +239,13 @@ def no_name_cards():
 
 # ---------------------------------------------------------------- step 2: Structure
 def step_structure(q):
-    """-> {"smiles", "svg", "assumptions", "illustrative": bool}; a name the templates cannot draw skips the step with the page's sentence."""
+    """-> {"smiles", "svg", "legend", "assumptions", "illustrative": bool}; a name the templates cannot draw skips the step with the page's sentence."""
     from mzdesk.api.runners import lipid as lipid_page
+    from mzdesk.lipid import draw
 
     if q.lipid is None:
         svg = common.depiction_svg(q.smiles, size=(720, 300))
-        got = {"smiles": q.smiles, "svg": svg, "assumptions": [], "illustrative": False}
+        got = {"smiles": q.smiles, "svg": svg, "legend": [], "assumptions": [], "illustrative": False}
         blocks = [structure_block(got)] if svg else []
         return STATUS_DONE, "Structure as given.", blocks, got
     ill, svg, assumptions, note = lipid_page.illustrate(q.lipid, q.name)
@@ -254,7 +255,7 @@ def step_structure(q):
     shaded = [text for atoms, text in ((ill.split_atoms, "Chains split by the default rule"), (ill.db_atoms, "C=C positions assumed"),
                                        (ill.fg_atoms, "Group positions assumed")) if atoms]
     assumptions = shaded + [a for a in assumptions if a not in shaded]
-    got = {"smiles": ill.smiles, "svg": svg, "assumptions": assumptions, "illustrative": True}
+    got = {"smiles": ill.smiles, "svg": svg, "legend": draw.legend_items(ill), "assumptions": assumptions, "illustrative": True}
     said = "; ".join(a[0].lower() + a[1:] if a[1:2].islower() else a for a in assumptions)      # "Chains …" -> "chains …", "C=C …" stays
     return STATUS_DONE, f"{ill.formula}, illustrative{': ' + said if said else ''}.", [structure_block(got)], got
 
@@ -263,7 +264,13 @@ def structure_block(got):
     title = "Illustrative structure" if got["illustrative"] else "Structure"
     help = (["One structure that fits the name, built from templates.", "Shaded parts are assumed: the name does not give them."]
             if got["illustrative"] else None)
-    return _module_block("lipid_short_name", "structure", {"svg": got["svg"]}, title=title, **({"help": help} if help else {}))
+    data = {"svg": got["svg"]}
+    if got.get("legend"):
+        data["legend"] = got["legend"]
+    blk = _module_block("lipid_short_name", "structure", data, title=title, **({"help": help} if help else {}))
+    if not got["illustrative"]:
+        blk.pop("help", None)
+    return blk
 
 
 # ---------------------------------------------------------------- step 3: Fragment explanation

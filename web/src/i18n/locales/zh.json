@@ -1286,5 +1286,12 @@
   "Reset zoom": "重置缩放",
   "Zoom in": "放大",
   "Zoom out": "缩小",
-  "Lipid rules": "脂质规则"
+  "Lipid rules": "脂质规则",
+  "C=C position assumed": "C=C 位置为假设",
+  "Group position assumed": "官能团位置为假设",
+  "Chains split by default rule": "链按默认规则拆分",
+  "sn position assumed": "sn 位置为假设",
+  "Legend": "图例",
+  "One structure that fits the name, built from templates.": "由模板构建、符合该名称的一个结构。",
+  "Shaded parts are assumed: the name does not give them.": "着色部分为假设内容：该名称未给出这些信息。"
 }

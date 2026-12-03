@@ -2,6 +2,12 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.10 (2026-12-03)
+
+- [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): redesigned the **Illustrative structure** layout and legend. The highlight legend now sits outside the SVG in a centered, hairline-separated HTML bar translated across all interface languages (consistent 12.5 px typography regardless of molecule size), structures automatically orient horizontally along their principal axis while preserving stereochemistry, and dark-mode highlight shades are balanced so OH and bond labels remain clear.
+- [Lipid Short Name](/docs/lipid_short_name) now shows the `?` help popover on **Illustrative structure**, and Step 2 of [Lipid Fragment Explanation](/docs/lipid_fragments) removes the duplicate note line and nested double card border.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.9 (2026-12-02)
 
 - [Fragment Explanation](/docs/ms2_fragments) and [Lipid Fragment Explanation](/docs/lipid_fragments): `[M+NH4]+` and `[M+Na]+` spectra now run a sequential protonated (`[M+H]+`) companion MetFrag pass for unannotated or adduct-free peaks, explaining `-NH3` (`[M+H]+`), `[DAG+H]+` and protonated headgroup ions (such as PC `184.0733` and PE `142.0264`) cleanly without overwriting sodiated or ammoniated fragments.

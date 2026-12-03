@@ -39,6 +39,7 @@
   --skeleton: #f0f2f5;
   --skeleton-hi: #f7f8fa;
   --image-bg: #ffffff;     /* raster images (PNG fragments) keep a white backing in every theme */
+  --fig-swatch-border: rgba(22, 26, 35, .18);
   color-scheme: light;
 }
 
@@ -438,9 +439,30 @@ div.outputs { container-type: inline-size; display: grid; grid-template-columns:
 }
 /* figures already sit in a card: no second frame around the plot / drawing */
 .outputs .out .fig, .outputs .out .fig-img, .outputs .out .mol3d { padding: 0; border: 0; border-radius: 6px; background: transparent; }
-.outputs .out .fig-img { max-height: 360px; margin: 0 auto; }
+.outputs .out .fig-img { max-width: 100%; max-height: 380px; width: auto; height: auto; margin: 0 auto; object-fit: contain; }
 .fig-img.svg { background: transparent; }
 .outputs .out .fig-img:not(.svg) { padding: 6px; background: var(--image-bg); }
+.fig-svg-wrap { display: flex; flex-direction: column; min-width: 0; }
+.fig-svg-stage { display: flex; align-items: center; justify-content: center; min-width: 0; padding: 8px 12px 10px; }
+.fig-svg-wrap > .fig-svg-stage { padding-bottom: 14px; }
+.fig-legend {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 20px;
+  margin: 4px 0 -4px; padding: 14px 8px 0; list-style: none;
+  border-top: 1px solid var(--line); color: var(--ink-2); font-family: var(--sans); font-size: 12.5px; line-height: 1.4;
+}
+.fig-legend-item { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.fig-legend-swatch {
+  flex: none; width: 10px; height: 10px; border-radius: 50%;
+  border: 1px solid var(--fig-swatch-border); box-sizing: border-box;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.fig-legend-label { min-width: 0; }
+@media (max-width: 700px) {
+  .outputs .out .fig-img { max-height: 300px; }
+  .fig-svg-stage { padding: 4px 4px 8px; }
+  .fig-svg-wrap > .fig-svg-stage { padding-bottom: 10px; }
+  .fig-legend { gap: 6px 14px; margin-bottom: -2px; padding: 12px 4px 0; font-size: 12px; }
+}
 
 /* ---------------------------------------------------------------- compound comparison (Structure & formats, components/CompoundCompare.tsx) */
 .compare-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; }
@@ -663,6 +685,7 @@ body.resizing .sidebar-shell { transition: none; }
   --selection: rgba(123, 156, 240, .35);
   --skeleton: #1f2229;
   --skeleton-hi: #272b33;
+  --fig-swatch-border: rgba(232, 234, 240, .24);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -701,6 +724,7 @@ body.resizing .sidebar-shell { transition: none; }
     --selection: rgba(123, 156, 240, .35);
     --skeleton: #1f2229;
     --skeleton-hi: #272b33;
+    --fig-swatch-border: rgba(232, 234, 240, .24);
     color-scheme: dark;
   }
 }

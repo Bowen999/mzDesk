@@ -160,13 +160,15 @@ details.tl-details > summary:focus-visible { outline: 2px solid var(--accent); o
 .tl-step[data-status="failed"] .tl-word { color: var(--alert-ink); font-weight: 600; }
 .step-note { display: block; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12.5px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 .step-note.is-failed { color: var(--alert-ink); }
-.step-note.is-failed, .tl-line.is-static .step-note { overflow: visible; white-space: normal; }
+.step-note.is-failed, .tl-line.is-static .step-note, details.tl-details[open] > summary .step-note { overflow: visible; white-space: normal; text-overflow: clip; }
 .tl-time { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 4px; width: 76px; padding-top: 4px; }
 .step-seconds { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .tl-bar { display: block; height: 3px; min-width: 3px; background: var(--accent-line); border-radius: 3px; transition: width .4s var(--ease-out); }
 .tl-step[data-status="failed"] .tl-bar { background: var(--alert); }
 .tl-step .step-body { padding: 4px 16px 16px 52px; animation: fold-in .22s var(--ease-out); }
-.step-full-note { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+/* step drawer already lives inside .tl-list's card: flatten nested output cards into clean hairline sections */
+.tl-step .step-body .outputs > .tier-card > .out { padding: 14px 0 4px; background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+.tl-step .step-body .fig-legend { margin-bottom: 0; }
 @media (max-width: 700px) {
   .tl-line { gap: 10px; padding-right: 12px; }
   .tl-time { width: 60px; }

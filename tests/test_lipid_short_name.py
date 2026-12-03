@@ -786,7 +786,7 @@ def test_honoured_or_unambiguous_sn_positions_get_labels_only(name):
     assert SN_SWATCH not in svg.upper()
     # labelled: the label paths are in the picture (the same name without the labels is shorter)
     ill.sn_atoms = []
-    assert len(draw.illustration_svg(ill)) < len(svg) - 500
+    assert len(draw.illustration_svg(ill, legend=False)) < len(svg) - 500
 
 
 @pytest.mark.parametrize("name", ["Cer d18:1/16:0", "SM d18:1/16:0", "FA 18:1", "CAR 16:0", "WE 16:0/18:1", "FAL 18:0", "CE 18:1", "FAHFA 16:0/18:1", "SPB 18:1;O2", "BMP 18:1_18:1"])
@@ -811,6 +811,89 @@ def test_the_sn_highlight_does_not_hide_the_other_highlights():
 
 def test_the_drawing_is_deterministic():
     assert run("TG 52:3")["structure"]["svg"] == run("TG 52:3")["structure"]["svg"]
+
+
+@pytest.mark.parametrize("name", ["PC 16:0_12:0", "PG 18:1/18:1", "PC 34:1", "PC 34:1;O", "PIP3 16:0_18:1", "DGDG 16:0_18:1", "CL 72:8;O", "TG 52:3;O", "FA 20:4;OH"])
+def test_illustrations_are_landscape_and_height_capped(name):
+    svg = run(name)["structure"]["svg"]
+    m = re.search(r"width='(\d+)px' height='(\d+)px'", svg)
+    assert m, name
+    w, h = int(m.group(1)), int(m.group(2))
+    assert w >= h and h <= draw.MAX_H, (name, w, h)
+
+
+def test_polar_headgroups_are_oriented_upright():
+    from rdkit.Chem import rdDepictor
+
+    for name in ("PC 16:0_12:0", "PC 16:0_16:0", "PG 18:1/18:1", "PC 34:1"):
+        mol = Chem.Mol(ls.illustrate(name).mol)
+        rdDepictor.Compute2DCoords(mol)
+        draw._orient_landscape(mol)
+        conf = mol.GetConformer()
+        ys = [conf.GetAtomPosition(i).y for i in range(mol.GetNumAtoms())]
+        mid_y = (min(ys) + max(ys)) / 2.0
+        core = [i for i in range(mol.GetNumAtoms()) if mol.GetAtomWithIdx(i).GetSymbol() in ("P", "N", "S")]
+        assert sum(conf.GetAtomPosition(i).y for i in core) / len(core) >= mid_y - 0.15, name
+
+
+def test_highlight_colours_are_light_pastels_for_balanced_dark_mode():
+    """All 4 highlights sit at HSL L >= 0.72 (and <= 0.85) so darkColors.ts converts all 4 uniformly to rich dark halos; SN_INK passes AA in both themes."""
+    def hsl(hx):
+        c = [int(hx.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        mx, mn = max(c), min(c)
+        l = (mx + mn) / 2
+        s = 0.0 if mx == mn else ((mx - mn) / (2 - mx - mn) if l > 0.5 else (mx - mn) / (mx + mn))
+        return s, l
+
+    def rel_lum(hx):
+        c = [int(hx.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+    def contrast(a, b):
+        la, lb = rel_lum(a), rel_lum(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+    for key, rgb, _ in draw.KEY:
+        hx = draw._rgb_hex(rgb)
+        _, l = hsl(hx)
+        assert 0.72 <= l <= 0.85, (key, hx, l)
+
+    # SN_INK: AA >= 4.5:1 on light #FFFFFF and dark #181B21 (after darkColors.ts 30% white lift for 0.28 <= L < 0.62, S >= 0.2)
+    assert contrast(draw.SN_INK, "#FFFFFF") >= 4.5
+    s, l = hsl(draw.SN_INK)
+    assert 0.28 <= l < 0.62 and s >= 0.2
+    c = [int(draw.SN_INK.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)]
+    sn_dark = "#%02X%02X%02X" % tuple(round(v * 0.7 + 255 * 0.3) for v in c)
+    assert contrast(sn_dark, "#181B21") >= 4.5
+
+
+def test_legend_items_and_optional_svg_legend():
+    ill = ls.illustrate("PC 34:1;O")
+    items = draw.legend_items(ill)
+    assert [it["key"] for it in items] == ["db", "fg", "split", "sn"]
+    assert [it["label"] for it in items] == [label for _, _, label in draw.KEY]
+    svg_plain = draw.illustration_svg(ill, legend=False)
+    svg_with = draw.illustration_svg(ill, legend=True)
+    # Every legend swatch hex matches what RDKit drew in the molecule highlights
+    for it in items:
+        assert re.fullmatch(r"#[0-9A-F]{6}", it["color"])
+        assert it["color"] in svg_plain.upper(), it
+    # legend=False omits the bottom legend strip while keeping sn labels
+    h_plain = int(re.search(r"height='(\d+)px'", svg_plain).group(1))
+    h_with = int(re.search(r"height='(\d+)px'", svg_with).group(1))
+    assert h_plain < h_with and len(svg_plain) < len(svg_with) - 2000
+    assert _sn_label_paths(svg_plain) > 0
+    # Standalone legend=True rows are horizontally centered
+    single_row = draw._legend_rows([(draw.HL_SN, "sn position assumed")], 440)
+    assert len(single_row) == 1 and single_row[0][0][0] > 100
+    # Runner attaches structured legend when non-empty and omits it when empty
+    out_all = run("PC 34:1;O")["structure"]
+    assert out_all["legend"] == items
+    assert "legend" not in run("PC 16:0_16:0")["structure"]
+    # Spec block carries the consistent two-line help popover
+    struct_spec = next(b for b in next(m for m in spec.MODULES if m["id"] == "lipid_short_name")["outputs"] if b.get("id") == "structure")
+    assert struct_spec["help"] == ["One structure that fits the name, built from templates.", "Shaded parts are assumed: the name does not give them."]
 
 
 def test_the_page_icon_exists():

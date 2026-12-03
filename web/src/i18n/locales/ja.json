@@ -1286,5 +1286,12 @@
   "Reset zoom": "ズームをリセット",
   "Zoom in": "拡大",
   "Zoom out": "縮小",
-  "Lipid rules": "脂質ルール"
+  "Lipid rules": "脂質ルール",
+  "C=C position assumed": "C=C 位置は仮定",
+  "Group position assumed": "官能基位置は仮定",
+  "Chains split by default rule": "鎖は既定ルールで分割",
+  "sn position assumed": "sn 位置は仮定",
+  "Legend": "凡例",
+  "One structure that fits the name, built from templates.": "テンプレートから構築した、この名称に一致する一例の構造です。",
+  "Shaded parts are assumed: the name does not give them.": "色付きの部分は仮定です。名称には含まれていません。"
 }

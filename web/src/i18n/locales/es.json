@@ -1286,5 +1286,12 @@
   "Reset zoom": "Restablecer el zoom",
   "Zoom in": "Acercar",
   "Zoom out": "Alejar",
-  "Lipid rules": "Reglas lipídicas"
+  "Lipid rules": "Reglas lipídicas",
+  "C=C position assumed": "Posición C=C supuesta",
+  "Group position assumed": "Posición del grupo supuesta",
+  "Chains split by default rule": "Cadenas divididas por regla predeterminada",
+  "sn position assumed": "Posición sn supuesta",
+  "Legend": "Leyenda",
+  "One structure that fits the name, built from templates.": "Una estructura que coincide con el nombre, construida a partir de plantillas.",
+  "Shaded parts are assumed: the name does not give them.": "Las partes sombreadas son supuestas: el nombre no las indica."
 }

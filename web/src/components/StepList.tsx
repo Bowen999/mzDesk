@@ -3,8 +3,6 @@ import type { JobStep } from "../types";
 import { OutputList } from "./Outputs";
 import "./pipeline.css";
 
-/** A note longer than this is cut to one line in the folded step; the whole note is the first line of the opened step. */
-const SHORT_NOTE = 70;
 /** Statuses that get a word next to the title; done and queued are told by the node alone. */
 const wordOf = (status: string): string | null => (status === "running" ? t("running") : status === "skipped" ? t("skipped") : status === "failed" ? t("failed") : null);
 /** The status as text for screen readers (the node tells it by shape only). Other words are shown as received. */
@@ -20,8 +18,9 @@ const statusText = (status: string): string => {
 const secondsOf = (s: JobStep) => (typeof s?.seconds === "number" && Number.isFinite(s.seconds) && s.seconds >= 0 ? s.seconds : null);
 
 /**
- * One step of the timeline: a node (number, check, spinner, dash or "!" by status), the title with its short note under it, and the time with
- * a thin bar scaled to the longest step. A step with blocks opens on click to the tables it produced; a failed step shows its whole note.
+ * One step of the timeline: a node (number, check, spinner, dash or "!" by status), the title with its note under it (cut to one line when folded,
+ * shown in full when opened), and the time with a thin bar scaled to the longest step. A step with blocks opens on click to the tables or figures
+ * it produced; a failed step always shows its whole note.
  */
 export function StepView({ step, index, longest = 0 }: { step: JobStep; index: number; longest?: number }) {
   useT();           // redraw when the language changes
@@ -54,7 +53,6 @@ export function StepView({ step, index, longest = 0 }: { step: JobStep; index: n
       <details className="tl-details">
         <summary className="tl-line">{line}</summary>
         <div className="step-body">
-          {note.length > SHORT_NOTE && <p className="step-full-note">{note}</p>}
           <OutputList blocks={blocks} outputs={outputs} live />
         </div>
       </details>

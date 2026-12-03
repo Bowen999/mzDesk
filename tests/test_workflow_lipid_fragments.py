@@ -124,12 +124,21 @@ def test_the_structure_of_a_name_is_the_illustration_and_says_what_is_assumed():
     assert got["assumptions"][:2] == ["Chains split by the default rule", "C=C positions assumed"]
     assert note.startswith("C42H79O10P, illustrative: chains split by the default rule; C=C positions assumed")
     assert blocks[0]["label"] == "Illustrative structure" and blocks[0]["id"] == "structure"
+    assert [it["key"] for it in blocks[0]["data"]["legend"]] == ["db", "split"]
+    assert blocks[0]["help"] == ["One structure that fits the name, built from templates.", "Shaded parts are assumed: the name does not give them."]
+
+
+def test_structure_block_legend_and_no_legend_cases():
+    _, _, blocks_all, _ = lf.step_structure(lf.parse_inputs(form("PC 34:1;O")))
+    assert [it["key"] for it in blocks_all[0]["data"]["legend"]] == ["db", "fg", "split", "sn"]
+    _, _, blocks_none, _ = lf.step_structure(lf.parse_inputs(form("PC 16:0_16:0")))
+    assert "legend" not in blocks_none[0]["data"]
 
 
 def test_a_structure_is_drawn_as_given():
     status, note, blocks, got = lf.step_structure(lf.parse_inputs(form(DOPG, "SMILES / InChI")))
     assert (status, note, got["smiles"], got["illustrative"], got["assumptions"]) == ("done", "Structure as given.", DOPG, False, [])
-    assert blocks[0]["label"] == "Structure" and "help" not in blocks[0]
+    assert blocks[0]["label"] == "Structure" and "help" not in blocks[0] and "legend" not in blocks[0]["data"]
 
 
 def test_a_class_without_a_template_or_rules_keeps_its_names_and_skips_the_rest():

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { startSsr } from "./ssr-helper.mjs";
+
+const webRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const ssr = await startSsr("steps");
 const { StepList, StepView } = await ssr.load("/src/components/StepList.tsx");
@@ -56,13 +61,19 @@ test("the blocks of a step are inside it and shown only once it is opened", () =
   assert.ok(!/<summary.*C8H10N4O2.*<\/summary>/s.test(body), "the table is not in the folded line");
 });
 
-test("a long note is cut to one line in the folded step and written out in full inside it", () => {
+test("a long note appears once in the step summary (no duplicate inside the opened body) and unwraps on open", () => {
   const html = view(steps);
   const long = steps[1].note;
   const second = li(html, 2);
-  assert.match(second, /<p class="step-full-note">BUDDY with the MS1 isotope pattern/);
-  assert.ok(second.includes(`title="${long}"`), "the whole note is the tooltip of the folded line");
+  assert.doesNotMatch(second, /step-full-note/, "long note must not be duplicated in step-body");
   assert.doesNotMatch(li(html, 1), /step-full-note/, "a short note is not repeated");
+  const escaped = long.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  // appears once as the visible text of .step-note (plus once in title="..." tooltip)
+  assert.equal((second.match(new RegExp(`>${escaped.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}<`, "g")) ?? []).length, 1);
+  assert.ok(second.includes(`title="${long}"`), "the whole note is the tooltip of the folded line");
+  const css = readFileSync(join(webRoot, "src/design.css"), "utf8");
+  assert.match(css, /details\.tl-details\[open\]\s*>\s*summary\s+\.step-note\s*\{[^}]*white-space:\s*normal/);
+  assert.match(css, /\.tl-step\s+\.step-body\s+\.outputs\s*>\s*\.tier-card\s*>\s*\.out\s*\{[^}]*border:\s*0/);
 });
 
 test("a failed step shows its note in the folded line, in the alert colour class", () => {

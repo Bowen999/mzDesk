@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { darkColors } from "../darkColors";
-import { useT } from "../i18n";
+import { useT, type TFn } from "../i18n";
 import { useReportMode } from "../report/mode";
 import { useTheme } from "../themeMode";
-import type { BlockData, PeakCard } from "../types";
+import type { BlockData, FigureLegendItem, PeakCard } from "../types";
 import { hitPeak, hoverCardPosition, isPeakClick, isPeakClickable, stickBaseline, type PeakHit, type PointerDown } from "./peakHover";
 import { isForcedLabel, isPrecursorPeak, labelEligible, MIN_LABEL_FRACTION, PRECURSOR_WINDOW, sortLabelCandidates } from "./peakLabels";
 import { PeakModal } from "./PeakModal";
@@ -39,9 +39,53 @@ function load3Dmol(): Promise<any> {
   }));
 }
 
+/** Known highlight legend labels (mzdesk/lipid/draw.py KEY); literal t() calls let extract-i18n.mjs list them in source/ui.json. */
+function legendLabel(label: string, t: TFn): string {
+  switch (label) {
+    case "C=C position assumed": return t("C=C position assumed");
+    case "Group position assumed": return t("Group position assumed");
+    case "Chains split by default rule": return t("Chains split by default rule");
+    case "sn position assumed": return t("sn position assumed");
+    default: return t(label);
+  }
+}
+
+/** Light/dark highlight swatch colour, matching ThemedSvg's darkColors transform. */
+export function legendSwatchColor(color: string, dark: boolean): string {
+  return dark ? darkColors(color, false) : color;
+}
+
+function SvgFigure({ svg, legend }: { svg: string; legend?: FigureLegendItem[] }) {
+  const t = useT();
+  const { dark } = useTheme();
+  const items = legend?.filter(item => item && item.label) ?? [];
+  if (!items.length) {
+    return (
+      <div className="fig-svg-stage">
+        <ThemedSvg svg={svg} />
+      </div>
+    );
+  }
+  return (
+    <div className="fig-svg-wrap">
+      <div className="fig-svg-stage">
+        <ThemedSvg svg={svg} />
+      </div>
+      <ul className="fig-legend" role="list" aria-label={t("Legend")}>
+        {items.map((item, i) => (
+          <li key={item.key || `${item.label}-${i}`} className="fig-legend-item" role="listitem">
+            <span className="fig-legend-swatch" aria-hidden="true" style={{ backgroundColor: legendSwatchColor(item.color, dark) }} />
+            <span className="fig-legend-label">{legendLabel(item.label, t)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function FigureView({ data, disablePeakModal = false }: { data: BlockData; disablePeakModal?: boolean }) {
   if (data.plotly) return <PlotlyFigure fig={data.plotly} peaks={data.peaks} onlyColoredLabels={data.only_colored_labels} disablePeakModal={disablePeakModal} />;
-  if (data.svg) return <ThemedSvg svg={data.svg} />;
+  if (data.svg) return <SvgFigure svg={data.svg} legend={data.legend} />;
   if (data.img) return <img className="fig-img" alt="" src={data.img} />;
   if (data.mol3d) return <Mol3D molblock={data.mol3d} />;
   return null;

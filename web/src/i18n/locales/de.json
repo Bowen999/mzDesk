@@ -1286,5 +1286,12 @@
   "Reset zoom": "Zoom zurücksetzen",
   "Zoom in": "Vergrößern",
   "Zoom out": "Verkleinern",
-  "Lipid rules": "Lipidregeln"
+  "Lipid rules": "Lipidregeln",
+  "C=C position assumed": "C=C-Position angenommen",
+  "Group position assumed": "Gruppenposition angenommen",
+  "Chains split by default rule": "Ketten nach Standardregel aufgeteilt",
+  "sn position assumed": "sn-Position angenommen",
+  "Legend": "Legende",
+  "One structure that fits the name, built from templates.": "Eine aus Vorlagen aufgebaute Struktur, die zum Namen passt.",
+  "Shaded parts are assumed: the name does not give them.": "Schattierte Bereiche sind angenommen: Der Name gibt sie nicht an."
 }
