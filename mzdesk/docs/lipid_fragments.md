@@ -1,11 +1,11 @@
 # Lipid Fragment Explanation
 
-Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPID+ and LIPID MAPS names, an illustrative structure and the peaks that structure explains (MetFrag).
+Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPID+ and LIPID MAPS names, an illustrative structure, and the peaks explained by MetFrag and exact-mass lipid fragment rules.
 
 ## Inputs
 
-- **Lipid**: a short name such as `PC 16:0/18:1`, a SMILES or a drawing. Only a short name gives the names.
-- **Precursor m/z (optional)**: Blank = theoretical m/z. **Auto** picks the adduct whose m/z fits the precursor within 10 ppm or 0.01 Da; with no precursor, or none that fits, it uses [M+H]+ or [M-H]-.
+- **Lipid**: a short name such as `PC 16:0/18:1`, a SMILES or a drawing. Only a short name gives the names and lipid class fragment rules.
+- **Precursor m/z (optional)**: Blank = theoretical m/z. **Auto** picks the adduct whose m/z fits the precursor within 10 ppm or 0.01 Da; with no precursor, or none that fits, it uses `[M+H]+` or `[M-H]-` (for PC and SM in negative mode with no precursor, it checks `[M+HCOO]-`, `[M+CH3COO]-` and `[M+Cl]-` and defaults to `[M+HCOO]-`).
 - **MS2 spectrum**: the measured spectrum. A precursor in the file header is used when the field is blank.
 - **Tree depth (bond cleavages)**: default 3. Higher is slower and can over-explain.
 
@@ -19,12 +19,17 @@ Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPI
 
 - One structure that fits the name. The shaded parts are assumed: the C=C positions, group positions or chain split the name does not give.
 - A name at the sum level (PC 34:1) is split into chains by the default rule. The spectrum does not choose the split.
-- A class without a template (free sterols, sulfatides and others) has no structure, so the fragments are not explained. Enter the structure as SMILES or draw it.
+- A recognized class without a 2D structure template (for example sulfatides such as `SHexCer`) has no illustrative structure or MetFrag substructures, but rule-based diagnostic and tail-chain annotation still runs. Enter the structure as SMILES or draw it to run MetFrag as well.
 
 ### Fragment explanation
 
-- The same results as [Fragment Explanation](/docs/ms2_fragments), on the structure above.
+- Combines [Fragment Explanation](/docs/ms2_fragments) (MetFrag on the structure above) with exact-mass lipid fragment rules based on LipidMatch when a recognized lipid short name is given.
+- **Diagnostic fragments** (green): class-specific headgroup ions and precursor headgroup neutral losses, plus universal glycerophospholipid phosphate backbone ions (`PO3-`, `H2PO4-`, `G3P-H2O`, labelled as backbone).
+- **Tail chain fragments**: matched across all possible tail chains for that lipid class (the 206-chain C4–C36 catalog, not limited to the input lipid's chains). Fragments matching the input lipid's own chains are highlighted as **Input tail** (amber); fragments matching other possible chains of the same class are highlighted separately as **Class tail (other)** (purple).
+- **Explained peaks and intensity**: counts MetFrag fragments, diagnostic ions and input-chain tail fragments. Non-input (**Other class tails**) matches are highlighted and summarized separately without inflating the input lipid's **Explained peaks** or **Explained intensity** (unless MetFrag also explains that peak).
+- **Click to enlarge**: click any explained or annotated peak in the MS2 spectrum, or any fragment structure or annotated **Kind** tag in the **Peaks** table, to open an enlarged detail modal with a crisp vector 2D structure (when available), SMILES, matched lipid fragment rules and full peak measurements.
 
 ### Run notes
 
-- The explanation is only as good as the structure. A fragment that depends on an assumed C=C position or chain split is not evidence for that position or split.
+- The MetFrag explanation is only as good as the structure. A fragment that depends on an assumed C=C position or chain split is not evidence for that position or split.
+- **Other class tails** can reveal co-eluting isomers or alternative chain compositions for the same lipid class, so they are shown on the spectrum and in the **Peaks** table without counting toward the input lipid's explained coverage.

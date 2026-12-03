@@ -2,12 +2,13 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import type React from "react";
 import { useT } from "../i18n";
 import { useReportMode } from "../report/mode";
-import type { Cell, Help, Row, RowGroup, RxOption, StatusChip, Tile } from "../types";
+import type { Cell, Help, KindTagsCell, PeakCard, Row, RowGroup, RxOption, StatusChip, StructureCell, Tile } from "../types";
 import { FragmentButton } from "./FragmentDialog";
-import { ThemedSvg } from "./Figure";
 import { HelpButton, RichText, helpLines, useHelpPopover } from "./Help";
+import { PeakModal } from "./PeakModal";
 import { sameTarget, useReferenceSelection } from "./referenceContext";
 import { StructureHover, structureForCell, useStructures } from "./StructureHover";
+import { ThemedSvg } from "./ThemedSvg";
 
 /**
  * Renderers for the generic output blocks. Data contracts (the spec helpers in mzdesk/spec.py and the builders in
@@ -52,6 +53,65 @@ function Depicted({ svg, children }: { svg: string; children: ReactNode }) {
   return <><button type="button" className="cell-depict" {...triggerProps}>{children}</button>{popover}</>;
 }
 
+const ZoomIcon = () => (
+  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14M7 5v4M5 7h4" />
+  </svg>);
+
+/** Clickable fragment structure thumbnail (prefers crisp SVG, falls back to PNG); opens PeakModal on click outside report mode. */
+function StructureCellView({ cell, rowSmiles }: { cell: StructureCell; rowSmiles?: string }) {
+  const t = useT();
+  const report = useReportMode();
+  const [open, setOpen] = useState(false);
+  if (!cell.svg && !cell.img) return null;
+  const media = cell.svg
+    ? <ThemedSvg svg={cell.svg} className={report ? "cell-svg-static" : "cell-svg"} alt={t("fragment structure")} />
+    : <img className="cell-img" src={cell.img} alt={t("fragment structure")} />;
+  if (report) return media;
+  const peak: PeakCard = cell.modal ?? {
+    mz: Number.NaN, rel: Number.NaN, on: true, kind: t("fragment structure"), rows: [],
+    svg: cell.svg, img: cell.img, smiles: cell.smiles || rowSmiles || undefined, clickable: true,
+  };
+  return (
+    <>
+      <button type="button" className="cell-struct-btn" aria-haspopup="dialog" title={t("Click to enlarge")} aria-label={t("Enlarge fragment structure")}
+        onClick={() => setOpen(true)}>
+        {media}
+        <span className="cell-struct-zoom" aria-hidden="true"><ZoomIcon /></span>
+      </button>
+      {open && <PeakModal peak={peak} onClose={() => setOpen(false)} />}
+    </>);
+}
+
+/** Structured Kind cell with Diagnostic / Tail / Fragment pills; opens PeakModal when `cell.modal` is attached (including rule-only rows with no structure). */
+function KindTagsCellView({ cell }: { cell: KindTagsCell }) {
+  const t = useT();
+  const report = useReportMode();
+  const [open, setOpen] = useState(false);
+  const tags = (
+    <span className="pk-tags">
+      {cell.kind_tags.map((tag, i) => {
+        const backbone = tag.role === "diagnostic" && Boolean(tag.generic_backbone);
+        return (
+          <span key={`${tag.role}-${tag.label}-${i}`} className={`pk-tag pk-role-${tag.role}` + (backbone ? " is-backbone" : "")} title={tag.detail}>
+            {tag.label}
+          </span>);
+      })}
+    </span>);
+  const lines = helpLines(cell.help);
+  const helpNode = lines.length > 0 ? <HelpButton lines={lines} className="inline" label={t("Help")} /> : null;
+  if (!cell.modal || report) return <>{tags}{helpNode}</>;
+  return (
+    <>
+      <button type="button" className="cell-kind-btn" aria-haspopup="dialog" title={t("Click to enlarge")} aria-label={t("Show peak details")}
+        onClick={() => setOpen(true)}>
+        {tags}
+      </button>
+      {helpNode}
+      {open && <PeakModal peak={cell.modal} onClose={() => setOpen(false)} />}
+    </>);
+}
+
 export function CellView({ cell, column, rowSmiles }: { cell: Cell; column?: string; rowSmiles?: string }) {
   const t = useT();
   const structures = useStructures();      // ESI MS/MS Annotation: a name or SMILES shows its structure on hover (components/StructureHover.tsx)
@@ -61,7 +121,8 @@ export function CellView({ cell, column, rowSmiles }: { cell: Cell; column?: str
     const smiles = structureForCell(structures, cell, column, rowSmiles);
     return smiles ? <StructureHover smiles={smiles}><TextLines text={cell} /></StructureHover> : <TextLines text={cell} />;
   }
-  if ("img" in cell) return <img className="cell-img" src={cell.img} alt="" />;
+  if ("kind_tags" in cell) return <KindTagsCellView cell={cell} />;
+  if ("svg" in cell || "img" in cell) return <StructureCellView cell={cell} rowSmiles={rowSmiles} />;
   if ("fragment" in cell) return <><FragmentButton target={cell.fragment} />{helpLines(cell.help).length > 0 && <HelpButton lines={helpLines(cell.help)} className="inline" label={t("Help")} />}</>;
   const tone = String(cell.tone ?? "neutral").replace(/[^a-z0-9-]/gi, "").toLowerCase() || "neutral";
   const url = safeUrl(cell.url ?? cell.href ?? "");
@@ -76,7 +137,15 @@ export function CellView({ cell, column, rowSmiles }: { cell: Cell; column?: str
   return <>{node}{lines.length > 0 && <HelpButton lines={lines} className="inline" label={t("Help")} />}</>;
 }
 
-const cellText = (c: Cell) => (typeof c === "string" ? c : c && typeof c === "object" && "text" in c ? c.text ?? "" : "");
+/** Plain text representation of any table cell (used for CSV export, length/multiline checks, and filtering). */
+export function cellText(c: Cell | number | undefined): string {
+  if (c === null || c === undefined) return "";
+  if (typeof c === "string") return c;
+  if (typeof c !== "object") return "";
+  if ("text" in c && typeof c.text === "string") return c.text;
+  if ("kind_tags" in c && Array.isArray(c.kind_tags)) return c.kind_tags.map(tag => tag.label).join(" · ");
+  return "";
+}
 const isLong = (c: Cell) => cellText(c).length > 40;
 const isMultiline = (c: Cell) => cellText(c).includes("\n");
 
@@ -92,7 +161,7 @@ export function cellKind(c: Cell | number | undefined): "empty" | "number" | "ot
   if (typeof c === "number") return Number.isFinite(c) ? "number" : "other";
   if (typeof c === "string") return isBlankText(c) ? "empty" : isNumberText(c) ? "number" : "other";
   if (typeof c !== "object") return "other";
-  if ("img" in c || "fragment" in c || c.badge !== undefined) return "other";
+  if ("kind_tags" in c || "img" in c || "svg" in c || "fragment" in c || c.badge !== undefined) return "other";
   const text = c.text ?? "";
   return isBlankText(text) ? "empty" : isNumberText(text) ? "number" : "other";
 }
@@ -118,7 +187,8 @@ const shownText = (c: Cell | number | undefined) => {
   if (typeof c === "number") return String(c);
   if (typeof c === "string") return c;
   if (typeof c !== "object") return String(c);
-  if ("img" in c || "fragment" in c) return "";
+  if ("kind_tags" in c) return c.kind_tags.length > 1 ? cellText(c) + "\n" : cellText(c);
+  if ("img" in c || "svg" in c || "fragment" in c) return "";
   return c.badge !== undefined ? String(c.badge) : c.text ?? "";
 };
 
@@ -256,7 +326,8 @@ export function isChipList(columns: string[], rows: Row[]): boolean {
   return rows.every(r => {
     const c = cellsOfRow(r)[0];
     if (typeof c === "string") return c.length <= 64 && !c.includes("\n");
-    return !!c && typeof c === "object" && "text" in c && typeof c.text === "string" && c.text.length <= 64 && !c.hover_svg;
+    return !!c && typeof c === "object" && !("kind_tags" in c) && !("svg" in c) && !("img" in c)
+      && "text" in c && typeof c.text === "string" && c.text.length <= 64 && !c.hover_svg;
   });
 }
 
@@ -281,7 +352,8 @@ export function ChipList({ rows, limit = 18, column }: { rows: Row[]; limit?: nu
 export function cellSearchText(cell: Cell): string {
   if (cell === null || cell === undefined) return "";
   if (typeof cell !== "object") return String(cell);
-  return "img" in cell || "fragment" in cell ? "" : String(cell.text ?? cell.badge ?? "");
+  if ("kind_tags" in cell) return cellText(cell);
+  return "img" in cell || "svg" in cell || "fragment" in cell ? "" : String(cell.text ?? cell.badge ?? "");
 }
 /** All the text of one row, lower-cased, for the filter. */
 export const rowSearchText = (row: Row) => (Array.isArray(row) ? row : row.cells).map(cellSearchText).join(" ").toLocaleLowerCase();
@@ -337,7 +409,9 @@ const isEmptyCell = (c: Cell | undefined) => {
   if (c === null || c === undefined) return true;
   if (typeof c === "string") return c.trim() === "" || c === "—";
   if (typeof c !== "object") return false;
-  if ("img" in c || "fragment" in c) return false;
+  if ("kind_tags" in c) return !c.kind_tags.length && !cellText(c).trim();
+  if ("img" in c || "svg" in c) return !c.img && !c.svg;
+  if ("fragment" in c) return false;
   if (c.badge !== undefined || c.url || c.href || c.hover_svg) return false;
   const text = (c.text ?? "").trim();
   return text === "" || text === "—";

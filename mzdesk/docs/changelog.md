@@ -2,6 +2,12 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.7 (2026-12-02)
+
+- [Lipid Fragment Explanation](/docs/lipid_fragments) and [Fragment Explanation](/docs/ms2_fragments): click any explained or annotated peak in the MS2 spectrum, or any fragment structure (or annotated **Kind** badge) in the **Peaks** table, to open an enlarged detail modal with a crisp vector 2D structure, SMILES, matched rules and peak measurements.
+- [Lipid Fragment Explanation](/docs/lipid_fragments): now adds exact-mass LipidMatch fragment annotation alongside MetFrag — **Diagnostic fragments** (headgroup ions, precursor headgroup neutral losses, and universal phospholipid phosphate backbone ions) and **Tail chain fragments** across all possible tail chains for that lipid class (206-chain C4–C36 catalog), distinguishing **Input tail** chains from **Class tail (other)** chains on the spectrum, in the **Peaks** table and in the summary without inflating **Explained peaks** or **Explained intensity**. Recognized lipid classes without a 2D structure template now still run rule-based diagnostic and tail-chain annotation.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.6 (2026-12-01)
 
 - Every workflow and module now has one example button that names its input, such as **example: Caffeine**, translated into the six interface languages.

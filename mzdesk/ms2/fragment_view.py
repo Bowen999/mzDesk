@@ -285,7 +285,7 @@ def build(smiles, peaks, adduct, precursor_mz, *, tol_da=0.01, tol_ppm=0.0, tree
     tick(0.98, "Drawing the spectrum")
     y_top = max([a["rel"] for a in ann] + [1.0]) * Y_HEADROOM
     cards = [_card(a, colors.get(i)) for i, a in enumerate(ann)]
-    figure = {"plotly": _figure(ann, colors, res["theo_precursor_mz"], adduct, y_top), "peaks": cards}
+    figure = {"plotly": _figure(ann, colors, res["theo_precursor_mz"], adduct, y_top), "peaks": cards, "only_colored_labels": True}
     tick(1.0, "Done")
     return {
         "name": name, "smiles": Chem.MolToSmiles(parent), "formula": res["mol_formula"], "adduct": adduct, "ion_formula": res["ion_formula"],

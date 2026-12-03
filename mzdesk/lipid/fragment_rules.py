@@ -1,0 +1,1602 @@
+"""Exact-mass lipid MS/MS diagnostic and tail-chain fragment annotation rules.
+
+Derived from LipidMatch v3.0.0 (GarrettLab-UF) and extended to cover mzDesk's lipid classes,
+recomputed from exact IUPAC monoisotopic atomic masses (fixing known LipidMatch CSV offsets
+and copy-paste bugs: PC_neg_CHO2 1-electron offset, LPI_neg_minH ethanolamine copy-paste,
+PS_neg_minH/PA_neg_minH spurious 224.069, PG_H 1H error, PS_Na 185/283 mismatch, SM_neg_HCO2
+4.7 mDa M-CH3 offset, LPC_Na malformed column).
+
+For a given normalized lipid (mzdesk.lipid_name_map.normalize output), ion polarity, adduct,
+precursor m/z, and tolerance (tol_abs + theo_mz * tol_ppm * 1e-6), annotates observed MS2 peaks:
+  - Diagnostic fragments (role="diagnostic"):
+      * Class-specific headgroup ions and precursor headgroup neutral losses.
+      * Universal glycerophospholipid phosphate backbone ions (PO3- 78.95905, H2PO4- 96.96962,
+        G3P-H2O 152.99583) marked with generic_backbone=True.
+  - Tail chain fragments across ALL possible chains of the class (LibAllTails C4-C36, 206 chains):
+      * Input lipid's own chains -> role="tail_input", is_input_chain=True.
+      * Other possible class chains -> role="tail_other", is_input_chain=False.
+      * Ether (O-/P-) chains are searched ONLY for ether lipid classes.
+      * Oxidized (;O / ;O2) chains are searched ONLY for oxidized lipid classes (and FAHFA HFA).
+      * Sphingoid LCBs (d / t) are searched ONLY for sphingolipids, gated by O-level to avoid
+        exact isomer collisions such as [t18:0 - 2H2O + H]+ == [d18:1 - H2O + H]+ (282.27914).
+"""
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+
+from mzdesk.lipid_name_map.contract import load_vocab
+
+# --------------------------------------------------------------------------
+# Exact IUPAC monoisotopic atomic masses
+# --------------------------------------------------------------------------
+ATOMIC = {
+    "C": 12.0,
+    "H": 1.00782503223,
+    "O": 15.99491461957,
+    "N": 14.00307400443,
+    "P": 30.97376199842,
+    "S": 31.9720711744,
+    "Na": 22.9897692820,
+    "K": 38.9637064864,
+    "Cl": 34.968852682,
+}
+ELECTRON = 0.000548579909
+_CH2 = ATOMIC["C"] + 2 * ATOMIC["H"]          # 14.01565006446
+_H2 = 2 * ATOMIC["H"]                         # 2.01565006446
+_O = ATOMIC["O"]                              # 15.99491461957
+_H2O = 2 * ATOMIC["H"] + ATOMIC["O"]          # 18.01056468403
+_NH3 = ATOMIC["N"] + 3 * ATOMIC["H"]          # 17.02654910112
+
+_FORMULA_RE = re.compile(r"([A-Z][a-z]?)(\d*)")
+
+# Adduct shifts (exact, matching mzdesk/ms2/metfrag_engine.py ADDUCTS)
+ADDUCT_SHIFTS = {
+    "[M+H]+":      ATOMIC["H"] - ELECTRON,
+    "[M+Na]+":     ATOMIC["Na"] - ELECTRON,
+    "[M+NH4]+":    ATOMIC["N"] + 4 * ATOMIC["H"] - ELECTRON,
+    "[M+K]+":      ATOMIC["K"] - ELECTRON,
+    "[M]+":        -ELECTRON,
+    "[M-H]-":      -ATOMIC["H"] + ELECTRON,
+    "[M+Cl]-":     ATOMIC["Cl"] + ELECTRON,
+    "[M+HCOO]-":   ATOMIC["C"] + ATOMIC["H"] + 2 * ATOMIC["O"] + ELECTRON,
+    "[M+CH3COO]-": 2 * ATOMIC["C"] + 3 * ATOMIC["H"] + 2 * ATOMIC["O"] + ELECTRON,
+}
+
+
+def parse_formula(formula: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for el, n in _FORMULA_RE.findall(formula):
+        counts[el] = counts.get(el, 0) + (int(n) if n else 1)
+    return counts
+
+
+def neutral_mass(formula: str | dict[str, int]) -> float:
+    counts = parse_formula(formula) if isinstance(formula, str) else formula
+    return sum(ATOMIC[el] * n for el, n in counts.items() if n)
+
+
+def ion_mz(formula: str | dict[str, int], positive: bool) -> float:
+    return neutral_mass(formula) + (-ELECTRON if positive else ELECTRON)
+
+
+def hill_formula(counts: dict[str, int], charge: str = "") -> str:
+    els = [el for el, n in counts.items() if n]
+    if "C" in els:
+        order = ["C"] + (["H"] if "H" in els else []) + sorted(e for e in els if e not in ("C", "H"))
+    else:
+        order = sorted(els)
+    body = "".join(f"{el}{counts[el] if counts[el] != 1 else ''}" for el in order)
+    return body + charge
+
+
+def _add(base: dict[str, int], **delta: int) -> dict[str, int]:
+    out = dict(base)
+    for k, v in delta.items():
+        nv = out.get(k, 0) + v
+        if nv:
+            out[k] = nv
+        else:
+            out.pop(k, None)
+    return out
+
+
+# --------------------------------------------------------------------------
+# Full LibAllTails chain catalogs
+# --------------------------------------------------------------------------
+# Exact 206-chain catalog from LipidMatch PC_H_LibAllTails.csv:
+# C in 4..36, DB in 0..min(6, (C - 1) // 2).
+ALL_ACYL_CHAINS: tuple[tuple[int, int], ...] = tuple(
+    (c, db)
+    for c in range(4, 37)
+    for db in range(0, min(6, (c - 1) // 2) + 1)
+)
+
+# Ether chains (searched ONLY when the input class is an ether lipid)
+ALL_ALKYL_CHAINS: tuple[tuple[int, int], ...] = tuple(
+    (c, db)
+    for c in range(12, 27)
+    for db in range(0, min(4, (c - 1) // 2) + 1)
+)
+# Plasmenyl P-C:DB_display (vinyl double bond is implicit in P-; total DB = DB_display + 1)
+ALL_PLASMENYL_CHAINS: tuple[tuple[int, int], ...] = tuple(
+    (c, db)
+    for c in range(12, 27)
+    for db in range(0, min(4, (c - 2) // 2) + 1)
+)
+
+# Sphingoid long-chain bases (searched ONLY for sphingolipids)
+ALL_LCB_D_CHAINS: tuple[tuple[int, int], ...] = tuple(
+    (c, db)
+    for c in range(12, 27)
+    for db in range(0, 3 if c not in (18, 20) else 4)
+)
+ALL_LCB_T_CHAINS: tuple[tuple[int, int], ...] = tuple(
+    (c, db)
+    for c in range(14, 25)
+    for db in range(0, 3)
+)
+
+# Oxidized chains (searched ONLY when input lipid is oxidized or FAHFA)
+ALL_OX_CHAINS: tuple[tuple[int, int], ...] = tuple(
+    (c, db)
+    for c in range(8, 25)
+    for db in range(0, min(6, (c - 1) // 2) + 1)
+)
+
+
+# --------------------------------------------------------------------------
+# Chain mass & formula primitives
+# --------------------------------------------------------------------------
+def _fa_counts(c: int, db: int, n_o: int = 0) -> dict[str, int]:
+    """Neutral fatty acid RCOOH: C_c H_{2c-2db} O_{2+n_o}."""
+    return {"C": c, "H": 2 * c - 2 * db, "O": 2 + n_o}
+
+
+def _ketene_mass(c: int, db: int, n_o: int = 0) -> float:
+    return neutral_mass(_fa_counts(c, db, n_o)) - _H2O
+
+
+def _fa_mass(c: int, db: int, n_o: int = 0) -> float:
+    return neutral_mass(_fa_counts(c, db, n_o))
+
+
+def _chain_str(c: int, db: int, *, ether: str = "", n_o: int = 0, lcb: str = "") -> str:
+    if lcb:
+        return f"{lcb}{c}:{db}"
+    prefix = f"{ether}-" if ether in ("O", "P") else ""
+    ox = "" if n_o <= 0 else (";O" if n_o == 1 else f";O{n_o}")
+    return f"{prefix}{c}:{db}{ox}"
+
+
+# --------------------------------------------------------------------------
+# Universal glycerophospholipid phosphate backbone diagnostics (neg mode)
+# --------------------------------------------------------------------------
+def _diag_ion(label: str, name: str, formula: str, positive: bool, *, generic_backbone: bool = False) -> dict:
+    sign = "+" if positive else "-"
+    counts = parse_formula(formula)
+    return {
+        "kind": "ion",
+        "label": label,
+        "name": name,
+        "ion_type": "Phosphate backbone" if generic_backbone else "Headgroup ion",
+        "formula": hill_formula(counts, sign),
+        "theo_mz": ion_mz(counts, positive),
+        "generic_backbone": generic_backbone,
+    }
+
+
+def _diag_nl(label: str, name: str, nl_formula: str, *, nl_extra: float = 0.0, ion_type: str = "Headgroup NL") -> dict:
+    return {
+        "kind": "nl",
+        "label": label,
+        "name": name,
+        "ion_type": ion_type,
+        "nl_formula": nl_formula,
+        "nl_mass": (neutral_mass(nl_formula) if nl_formula else 0.0) + nl_extra,
+        "generic_backbone": False,
+    }
+
+
+UNIVERSAL_PL_NEG = (
+    _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
+    _diag_ion("H2PO4-", "H2PO4- (Phosphate)", "H2PO4", False, generic_backbone=True),
+    _diag_ion("G3P-H2O", "G3P - H2O (Phosphate backbone)", "C3H6O5P", False, generic_backbone=True),
+)
+
+# Negative adduct loss mass to reach [M-CH3]- (PC/SM/LPC) or [M-H]- (Cer/MGDG/DGDG)
+_NEG_ADDUCT_TO_M_MINUS_CH3 = {
+    "[M+HCOO]-":   ("CH3+HCOO", neutral_mass("C2H4O2")),        # 60.02113
+    "[M+CH3COO]-": ("CH3+CH3COO", neutral_mass("C3H6O2")),      # 74.03678
+    "[M+Cl]-":     ("CH3Cl", neutral_mass("CH3Cl")),            # 49.99233
+}
+_NEG_ADDUCT_TO_M_MINUS_H = {
+    "[M+HCOO]-":   ("HCOOH", neutral_mass("CH2O2")),            # 46.00548
+    "[M+CH3COO]-": ("CH3COOH", neutral_mass("C2H4O2")),         # 60.02113
+    "[M+Cl]-":     ("HCl", neutral_mass("HCl")),                # 35.97668
+    "[M-H]-":      ("", 0.0),
+}
+_NEG_ADDUCT_TO_CHOLINE_LOSS = {
+    "[M+HCOO]-":   ("Choline+HCOO", neutral_mass("C6H13NO2")),    # 131.09463
+    "[M+CH3COO]-": ("Choline+CH3COO", neutral_mass("C7H15NO2")),  # 145.11028
+    "[M+Cl]-":     ("Choline+Cl", neutral_mass("C5H12NCl")),      # 121.06583
+}
+
+
+# --------------------------------------------------------------------------
+# Class family mapping & capability check
+# --------------------------------------------------------------------------
+# Classes with defined diagnostic and/or tail fragment rules
+SUPPORTED_CLASSES = frozenset({
+    # Glycerophospholipids (diacyl, lyso, ether, head variants)
+    "PC", "PC-lyso", "PC-ether", "PC-ether-lyso",
+    "PE", "PE-lyso", "PE-ether", "PE-ether-lyso", "PE-me", "PE-me2", "PE-nacyl", "PE-nacyl-lyso",
+    "PE-ether-nacyl", "PE-ether-nacyl-lyso",
+    "PG", "PG-lyso", "PG-ether", "PG-ether-lyso",
+    "PI", "PI-lyso", "PI-ether", "PI-ether-lyso", "PI-phos", "PI-phos2", "PI-phos3",
+    "PS", "PS-lyso", "PS-ether", "PS-ether-lyso",
+    "PA", "PA-lyso", "PA-ether", "PA-ether-lyso", "PA-OMe", "PA-OEt",
+    "CL", "CL-lyso", "CL-lyso2",
+    "BMP", "BMP-oacyl",
+    # Neutral glycerolipids
+    "TG", "TG-ether", "DG", "DG-ether", "MG", "MG-ether",
+    # Glycoglycerolipids
+    "DG-Hex", "DG-Hex-ether", "MG-Hex",
+    "DG-Hex2", "DG-Hex2-ether", "MG-Hex2",
+    "DG-sq", "MG-sq", "MG-sq-ether",
+    "DG-HexA", "DG-HexA-oacyl",
+    # Betaine lipids
+    "DGTS", "DGTS-lyso", "DGTA", "DGCC", "DGCC-lyso",
+    # Sphingolipids
+    "SM", "SM-lyso",
+    "Cer", "Cer-Hex", "Cer-Hex2", "Cer-Hex-sulf", "Cer-phos", "Cer-phos-etn",
+    "Cer-Ins-phos", "Cer-Hex-Ins-phos", "Cer-Hex2-NeuAc", "Cer-oacyl",
+    "SPB", "SPB-phos",
+    # Sterols, fatty acyls, prenols
+    "ST-oacyl", "ST", "ST-Gly", "ST-Tau",
+    "CAR", "FAHFA", "FA", "CoQ",
+})
+
+SPHINGO_CLASSES = frozenset({
+    "SM", "SM-lyso",
+    "Cer", "Cer-Hex", "Cer-Hex2", "Cer-Hex-sulf", "Cer-phos", "Cer-phos-etn",
+    "Cer-Ins-phos", "Cer-Hex-Ins-phos", "Cer-Hex2-NeuAc", "Cer-oacyl",
+    "SPB", "SPB-phos",
+})
+
+GLYCEROPHOSPHO_BASES = frozenset({"PC", "PE", "PG", "PI", "PS", "PA", "CL", "BMP"})
+
+
+def has_rules(lipid: dict | None) -> bool:
+    """True when the normalized lipid belongs to a class covered by diagnostic/tail rules."""
+    if not lipid or lipid.get("status") != "ok":
+        return False
+    cf = lipid.get("class_full") or ""
+    if cf in SUPPORTED_CLASSES:
+        return True
+    # Also support multi-hexose/ganglioside Cer-Hex* classes via Cer-Hex/NeuAc rules
+    if cf.startswith("Cer-Hex"):
+        return True
+    return False
+
+
+def theoretical_neutral_mass(lipid: dict | None) -> float | None:
+    """Exact neutral monoisotopic mass from LIPID+ class_head_mass + sum(C, DB, O) (works even without 2D templates)."""
+    if not lipid or lipid.get("status") != "ok":
+        return None
+    cf = lipid.get("class_full") or ""
+    sm = (lipid.get("meta") or {}).get("sum") or {}
+    if "C" not in sm or "DB" not in sm:
+        return None
+    head = (load_vocab().get("class_head_mass") or {}).get(cf)
+    if head is None:
+        return None
+    c, db, o = int(sm["C"]), int(sm["DB"]), int(sm.get("O", 0))
+    return head + c * _CH2 - db * _H2 + o * _O
+
+
+def theoretical_precursor_mz(lipid: dict | None, adduct: str) -> float | None:
+    """Theoretical m/z for a normalized lipid + adduct without requiring a 2D structure."""
+    nm = theoretical_neutral_mass(lipid)
+    shift = ADDUCT_SHIFTS.get(adduct)
+    if nm is None or shift is None:
+        return None
+    return nm + shift
+
+
+# --------------------------------------------------------------------------
+# Input lipid parsing helpers
+# --------------------------------------------------------------------------
+def _parse_input_context(lipid: dict) -> dict:
+    """Extract normalized class, modifiers, ether kind, oxidation state, sum composition, and input chains."""
+    cf = lipid.get("class_full") or ""
+    parts = cf.split("-")
+    base = parts[0]
+    mods = set(parts[1:])
+    meta = lipid.get("meta") or {}
+    sm = meta.get("sum") or {}
+    raw_chains = meta.get("chains") or []
+    is_sphingo = cf in SPHINGO_CLASSES or cf.startswith("Cer-Hex")
+    is_ether = "ether" in mods
+    is_lyso = "lyso" in mods or "lyso2" in mods or cf in ("MG", "MG-Hex", "MG-Hex2", "MG-sq", "MG-sq-ether", "MG-ether", "CAR", "FA", "SPB", "SPB-phos")
+
+    # Determine specific ether kind ("O", "P", or "both" when unspecified)
+    ether_kind = ""
+    if is_ether:
+        el = meta.get("ether_linkage") or ""
+        chain_ethers = {c.get("ether") for c in raw_chains if c.get("ether") in ("O", "P")}
+        if el in ("O", "P"):
+            ether_kind = el
+        elif len(chain_ethers) == 1:
+            ether_kind = next(iter(chain_ethers))
+        else:
+            ether_kind = "both"
+
+    # Determine oxidation state for non-sphingolipid/non-FAHFA/non-sterol classes
+    sum_o = int(sm.get("O", 0)) if sm else 0
+    is_oxidized = (not is_sphingo) and base not in ("FAHFA", "ST", "CoQ") and sum_o > 0
+
+    # Parse input chains into structured keys
+    # Acyl: ("acyl", C, DB, n_o)
+    # Ether: ("O", C, DB, 0) or ("P", C, DB_display, 0)
+    # Sphingoid LCB: ("d", C, DB, 0) or ("t", C, DB, 0)
+    # FAHFA HFA: ("hfa", C, DB, 1)
+    input_acyl: set[tuple[int, int, int]] = set()
+    input_ether: set[tuple[str, int, int]] = set()
+    input_lcb: set[tuple[str, int, int]] = set()
+    input_hfa: set[tuple[int, int]] = set()
+    lcb_o_count = 2  # default dihydroxy (d)
+
+    if is_sphingo:
+        # Identify sphingoid base(s) by OH>=2 / O>=2 (or single chain for SPB/LSM)
+        lcb_indices = set()
+        if cf in ("SPB", "SPB-phos", "SM-lyso"):
+            lcb_indices = set(range(len(raw_chains)))
+        else:
+            for idx, ch in enumerate(raw_chains):
+                toks = ch.get("toks") or {}
+                oh = toks.get("OH", 0) + toks.get("O", 0)
+                if oh >= 2:
+                    lcb_indices.add(idx)
+            # If none had explicit >=2 OH on a chain (e.g. sum O on L2), pick first if only 1 matches
+            if not lcb_indices and raw_chains and sum_o >= 2:
+                # Cer 18:1_16:0;(O2): fallback to assuming LCB is not explicitly marked on chain
+                pass
+        if sum_o >= 3:
+            # Check if the 3rd O is on the LCB (t = OH:3) vs alpha-hydroxy FA (d + FA;OH)
+            has_t = any(((c.get("toks") or {}).get("OH", 0) + (c.get("toks") or {}).get("O", 0)) >= 3 for c in raw_chains)
+            lcb_o_count = 3 if has_t else (3 if not raw_chains else 2)
+        for idx, ch in enumerate(raw_chains):
+            c, db = int(ch["C"]), int(ch["DB"])
+            toks = ch.get("toks") or {}
+            n_o = toks.get("OH", 0) + toks.get("O", 0) + toks.get("oxo", 0) + toks.get("Ep", 0) + 2 * toks.get("OOH", 0)
+            if idx in lcb_indices:
+                kind = "t" if n_o >= 3 else "d"
+                input_lcb.add((kind, c, db))
+                if kind == "t":
+                    lcb_o_count = 3
+            else:
+                input_acyl.add((c, db, n_o))
+    elif cf == "FAHFA":
+        for ch in raw_chains:
+            c, db = int(ch["C"]), int(ch["DB"])
+            toks = ch.get("toks") or {}
+            n_o = toks.get("OH", 0) + toks.get("O", 0)
+            if n_o >= 1:
+                input_hfa.add((c, db))
+            else:
+                input_acyl.add((c, db, 0))
+    elif cf == "ST-oacyl":
+        # ST-oacyl chains: [sterol (C27:1;OH), fatty acyl (C18:1)]
+        for ch in raw_chains:
+            c, db = int(ch["C"]), int(ch["DB"])
+            toks = ch.get("toks") or {}
+            if not toks and not (c == 27 and db == 1):
+                input_acyl.add((c, db, 0))
+        if len(raw_chains) == 2 and not input_acyl:
+            # Edge case: e.g. CE 27:1
+            input_acyl.add((int(raw_chains[-1]["C"]), int(raw_chains[-1]["DB"]), 0))
+    else:
+        for ch in raw_chains:
+            c, db = int(ch["C"]), int(ch["DB"])
+            eth = ch.get("ether") or ""
+            toks = ch.get("toks") or {}
+            n_o = toks.get("OH", 0) + toks.get("O", 0) + toks.get("oxo", 0) + toks.get("Ep", 0) + 2 * toks.get("OOH", 0)
+            if eth == "P":
+                # normalize() includes the vinyl DB inside ch["DB"]; display DB = db - 1
+                input_ether.add(("P", c, max(0, db - 1)))
+            elif eth == "O":
+                input_ether.add(("O", c, db))
+            else:
+                input_acyl.add((c, db, n_o))
+        # When sum_o > 0 at L2 with unassigned oxygen (e.g. PC 16:0_18:1;O -> sum O=1, chain toks={}),
+        # both chains could carry the oxygen, so include (c, db, sum_o) as oxidized input candidates too
+        if is_oxidized and raw_chains and not any(no > 0 for _, _, no in input_acyl):
+            for c, db, _ in list(input_acyl):
+                input_acyl.add((c, db, sum_o))
+
+    num_chains = (load_vocab().get("class_to_numchain") or {}).get(cf, 2)
+    return {
+        "cf": cf,
+        "base": base,
+        "mods": mods,
+        "is_sphingo": is_sphingo,
+        "is_ether": is_ether,
+        "ether_kind": ether_kind,
+        "is_lyso": is_lyso,
+        "is_oxidized": is_oxidized,
+        "sum_c": int(sm["C"]) if "C" in sm else None,
+        "sum_db": int(sm["DB"]) if "DB" in sm else None,
+        "sum_o": sum_o,
+        "num_chains": num_chains,
+        "has_explicit_chains": bool(raw_chains),
+        "input_acyl": input_acyl,
+        "input_ether": input_ether,
+        "input_lcb": input_lcb,
+        "input_hfa": input_hfa,
+        "lcb_o_count": lcb_o_count,
+    }
+
+
+# --------------------------------------------------------------------------
+# Diagnostic rules per (class, polarity, adduct)
+# --------------------------------------------------------------------------
+def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
+    cf, base, mods = ctx["cf"], ctx["base"], ctx["mods"]
+    is_lyso = ctx["is_lyso"]
+    rules: list[dict] = []
+
+    # ---- PC / LPC / PC-ether / PC-ether-lyso
+    if base == "PC":
+        if positive:
+            if adduct == "[M+Na]+":
+                rules += [
+                    _diag_ion("PC+Na head", "Cyclo-1,2-ethanediol phosphate + Na", "C2H5O4NaP", True),
+                    _diag_ion("PC head", "Phosphocholine headgroup", "C5H15NO4P", True),
+                    _diag_nl("-TMA", "[M+Na - N(CH3)3]+", "C3H9N"),
+                    _diag_nl("-PC head", "[M+Na - Phosphocholine]+", "C5H14NO4P"),
+                    _diag_nl("-NaPC", "[M+Na - Na-Phosphocholine]+", "C5H13NO4PNa"),
+                ]
+            else:  # [M+H]+ (or [M+NH4]+/[M+K]+ fallback)
+                rules += [
+                    _diag_ion("PC head", "Phosphocholine headgroup", "C5H15NO4P", True),
+                    _diag_ion("Choline", "Choline ion", "C5H14NO", True),
+                    _diag_ion("Choline-H2O", "Dehydrocholine ion", "C5H12N", True),
+                    _diag_ion("C2H6O4P+", "Cyclic ethylene phosphate", "C2H6O4P", True),
+                    _diag_nl("-PC head", "[M+H - Phosphocholine]+", "C5H14NO4P"),
+                    _diag_nl("-TMA", "[M+H - N(CH3)3]+", "C3H9N"),
+                ]
+                if is_lyso:
+                    rules += [
+                        _diag_ion("GPC+H", "Glycerophosphocholine [GPC+H]+", "C8H21NO6P", True),
+                        _diag_ion("GPC-H2O", "Glycerophosphocholine - H2O [GPC-H2O+H]+", "C8H19NO5P", True),
+                        _diag_nl("-H2O", "[M+H - H2O]+", "H2O"),
+                    ]
+        else:
+            rules += [
+                _diag_ion("PC-CH3", "Phosphocholine - CH3", "C4H11NO4P", False),
+                _diag_ion("GPC-CH3-H2O", "Glycerophosphocholine - CH3 - H2O", "C7H15NO5P", False),
+                _diag_ion("GPC-CH3", "Glycerophosphocholine - CH3", "C7H17NO6P", False),
+                *UNIVERSAL_PL_NEG,
+            ]
+            if adduct in _NEG_ADDUCT_TO_M_MINUS_CH3:
+                tag, nl_m = _NEG_ADDUCT_TO_M_MINUS_CH3[adduct]
+                rules.append(_diag_nl("[M-CH3]-", f"[M - CH3]- (loss of {tag})", "", nl_extra=nl_m))
+            if adduct in _NEG_ADDUCT_TO_CHOLINE_LOSS:
+                tag, nl_m = _NEG_ADDUCT_TO_CHOLINE_LOSS[adduct]
+                rules.append(_diag_nl("-Choline", f"Loss of {tag}", "", nl_extra=nl_m))
+
+    # ---- PE / LPE / PE-ether / PE-me (MMPE) / PE-me2 (DMPE) / PE-nacyl (NAPE)
+    elif base == "PE":
+        if "me" in mods:
+            if positive:
+                rules += [
+                    _diag_ion("MMPE head", "Phospho-N-methylethanolamine", "C3H11NO4P", True),
+                    _diag_nl("-MMPE head", "[M+H - Phospho-N-methylethanolamine]+", "C3H10NO4P"),
+                ]
+            else:
+                rules += [
+                    _diag_ion("MMPE-P", "N-methylethanolamine phosphate", "C3H9NO4P", False),
+                    _diag_ion("G-MMPE-H2O", "Glycerophospho-N-methylethanolamine - H2O", "C6H13NO5P", False),
+                    *UNIVERSAL_PL_NEG,
+                ]
+        elif "me2" in mods:
+            if positive:
+                rules += [
+                    _diag_ion("DMPE head", "Phospho-N,N-dimethylethanolamine", "C4H13NO4P", True),
+                    _diag_nl("-DMPE head", "[M+H - Phospho-N,N-dimethylethanolamine]+", "C4H12NO4P"),
+                ]
+            else:
+                rules += [
+                    _diag_ion("DMPE-P", "N,N-dimethylethanolamine phosphate", "C4H11NO4P", False),
+                    _diag_ion("G-DMPE-H2O", "Glycerophospho-N,N-dimethylethanolamine - H2O", "C7H15NO5P", False),
+                    *UNIVERSAL_PL_NEG,
+                ]
+        else:
+            if positive:
+                if adduct == "[M+Na]+":
+                    rules += [
+                        _diag_ion("PE+Na head", "Phosphoethanolamine + Na", "C2H8NO4NaP", True),
+                        _diag_nl("-C2H5N", "[M+Na - Aziridine]+", "C2H5N"),
+                        _diag_nl("-PE head", "[M+Na - Phosphoethanolamine]+", "C2H8NO4P"),
+                    ]
+                else:
+                    rules += [
+                        _diag_ion("PE head", "Phosphoethanolamine headgroup", "C2H9NO4P", True),
+                        _diag_nl("-PE head", "[M+H - Phosphoethanolamine]+", "C2H8NO4P"),
+                    ]
+                    if is_lyso:
+                        rules += [
+                            _diag_ion("GPE+H", "Glycerophosphoethanolamine [GPE+H]+", "C5H15NO6P", True),
+                            _diag_ion("GPE-H2O", "Glycerophosphoethanolamine - H2O", "C5H13NO5P", True),
+                        ]
+            else:
+                rules += [
+                    _diag_ion("GPE-H2O", "Glycerophosphoethanolamine - H2O", "C5H11NO5P", False),
+                    _diag_ion("EthP", "Ethanolamine phosphate", "C2H7NO4P", False),
+                    _diag_ion("EthP-H2O", "Ethanolamine phosphate - H2O", "C2H5NO3P", False),
+                    _diag_ion("GPE-H", "Glycerophosphoethanolamine", "C5H13NO6P", False),
+                    *UNIVERSAL_PL_NEG,
+                ]
+
+    # ---- PG / LPG / PG-ether / BMP / HBMP
+    elif base in ("PG", "BMP"):
+        if positive:
+            if adduct == "[M+NH4]+":
+                rules += [
+                    _diag_nl("-NH3-G3P", "[M+NH4 - NH3 - Glycerol-3-P]+ ([DAG-H2O+H]+)", "C3H12NO6P"),
+                    _diag_nl("-NH3-G3P+H2O", "[M+NH4 - NH3 - (G3P-H2O)]+ ([DAG+H]+)", "C3H10NO5P"),
+                ]
+            else:
+                rules += [
+                    _diag_nl("-G3P", "[M+H - Glycerol-3-P]+ ([DAG-H2O+H]+)", "C3H9O6P"),
+                ]
+        else:
+            rules += [
+                _diag_ion("GPG-H", "Glycerophosphoglycerol", "C6H14O8P", False),
+                _diag_ion("GPG-H2O", "Glycerophosphoglycerol - H2O", "C6H12O7P", False),
+                _diag_ion("GPG-2H2O", "Glycerophosphoglycerol - 2H2O", "C6H10O6P", False),
+                _diag_ion("G3P", "Glycerol-3-phosphate", "C3H8O6P", False),
+                _diag_nl("-Glycerol", "[M-H - Glycerol]-", "C3H6O2"),
+                *UNIVERSAL_PL_NEG,
+            ]
+
+    # ---- PI / LPI / PI-ether / PIP / PIP2 / PIP3
+    elif base == "PI":
+        if positive:
+            if adduct == "[M+NH4]+":
+                rules.append(_diag_nl("-NH3-InsP", "[M+NH4 - NH3 - Inositol-P]+", "C6H16NO9P"))
+            else:
+                rules.append(_diag_nl("-InsP", "[M+H - Inositol-P]+", "C6H13O9P"))
+        else:
+            rules += [
+                _diag_ion("InsP", "Cyclic inositol phosphate", "C6H10O8P", False),
+                _diag_ion("InsP-H2O", "Inositol phosphate - H2O", "C6H8O7P", False),
+                _diag_ion("InsP-2H2O", "Inositol phosphate - 2H2O", "C6H6O6P", False),
+                _diag_ion("GPI-H2O", "Glycerophosphoinositol - H2O", "C9H16O10P", False),
+                _diag_ion("GPI-2H2O", "Glycerophosphoinositol - 2H2O", "C9H14O9P", False),
+                _diag_ion("GPI-H", "Glycerophosphoinositol", "C9H18O11P", False),
+                _diag_nl("-Inositol", "[M-H - Inositol]-", "C6H10O5"),
+                *UNIVERSAL_PL_NEG,
+            ]
+            if mods & {"phos", "phos2", "phos3"}:
+                rules += [
+                    _diag_ion("InsP2", "Inositol bisphosphate", "C6H11O11P2", False),
+                    _diag_ion("InsP2-H2O", "Inositol bisphosphate - H2O", "C6H9O10P2", False),
+                    _diag_nl("-HPO3", "[M-H - HPO3]-", "HPO3"),
+                    _diag_nl("-H3PO4", "[M-H - H3PO4]-", "H3PO4"),
+                ]
+            if mods & {"phos2", "phos3"}:
+                rules.append(_diag_ion("InsP3", "Inositol trisphosphate", "C6H12O14P3", False))
+
+    # ---- PS / LPS / PS-ether
+    elif base == "PS":
+        if positive:
+            if adduct == "[M+Na]+":
+                rules += [
+                    _diag_ion("PS+Na head", "Phosphoserine + Na", "C3H8NO6NaP", True),
+                    _diag_nl("-Serine", "[M+Na - Serine]+", "C3H5NO2"),
+                    _diag_nl("-PS head", "[M+Na - Phosphoserine]+", "C3H8NO6P"),
+                    _diag_nl("-NaPS", "[M+Na - Na-Phosphoserine]+", "C3H7NO6PNa"),
+                ]
+            else:
+                rules.append(_diag_nl("-PS head", "[M+H - Phosphoserine]+", "C3H8NO6P"))
+        else:
+            rules += [
+                _diag_nl("-Serine", "[M-H - Serine]-", "C3H5NO2"),
+                _diag_ion("G3P", "Glycerol-3-phosphate", "C3H8O6P", False),
+                *UNIVERSAL_PL_NEG,
+            ]
+
+    # ---- PA / LPA / PA-ether / PMeOH (PA-OMe) / PEtOH (PA-OEt)
+    elif base == "PA":
+        if "OMe" in mods:
+            if positive:
+                rules.append(_diag_ion("PMeOH head", "Glycerophosphomethanol - H2O", "C4H10O5P", True))
+                if adduct == "[M+NH4]+":
+                    rules.append(_diag_nl("-NH3-PMeOH", "[M+NH4 - NH3 - Methylphosphate]+", "CH8NO4P"))
+                else:
+                    rules.append(_diag_nl("-PMeOH", "[M+H - Methylphosphate]+", "CH5O4P"))
+            else:
+                rules += [
+                    _diag_ion("GPMeOH-H2O", "Glycerophosphomethanol - H2O", "C4H8O5P", False),
+                    _diag_ion("MePO4", "Methylphosphate", "CH4O4P", False),
+                    *UNIVERSAL_PL_NEG,
+                ]
+        elif "OEt" in mods:
+            if positive:
+                rules.append(_diag_ion("PEtOH head", "Glycerophosphoethanol - H2O", "C5H12O5P", True))
+                if adduct == "[M+NH4]+":
+                    rules.append(_diag_nl("-NH3-PEtOH", "[M+NH4 - NH3 - Ethylphosphate]+", "C2H10NO4P"))
+                else:
+                    rules.append(_diag_nl("-PEtOH", "[M+H - Ethylphosphate]+", "C2H7O4P"))
+            else:
+                rules += [
+                    _diag_ion("GPEtOH-H2O", "Glycerophosphoethanol - H2O", "C5H10O5P", False),
+                    _diag_ion("EtPO4", "Ethylphosphate", "C2H6O4P", False),
+                    *UNIVERSAL_PL_NEG,
+                ]
+        else:
+            if positive:
+                if adduct == "[M+NH4]+":
+                    rules.append(_diag_nl("-NH3-H3PO4", "[M+NH4 - NH3 - H3PO4]+", "H6NO4P"))
+                else:
+                    rules.append(_diag_nl("-H3PO4", "[M+H - H3PO4]+", "H3PO4"))
+            else:
+                rules += [
+                    _diag_ion("G3P", "Glycerol-3-phosphate", "C3H8O6P", False),
+                    *UNIVERSAL_PL_NEG,
+                ]
+
+    # ---- CL / MLCL / DLCL
+    elif base == "CL":
+        if not positive:
+            rules += [
+                _diag_ion("G3P", "Glycerol-3-phosphate", "C3H8O6P", False),
+                *UNIVERSAL_PL_NEG,
+            ]
+
+    # ---- Glycoglycerolipids: MGDG, DGDG, SQDG, GlcADG
+    elif cf in ("DG-Hex", "DG-Hex-ether", "MG-Hex"):
+        if positive:
+            if adduct == "[M+NH4]+":
+                rules += [
+                    _diag_nl("-NH3-Hex", "[M+NH4 - NH3 - Hexose]+", "C6H13NO5"),
+                    _diag_nl("-NH3-Hex-H2O", "[M+NH4 - NH3 - Hexose - H2O]+", "C6H15NO6"),
+                ]
+            elif adduct == "[M+Na]+":
+                rules.append(_diag_ion("Gly-Hex+Na", "Glycerol-hexose + Na", "C9H16O6Na", True))
+            else:
+                rules += [
+                    _diag_nl("-Hex", "[M+H - Hexose]+", "C6H10O5"),
+                    _diag_nl("-Hex-H2O", "[M+H - Hexose - H2O]+", "C6H12O6"),
+                ]
+        else:
+            rules += [
+                _diag_ion("Gly-Hex", "Glycerol-hexose", "C9H17O8", False),
+                _diag_ion("Gly-Hex-H2O", "Glycerol-hexose - H2O", "C9H15O7", False),
+            ]
+            if adduct in _NEG_ADDUCT_TO_M_MINUS_H and _NEG_ADDUCT_TO_M_MINUS_H[adduct][1] > 0:
+                tag, nl_m = _NEG_ADDUCT_TO_M_MINUS_H[adduct]
+                rules.append(_diag_nl("[M-H]-", f"[M-H]- (loss of {tag})", "", nl_extra=nl_m))
+
+    elif cf in ("DG-Hex2", "DG-Hex2-ether", "MG-Hex2"):
+        if positive:
+            if adduct == "[M+NH4]+":
+                rules += [
+                    _diag_nl("-NH3-Hex2", "[M+NH4 - NH3 - Dihexose]+", "C12H23NO10"),
+                    _diag_nl("-NH3-Hex2-H2O", "[M+NH4 - NH3 - Dihexose - H2O]+", "C12H25NO11"),
+                ]
+            else:
+                rules += [
+                    _diag_nl("-Hex2", "[M+H - Dihexose]+", "C12H20O10"),
+                    _diag_nl("-Hex2-H2O", "[M+H - Dihexose - H2O]+", "C12H22O11"),
+                ]
+        else:
+            rules += [
+                _diag_ion("Gly-Hex2", "Glycerol-dihexose", "C15H27O13", False),
+                _diag_ion("Gly-Hex2-H2O", "Glycerol-dihexose - H2O", "C15H25O12", False),
+                _diag_ion("Gly-Hex2-2H2O", "Glycerol-dihexose - 2H2O", "C15H23O11", False),
+            ]
+            if adduct in _NEG_ADDUCT_TO_M_MINUS_H and _NEG_ADDUCT_TO_M_MINUS_H[adduct][1] > 0:
+                tag, nl_m = _NEG_ADDUCT_TO_M_MINUS_H[adduct]
+                rules.append(_diag_nl("[M-H]-", f"[M-H]- (loss of {tag})", "", nl_extra=nl_m))
+
+    elif cf in ("DG-sq", "MG-sq", "MG-sq-ether"):
+        if positive:
+            if adduct == "[M+NH4]+":
+                rules += [
+                    _diag_nl("-NH3-SQ", "[M+NH4 - NH3 - Sulfoquinovose]+", "C6H13NO7S"),
+                    _diag_nl("-NH3-SQ-H2O", "[M+NH4 - NH3 - Sulfoquinovose - H2O]+", "C6H15NO8S"),
+                ]
+            else:
+                rules.append(_diag_nl("-SQ", "[M+H - Sulfoquinovose]+", "C6H10O7S"))
+        else:
+            rules += [
+                _diag_ion("SQ head", "Sulfoquinovose [C6H9O7S]-", "C6H9O7S", False),
+                _diag_ion("HSO3-", "Bisulfite [HSO3]-", "HO3S", False),
+            ]
+
+    elif cf in ("DG-HexA", "DG-HexA-oacyl"):
+        if positive:
+            if adduct == "[M+NH4]+":
+                rules += [
+                    _diag_nl("-NH3-HexA", "[M+NH4 - NH3 - Hexuronic acid]+", "C6H11NO6"),
+                    _diag_nl("-NH3-HexA-H2O", "[M+NH4 - NH3 - Hexuronic acid - H2O]+", "C6H13NO7"),
+                ]
+            else:
+                rules.append(_diag_nl("-HexA", "[M+H - Hexuronic acid]+", "C6H8O6"))
+        else:
+            rules += [
+                _diag_ion("GlcA", "Glucuronate [C6H9O7]-", "C6H9O7", False),
+                _diag_ion("GlcA-H2O", "Glucuronate - H2O [C6H7O6]-", "C6H7O6", False),
+                _diag_ion("Gly-GlcA-H2O", "Glycerol-glucuronate - H2O [C9H13O8]-", "C9H13O8", False),
+            ]
+
+    # ---- Betaine lipids: DGTS, DGTA, DGCC
+    elif base in ("DGTS", "DGTA"):
+        if positive:
+            rules += [
+                _diag_ion("DGTS+Gly", "Glyceryl-trimethylhomoserine [C10H22NO5]+", "C10H22NO5", True),
+                _diag_ion("DGTS+Gly-H2O", "Glyceryl-trimethylhomoserine - H2O [C10H20NO4]+", "C10H20NO4", True),
+                _diag_ion("DGTS head", "Trimethylhomoserine headgroup [C7H14NO2]+", "C7H14NO2", True),
+                _diag_ion("TMA", "Trimethylamine radical cation [C3H9N]+.", "C3H9N", True),
+                _diag_nl("-H2O", "[M+H - H2O]+", "H2O"),
+                _diag_nl("-C6H13NO2", "[M+H - C6H13NO2]+", "C6H13NO2"),
+                _diag_nl("-C5H11NO2", "[M+H - C5H11NO2]+", "C5H11NO2"),
+            ]
+    elif base == "DGCC":
+        if positive:
+            rules += [
+                _diag_ion("DGCC+Gly", "DGCC headgroup + glycerol [C10H22NO6]+", "C10H22NO6", True),
+                _diag_ion("Choline", "Choline ion [C5H14NO]+", "C5H14NO", True),
+                _diag_nl("-TMA", "[M+H - N(CH3)3]+", "C3H9N"),
+            ]
+
+    # ---- Neutral glycerolipids: DG, MG (TG has no fixed headgroup ion; tail-driven)
+    elif base in ("DG", "MG"):
+        if positive and adduct == "[M+NH4]+":
+            rules += [
+                _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
+                _diag_nl("-NH3-H2O", "[M+NH4 - NH3 - H2O]+", "H5NO"),
+            ]
+        elif positive and adduct == "[M+H]+":
+            rules.append(_diag_nl("-H2O", "[M+H - H2O]+", "H2O"))
+
+    # ---- SM / LSM
+    elif base == "SM":
+        if positive:
+            rules += [
+                _diag_ion("PC head", "Phosphocholine headgroup", "C5H15NO4P", True),
+                _diag_ion("Choline-H2O", "Dehydrocholine ion [C5H12N]+", "C5H12N", True),
+                _diag_nl("-PC head", "[M+H - Phosphocholine]+", "C5H14NO4P"),
+                _diag_nl("-PC-H2O", "[M+H - Phosphocholine - H2O]+", "C5H16NO5P"),
+                _diag_nl("-TMA", "[M+H - N(CH3)3]+", "C3H9N"),
+            ]
+            if is_lyso:
+                rules.append(_diag_nl("-H2O", "[M+H - H2O]+", "H2O"))
+        else:
+            rules += [
+                _diag_ion("PC-CH3", "Phosphocholine - CH3", "C4H11NO4P", False),
+                _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
+            ]
+            if adduct in _NEG_ADDUCT_TO_M_MINUS_CH3:
+                tag, nl_m = _NEG_ADDUCT_TO_M_MINUS_CH3[adduct]
+                rules.append(_diag_nl("[M-CH3]-", f"[M - CH3]- (loss of {tag})", "", nl_extra=nl_m))
+
+    # ---- Cer / HexCer / Hex2Cer / SHexCer / CerP / GM3 / Cer-phos-etn / IPC
+    elif base == "Cer":
+        if positive:
+            if cf == "Cer" or cf == "Cer-oacyl":
+                rules += [
+                    _diag_nl("-H2O", "[M+H - H2O]+", "H2O"),
+                    _diag_nl("-2H2O", "[M+H - 2H2O]+", "H4O2"),
+                ]
+            elif cf == "Cer-phos":
+                rules += [
+                    _diag_nl("-H2O", "[M+H - H2O]+", "H2O"),
+                    _diag_nl("-HPO3", "[M+H - HPO3]+", "HPO3"),
+                    _diag_nl("-H3PO4", "[M+H - H3PO4]+", "H3PO4"),
+                    _diag_nl("-H3PO4-H2O", "[M+H - H3PO4 - H2O]+", "H5O5P"),
+                ]
+            elif cf == "Cer-phos-etn":
+                rules += [
+                    _diag_ion("PE head", "Phosphoethanolamine headgroup", "C2H9NO4P", True),
+                    _diag_nl("-PE head", "[M+H - Phosphoethanolamine]+", "C2H8NO4P"),
+                ]
+            elif cf == "Cer-Hex-sulf":
+                rules += [
+                    _diag_nl("-SO3", "[M+H - SO3]+", "O3S"),
+                    _diag_nl("-H2SO4", "[M+H - H2SO4]+", "H2O4S"),
+                    _diag_nl("-Hex-SO3", "[M+H - Hexose - SO3]+", "C6H10O8S"),
+                    _diag_nl("-Hex-H2SO4", "[M+H - Hexose - H2SO4]+", "C6H12O9S"),
+                    _diag_nl("-Hex-H2SO4-H2O", "[M+H - Hexose - H2SO4 - H2O]+", "C6H14O10S"),
+                ]
+            elif "NeuAc" in mods:
+                rules += [
+                    _diag_ion("NeuAc+H", "Sialic acid [NeuAc+H]+", "C11H18NO8", True),
+                    _diag_ion("NeuAc-H2O", "Sialic acid - H2O [C11H16NO7]+", "C11H16NO7", True),
+                    _diag_nl("-NeuAc", "[M+H - NeuAc]+", "C11H17NO8"),
+                ]
+            elif "Hex2" in mods:
+                rules += [
+                    _diag_nl("-Hex", "[M+H - Hexose]+", "C6H10O5"),
+                    _diag_nl("-Hex2", "[M+H - Dihexose]+", "C12H20O10"),
+                    _diag_nl("-Hex2-H2O", "[M+H - Dihexose - H2O]+", "C12H22O11"),
+                ]
+            elif "Hex" in mods:
+                rules += [
+                    _diag_nl("-Hex", "[M+H - Hexose]+", "C6H10O5"),
+                    _diag_nl("-Hex-H2O", "[M+H - Hexose - H2O]+", "C6H12O6"),
+                    _diag_nl("-Hex-2H2O", "[M+H - Hexose - 2H2O]+", "C6H14O7"),
+                ]
+        else:
+            adduct_tag, adduct_nl = _NEG_ADDUCT_TO_M_MINUS_H.get(adduct, ("", 0.0))
+            if adduct_nl > 0:
+                rules.append(_diag_nl("[M-H]-", f"[M-H]- (loss of {adduct_tag})", "", nl_extra=adduct_nl))
+            if cf == "Cer":
+                rules += [
+                    _diag_nl("-H2O", "[M-H - H2O]-", "H2O", nl_extra=adduct_nl),
+                    _diag_nl("-CH2O", "[M-H - CH2O]-", "CH2O", nl_extra=adduct_nl),
+                    _diag_nl("-CH4O", "[M-H - CH4O]-", "CH4O", nl_extra=adduct_nl),
+                ]
+            elif cf == "Cer-phos":
+                rules += [
+                    _diag_ion("H2PO4-", "H2PO4- (Phosphate)", "H2PO4", False, generic_backbone=True),
+                    _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
+                    _diag_nl("-H2O", "[M-H - H2O]-", "H2O", nl_extra=adduct_nl),
+                ]
+            elif cf == "Cer-phos-etn":
+                rules += [
+                    _diag_ion("EthP", "Ethanolamine phosphate", "C2H7NO4P", False),
+                    _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
+                ]
+            elif cf in ("Cer-Ins-phos", "Cer-Hex-Ins-phos"):
+                rules += [
+                    _diag_ion("InsP", "Cyclic inositol phosphate", "C6H10O8P", False),
+                    _diag_ion("InsP-H2O", "Inositol phosphate - H2O", "C6H8O7P", False),
+                    _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
+                ]
+            elif cf == "Cer-Hex-sulf":
+                rules += [
+                    _diag_ion("HSO4-", "Bisulfate [HSO4]-", "HO4S", False),
+                    _diag_ion("Hex-SO4", "Sulfated hexose [C6H9O8S]-", "C6H9O8S", False),
+                    _diag_ion("Hex-SO4+H2O", "Sulfated hexose + H2O [C6H11O9S]-", "C6H11O9S", False),
+                ]
+            elif "NeuAc" in mods:
+                rules += [
+                    _diag_ion("NeuAc-H", "Sialic acid [NeuAc-H]-", "C11H16NO8", False),
+                    _diag_ion("C3H3O3-", "Sialic acid fragment [C3H3O3]-", "C3H3O3", False),
+                    _diag_nl("-NeuAc", "[M-H - NeuAc]-", "C11H17NO8", nl_extra=adduct_nl),
+                ]
+            elif "Hex" in mods or "Hex2" in mods:
+                rules += [
+                    _diag_ion("Hex-H", "Hexose [C6H11O6]-", "C6H11O6", False),
+                    _diag_nl("-Hex", "[M-H - Hexose]-", "C6H10O5", nl_extra=adduct_nl),
+                ]
+
+    # ---- SPB / S1P
+    elif base == "SPB":
+        if positive:
+            rules += [
+                _diag_nl("-H2O", "[M+H - H2O]+", "H2O"),
+                _diag_nl("-2H2O", "[M+H - 2H2O]+", "H4O2"),
+                _diag_nl("-H2O-CH2O", "[M+H - H2O - CH2O]+", "CH4O2"),
+            ]
+            if "phos" in mods:
+                rules += [
+                    _diag_nl("-HPO3", "[M+H - HPO3]+", "HPO3"),
+                    _diag_nl("-H3PO4", "[M+H - H3PO4]+", "H3PO4"),
+                ]
+        elif "phos" in mods:
+            rules += [
+                _diag_ion("H2PO4-", "H2PO4- (Phosphate)", "H2PO4", False, generic_backbone=True),
+                _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
+            ]
+
+    # ---- CE / Cholesterol / Bile Acids
+    elif base == "ST":
+        if cf in ("ST-oacyl", "ST"):
+            if positive:
+                rules += [
+                    _diag_ion("Cholestadiene", "Cholesterol backbone [C27H45]+", "C27H45", True),
+                    _diag_ion("Sterol C13H19+", "Sterol ring fragment [C13H19]+", "C13H19", True),
+                    _diag_ion("Sterol C12H17+", "Sterol ring fragment [C12H17]+", "C12H17", True),
+                    _diag_ion("Sterol C11H15+", "Sterol ring fragment [C11H15]+", "C11H15", True),
+                    _diag_ion("Sterol C10H15+", "Sterol ring fragment [C10H15]+", "C10H15", True),
+                ]
+                if cf == "ST":
+                    if adduct == "[M+NH4]+":
+                        rules.append(_diag_nl("-NH3-H2O", "[M+NH4 - NH3 - H2O]+", "H5NO"))
+                    else:
+                        rules.append(_diag_nl("-H2O", "[M+H - H2O]+", "H2O"))
+        elif cf == "ST-Gly" and not positive:
+            rules += [
+                _diag_ion("Glycine-H", "Glycine anion [C2H4NO2]-", "C2H4NO2", False),
+                _diag_nl("-H2O", "[M-H - H2O]-", "H2O"),
+                _diag_nl("-CO2", "[M-H - CO2]-", "CO2"),
+                _diag_nl("-CO2-H2O", "[M-H - CO2 - H2O]-", "CH2O3"),
+            ]
+        elif cf == "ST-Tau" and not positive:
+            rules += [
+                _diag_ion("Taurine-H", "Taurine anion [C2H6NO3S]-", "C2H6NO3S", False),
+                _diag_ion("C2H3O3S-", "Vinylsulfonate [C2H3O3S]-", "C2H3O3S", False),
+                _diag_ion("SO3-", "Sulfite radical anion [SO3]-.", "O3S", False),
+                _diag_nl("-H2O", "[M-H - H2O]-", "H2O"),
+            ]
+
+    # ---- Acylcarnitines (CAR)
+    elif base == "CAR":
+        if positive:
+            rules += [
+                _diag_ion("Carnitine core", "Acylcarnitine core [C4H5O2]+", "C4H5O2", True),
+                _diag_ion("Carnitine-H2O", "Carnitine - H2O [C7H14NO2]+", "C7H14NO2", True),
+                _diag_ion("TMA+H", "Trimethylammonium [C3H10N]+", "C3H10N", True),
+                _diag_nl("-TMA", "[M+H - N(CH3)3]+", "C3H9N"),
+            ]
+
+    # ---- FA
+    elif base == "FA":
+        if not positive:
+            rules += [
+                _diag_nl("-H2O", "[M-H - H2O]-", "H2O"),
+                _diag_nl("-CO2", "[M-H - CO2]-", "CO2"),
+            ]
+
+    # ---- CoQ
+    elif base == "CoQ":
+        if positive:
+            rules += [
+                _diag_ion("Ubiquinone head", "Ubiquinone ring [C10H13O4]+", "C10H13O4", True),
+                _diag_ion("Prenyl C11H17+", "Isoprenoid fragment [C11H17]+", "C11H17", True),
+                _diag_ion("Prenyl C8H13+", "Isoprenoid fragment [C8H13]+", "C8H13", True),
+            ]
+
+    return rules
+
+
+# --------------------------------------------------------------------------
+# Tail fragment candidate generation (chain-intrinsic + precursor NL)
+# --------------------------------------------------------------------------
+def _acyl_candidates(ctx: dict) -> list[tuple[int, int, int]]:
+    """All candidate acyl chains (C, DB, n_o) for this lipid class, always including input chains."""
+    seen: set[tuple[int, int, int]] = set()
+    out: list[tuple[int, int, int]] = []
+
+    def add(c: int, db: int, n_o: int = 0):
+        k = (c, db, n_o)
+        if k not in seen and c >= 2 and db >= 0:
+            seen.add(k)
+            out.append(k)
+
+    # Always include input acyl chains first
+    for c, db, n_o in sorted(ctx["input_acyl"]):
+        add(c, db, n_o)
+    # Full 206-chain LibAllTails acyl catalog
+    for c, db in ALL_ACYL_CHAINS:
+        add(c, db, 0)
+    # Oxidized acyl chains ONLY when the input lipid itself is oxidized
+    if ctx["is_oxidized"]:
+        for c, db in ALL_OX_CHAINS:
+            add(c, db, 1)
+            if ctx["sum_o"] >= 2:
+                add(c, db, 2)
+    return out
+
+
+def _ether_candidates(ctx: dict) -> list[tuple[str, int, int]]:
+    """Ether chains (ether_kind 'O'|'P', C, DB_display) — ONLY for ether lipid classes."""
+    if not ctx["is_ether"]:
+        return []
+    seen: set[tuple[str, int, int]] = set()
+    out: list[tuple[str, int, int]] = []
+
+    def add(kind: str, c: int, db: int):
+        k = (kind, c, db)
+        if k not in seen and c >= 4 and db >= 0:
+            seen.add(k)
+            out.append(k)
+
+    for kind, c, db in sorted(ctx["input_ether"]):
+        add(kind, c, db)
+    ek = ctx["ether_kind"]
+    if ek in ("O", "both"):
+        for c, db in ALL_ALKYL_CHAINS:
+            add("O", c, db)
+    if ek == "P":
+        for c, db in ALL_PLASMENYL_CHAINS:
+            add("P", c, db)
+    return out
+
+
+def _lcb_candidates(ctx: dict) -> list[tuple[str, int, int]]:
+    """Sphingoid base chains ('d'|'t', C, DB) — ONLY for sphingolipids, gated by O-level."""
+    if not ctx["is_sphingo"]:
+        return []
+    seen: set[tuple[str, int, int]] = set()
+    out: list[tuple[str, int, int]] = []
+
+    def add(kind: str, c: int, db: int):
+        k = (kind, c, db)
+        if k not in seen and c >= 8 and db >= 0:
+            seen.add(k)
+            out.append(k)
+
+    for kind, c, db in sorted(ctx["input_lcb"]):
+        add(kind, c, db)
+    if ctx["lcb_o_count"] >= 3:
+        for c, db in ALL_LCB_T_CHAINS:
+            add("t", c, db)
+    else:
+        for c, db in ALL_LCB_D_CHAINS:
+            add("d", c, db)
+    return out
+
+
+def _nl_feasible(ctx: dict, c: int, db: int, n_o: int = 0) -> bool:
+    """Chemically feasible neutral loss of a chain from a multi-chain precursor."""
+    if ctx["num_chains"] < 2:
+        return False
+    sum_c, sum_db = ctx["sum_c"], ctx["sum_db"]
+    if sum_c is not None:
+        min_rem = 2 if ctx["num_chains"] == 2 else 4
+        if c > sum_c - min_rem:
+            return False
+    if sum_db is not None and db > sum_db:
+        return False
+    if n_o > 0 and ctx["sum_o"] is not None and n_o > ctx["sum_o"]:
+        return False
+    return True
+
+
+def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[dict]:
+    """Generate all chain-intrinsic tail ions for this lipid class across all valid class chains.
+
+    Each returned item: {theo_mz, chain, is_input, ion_type, name, formula, is_nl=False}.
+    """
+    cf, base, mods = ctx["cf"], ctx["base"], ctx["mods"]
+    is_lyso = ctx["is_lyso"]
+    items: list[dict] = []
+
+    def add_ion(chain: str, is_input: bool, ion_type: str, name: str, counts: dict[str, int], pos: bool):
+        sign = "+" if pos else "-"
+        items.append({
+            "theo_mz": ion_mz(counts, pos),
+            "chain": chain,
+            "is_input": is_input,
+            "ion_type": ion_type,
+            "name": name,
+            "formula": hill_formula(counts, sign),
+            "is_nl": False,
+        })
+
+    # ---- Sphingolipids (LCB + N-acyl chains)
+    if ctx["is_sphingo"]:
+        lcbs = _lcb_candidates(ctx)
+        for kind, c, db in lcbs:
+            ch_label = _chain_str(c, db, lcb=kind)
+            is_in = (kind, c, db) in ctx["input_lcb"]
+            n_o = 3 if kind == "t" else 2
+            # Neutral sphingoid base: C_c H_{2c-2db+3} N O_{n_o}
+            sph = {"C": c, "H": 2 * c - 2 * db + 3, "N": 1, "O": n_o}
+            if positive:
+                add_ion(ch_label, is_in, "[Sph-H2O+H]+", f"{ch_label} [Sph-H2O+H]+", _add(sph, H=-1, O=-1), True)
+                add_ion(ch_label, is_in, "[Sph-2H2O+H]+", f"{ch_label} [Sph-2H2O+H]+", _add(sph, H=-3, O=-2), True)
+                add_ion(ch_label, is_in, "[Sph-CH4O2+H]+", f"{ch_label} [Sph-H2O-CH2O+H]+", _add(sph, C=-1, H=-3, O=-2), True)
+            elif base == "SM":
+                # [LSM(LCB) - CH3]- = Sph + C4H9NO3P - H2O = C_{c+4} H_{2c-2db+12} N2 O_{n_o+3} P-
+                add_ion(ch_label, is_in, "[LSM-CH3]-", f"[LSM({ch_label})-CH3]-", _add(sph, C=4, H=9, N=1, O=3, P=1), False)
+
+        # N-acyl fatty chain ions for Cer / HexCer / SM (not SPB / LSM which have no N-acyl)
+        if cf not in ("SPB", "SPB-phos", "SM-lyso"):
+            for c, db, n_o in _acyl_candidates(ctx):
+                ch_label = _chain_str(c, db, n_o=n_o)
+                is_in = (c, db, n_o) in ctx["input_acyl"]
+                fa = _fa_counts(c, db, n_o)
+                if positive:
+                    # Fatty acid amide [RCONH2 + H]+ = C_c H_{2c-2db+2} N O_{1+n_o}+
+                    add_ion(ch_label, is_in, "[FAA+H]+", f"FA {ch_label} amide [FAA+H]+", _add(fa, H=2, N=1, O=-1), True)
+                else:
+                    # Carboxylate [RCOO]- (observed in SM neg & Cer neg)
+                    add_ion(ch_label, is_in, "[RCOO]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+                    if base == "Cer":
+                        # Classic Hsu & Turk negative Ceramide N-acyl ions:
+                        # [FAA - H]- (U ion)      = C_c H_{2c-2db} N O_{1+n_o}-     (16:0 -> 254.24894)
+                        # [FA+C2H2NO - H]- (S ion)= C_{c+2} H_{2c-2db+2} N O_{2+n_o}- (16:0 -> 296.25950, 12:0 -> 240.19690)
+                        # [FA+C2H2N - H]- (V ion) = C_{c+2} H_{2c-2db+2} N O_{1+n_o}- (16:0 -> 280.26459, 12:0 -> 224.20199)
+                        add_ion(ch_label, is_in, "[FAA-H]-", f"FA {ch_label} amide [FAA-H]-", _add(fa, N=1, O=-1), False)
+                        add_ion(ch_label, is_in, "[FA+C2H2NO-H]-", f"FA {ch_label} [FA+C2H2NO-H]- (S ion)", _add(fa, C=2, H=2, N=1), False)
+                        add_ion(ch_label, is_in, "[FA+C2H2N-H]-", f"FA {ch_label} [FA+C2H2N-H]- (V ion)", _add(fa, C=2, H=2, N=1, O=-1), False)
+        return items
+
+    # ---- FAHFA (esterified FA + hydroxy-FA)
+    if cf == "FAHFA":
+        if not positive:
+            for c, db, n_o in _acyl_candidates(ctx):
+                if n_o != 0:
+                    continue
+                ch_label = _chain_str(c, db)
+                is_in = (c, db, 0) in ctx["input_acyl"]
+                fa = _fa_counts(c, db, 0)
+                add_ion(ch_label, is_in, "[FA-H]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+            # Hydroxy-FA chains [HFA-H]-
+            hfa_set = set(ctx["input_hfa"]) | set(ALL_OX_CHAINS)
+            for c, db in sorted(hfa_set):
+                ch_label = _chain_str(c, db, n_o=1)
+                is_in = (c, db) in ctx["input_hfa"]
+                hfa = _fa_counts(c, db, 1)
+                add_ion(ch_label, is_in, "[HFA-H]-", f"HFA {ch_label} [HFA-H]-", _add(hfa, H=-1), False)
+                if is_in:
+                    add_ion(ch_label, True, "[HFA-H-H2O]-", f"HFA {ch_label} [HFA-H-H2O]-", _add(hfa, H=-3, O=-1), False)
+        return items
+
+    # ---- Free Fatty Acids (FA)
+    if base == "FA":
+        if not positive:
+            for c, db, n_o in _acyl_candidates(ctx):
+                ch_label = _chain_str(c, db, n_o=n_o)
+                is_in = (c, db, n_o) in ctx["input_acyl"]
+                fa = _fa_counts(c, db, n_o)
+                add_ion(ch_label, is_in, "[RCOO]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+        return items
+
+    # ---- Acylcarnitines (CAR)
+    if base == "CAR":
+        if positive:
+            for c, db, n_o in _acyl_candidates(ctx):
+                ch_label = _chain_str(c, db, n_o=n_o)
+                is_in = (c, db, n_o) in ctx["input_acyl"]
+                fa = _fa_counts(c, db, n_o)
+                add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+        return items
+
+    # ---- Sterol Esters (CE = ST-oacyl)
+    if cf == "ST-oacyl":
+        if positive:
+            for c, db, n_o in _acyl_candidates(ctx):
+                ch_label = _chain_str(c, db, n_o=n_o)
+                is_in = (c, db, n_o) in ctx["input_acyl"]
+                fa = _fa_counts(c, db, n_o)
+                add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+        return items
+
+    # ---- Acyl chains for Glycerophospholipids, Glycerolipids, Glycoglycerolipids, Betaines
+    acyls = _acyl_candidates(ctx)
+    has_acyl_chain = not (is_lyso and ctx["is_ether"])  # ether-lyso has ONLY an ether chain, no ester acyl chain
+    if has_acyl_chain and base not in ("ST", "CoQ"):
+        for c, db, n_o in acyls:
+            ch_label = _chain_str(c, db, n_o=n_o)
+            is_in = (c, db, n_o) in ctx["input_acyl"]
+            fa = _fa_counts(c, db, n_o)
+
+            if not positive:
+                # Carboxylate [RCOO]- across all neg glycerophospholipids, glycoglycerolipids, HBMP, CL
+                if base in GLYCEROPHOSPHO_BASES or base in ("DG", "MG") and (mods & {"Hex", "Hex2", "sq", "HexA"}):
+                    add_ion(ch_label, is_in, "[RCOO]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+                    if n_o > 0 and is_in:
+                        add_ion(ch_label, True, "[RCOO-H2O]-", f"FA {ch_label} [RCOO-H2O]-", _add(fa, H=-3, O=-1), False)
+
+                # Single-tail Lyso / monoacyl headgroup ions retaining tail X (diacyl/tetraacyl classes)
+                if not is_lyso:
+                    if base == "PC" and not ctx["is_ether"]:
+                        # [LPC(X)-CH3]- = C_{c+7} H_{2c-2db+15} N O_{7+n_o} P-
+                        add_ion(ch_label, is_in, "[LPC-CH3]-", f"[LPC({ch_label})-CH3]-", _add(fa, C=7, H=15, N=1, O=5, P=1), False)
+                        add_ion(ch_label, is_in, "[LPC-CH3-H2O]-", f"[LPC({ch_label})-CH3-H2O]-", _add(fa, C=7, H=13, N=1, O=4, P=1), False)
+                    elif base == "PE" and not ctx["is_ether"] and not (mods & {"me", "me2", "nacyl"}):
+                        # [LPE(X)-H]- = C_{c+5} H_{2c-2db+11} N O_{7+n_o} P-
+                        add_ion(ch_label, is_in, "[LPE-H]-", f"[LPE({ch_label})-H]-", _add(fa, C=5, H=11, N=1, O=5, P=1), False)
+                        add_ion(ch_label, is_in, "[LPE-H-H2O]-", f"[LPE({ch_label})-H-H2O]-", _add(fa, C=5, H=9, N=1, O=4, P=1), False)
+                    elif base in ("PG", "BMP") and not ctx["is_ether"]:
+                        # [LPG(X)-H]- = C_{c+6} H_{2c-2db+12} O_{9+n_o} P- and [LPA(X)-H]- after glycerol loss
+                        add_ion(ch_label, is_in, "[LPG-H]-", f"[LPG({ch_label})-H]-", _add(fa, C=6, H=12, O=7, P=1), False)
+                        add_ion(ch_label, is_in, "[LPG-H-H2O]-", f"[LPG({ch_label})-H-H2O]-", _add(fa, C=6, H=10, O=6, P=1), False)
+                        add_ion(ch_label, is_in, "[LPA-H]-", f"[LPA({ch_label})-H]-", _add(fa, C=3, H=6, O=5, P=1), False)
+                        add_ion(ch_label, is_in, "[LPA-H-H2O]-", f"[LPA({ch_label})-H-H2O]-", _add(fa, C=3, H=4, O=4, P=1), False)
+                    elif base == "PI" and not ctx["is_ether"] and not (mods & {"phos", "phos2", "phos3"}):
+                        add_ion(ch_label, is_in, "[LPI-H]-", f"[LPI({ch_label})-H]-", _add(fa, C=9, H=16, O=10, P=1), False)
+                        add_ion(ch_label, is_in, "[LPI-H-H2O]-", f"[LPI({ch_label})-H-H2O]-", _add(fa, C=9, H=14, O=9, P=1), False)
+                        add_ion(ch_label, is_in, "[LPA-H]-", f"[LPA({ch_label})-H]-", _add(fa, C=3, H=6, O=5, P=1), False)
+                        add_ion(ch_label, is_in, "[LPA-H-H2O]-", f"[LPA({ch_label})-H-H2O]-", _add(fa, C=3, H=4, O=4, P=1), False)
+                    elif base in ("PS", "PA") and not ctx["is_ether"] and not (mods & {"OMe", "OEt"}):
+                        add_ion(ch_label, is_in, "[LPA-H]-", f"[LPA({ch_label})-H]-", _add(fa, C=3, H=6, O=5, P=1), False)
+                        add_ion(ch_label, is_in, "[LPA-H-H2O]-", f"[LPA({ch_label})-H-H2O]-", _add(fa, C=3, H=4, O=4, P=1), False)
+                    elif base == "CL":
+                        # CL characteristic monoacylglycerol phosphate ions: SN+C3H6PO4 = [LPA(X)-H-H2O]-
+                        add_ion(ch_label, is_in, "[LPA-H-H2O]-", f"FA {ch_label} [SN+C3H6PO4]-", _add(fa, C=3, H=4, O=4, P=1), False)
+                        add_ion(ch_label, is_in, "[LPA-H]-", f"FA {ch_label} [LPA-H]-", _add(fa, C=3, H=6, O=5, P=1), False)
+                    elif cf == "DG-sq":
+                        # SQMG_SN-H2O-H = C_{c+9} H_{2c-2db+13} O10 S-
+                        add_ion(ch_label, is_in, "[SQMG-H-H2O]-", f"[SQMG({ch_label})-H-H2O]-", _add(fa, C=9, H=13, O=8, S=1), False)
+                        add_ion(ch_label, is_in, "[SQMG-H]-", f"[SQMG({ch_label})-H]-", _add(fa, C=9, H=15, O=9, S=1), False)
+                    elif cf == "DG-HexA":
+                        add_ion(ch_label, is_in, "[M-H-FA]-", f"[GlcAMG({ch_label})-H-H2O]-", _add(fa, C=9, H=11, O=7), False)
+                        add_ion(ch_label, is_in, "[GlcAMG-H]-", f"[GlcAMG({ch_label})-H]-", _add(fa, C=9, H=13, O=8), False)
+            else:
+                # Positive-mode chain-intrinsic acyl ions
+                # [RCOO+58]+ = [RCO+74]+ = [SN+C3H4O2+H]+ = C_{c+3} H_{2c-2db+5} O_{3+n_o}+
+                if adduct != "[M+Na]+":
+                    if base in ("PC", "PE", "PG", "PI", "PS", "PA", "BMP", "CL", "TG", "DG", "MG", "DGTS", "DGTA", "DGCC"):
+                        add_ion(ch_label, is_in, "[RCOO+58]+", f"FA {ch_label} [RCOO+58]+", _add(fa, C=3, H=5, O=1), True)
+                    if base in ("PE", "PG", "PI", "PS", "PA", "TG", "DG", "MG", "CL", "BMP", "DGTS", "DGTA", "DGCC") or ctx["is_ether"]:
+                        add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+                    if base in ("TG", "DG"):
+                        add_ion(ch_label, is_in, "[RCOO+58-H2O]+", f"FA {ch_label} [RCO+74-H2O]+", _add(fa, C=3, H=3), True)
+                    if base == "DG":
+                        add_ion(ch_label, is_in, "[RCO-H2O]+", f"FA {ch_label} [RCO-H2O]+", _add(fa, H=-3, O=-2), True)
+                    # Single-tail LPC(X)+H and LPC(X)+H-H2O in positive [M+H]+ PC / ether-PC / LPC
+                    if base == "PC" and adduct == "[M+H]+":
+                        if not is_lyso:
+                            add_ion(ch_label, is_in, "LPC+H", f"[LPC({ch_label})+H]+", _add(fa, C=8, H=19, N=1, O=5, P=1), True)
+                            add_ion(ch_label, is_in, "LPC+H-H2O", f"[LPC({ch_label})+H-H2O]+", _add(fa, C=8, H=17, N=1, O=4, P=1), True)
+                        else:
+                            # For LPC, other LPC(X)+H-H2O ions can appear for co-eluting LPCs
+                            add_ion(ch_label, is_in, "LPC+H-H2O", f"[LPC({ch_label})+H-H2O]+", _add(fa, C=8, H=17, N=1, O=4, P=1), True)
+
+    # ---- Ether chains (O- / P-) — ONLY for ether lipid classes
+    if ctx["is_ether"]:
+        for eth_kind, c, db_disp in _ether_candidates(ctx):
+            ch_label = _chain_str(c, db_disp, ether=eth_kind)
+            is_in = (eth_kind, c, db_disp) in ctx["input_ether"]
+            db_tot = db_disp + (1 if eth_kind == "P" else 0)
+            # Neutral alcohol ROH: C_c H_{2c-2db_tot+2} O
+            if not positive:
+                # Plasmenyl alkenyl oxide [R1-O]- = C_c H_{2c-2db_tot+1} O- (e.g. P-16:0 -> C16H31O- = 239.23804)
+                if eth_kind == "P":
+                    add_ion(ch_label, is_in, "[RO]-", f"Plasmenyl {ch_label} [RO]-", {"C": c, "H": 2 * c - 2 * db_tot + 1, "O": 1}, False)
+                if not is_lyso:
+                    if base == "PC":
+                        # [LPC(ether X)-CH3]- = C_{c+7} H_{2c-2db_tot+17} N O6 P-
+                        add_ion(ch_label, is_in, "[LPC-CH3]-", f"[LPC({ch_label})-CH3]-",
+                                {"C": c + 7, "H": 2 * c - 2 * db_tot + 17, "N": 1, "O": 6, "P": 1}, False)
+                    elif base == "PE":
+                        # [LPE(ether X)-H]- = C_{c+5} H_{2c-2db_tot+13} N O6 P-
+                        add_ion(ch_label, is_in, "[LPE-H]-", f"[LPE({ch_label})-H]-",
+                                {"C": c + 5, "H": 2 * c - 2 * db_tot + 13, "N": 1, "O": 6, "P": 1}, False)
+                    elif base in ("PS", "PA"):
+                        add_ion(ch_label, is_in, "[LPA-H]-", f"[LPA({ch_label})-H]-",
+                                {"C": c + 3, "H": 2 * c - 2 * db_tot + 8, "O": 6, "P": 1}, False)
+            elif adduct == "[M+H]+" and base == "PC" and not is_lyso:
+                # [LPC(ether X)+H]+ = C_{c+8} H_{2c-2db_tot+21} N O6 P+
+                add_ion(ch_label, is_in, "LPC+H", f"[LPC({ch_label})+H]+",
+                        {"C": c + 8, "H": 2 * c - 2 * db_tot + 21, "N": 1, "O": 6, "P": 1}, True)
+
+    return items
+
+
+def _precursor_nl_tail_ions(ctx: dict, positive: bool, adduct: str, precursor_mz: float | None) -> list[dict]:
+    """Generate precursor-dependent neutral-loss tail ions (chemically feasible losses only)."""
+    if precursor_mz is None or ctx["num_chains"] < 2:
+        return []
+    cf, base, mods = ctx["cf"], ctx["base"], ctx["mods"]
+    items: list[dict] = []
+
+    def add_nl(chain: str, is_input: bool, ion_type: str, name: str, loss_mass: float):
+        mz = precursor_mz - loss_mass
+        if mz <= 40.0:
+            return
+        items.append({
+            "theo_mz": mz,
+            "chain": chain,
+            "is_input": is_input,
+            "ion_type": ion_type,
+            "name": name,
+            "formula": "",
+            "is_nl": True,
+        })
+
+    # Acyl chain neutral losses
+    tma = neutral_mass("C3H9N")
+    aziridine = neutral_mass("C2H5N")
+    serine = neutral_mass("C3H5NO2")
+    glycerol = neutral_mass("C3H6O2")
+    inositol = neutral_mass("C6H10O5")
+
+    for c, db, n_o in _acyl_candidates(ctx):
+        if not _nl_feasible(ctx, c, db, n_o):
+            continue
+        ch_label = _chain_str(c, db, n_o=n_o)
+        is_in = (c, db, n_o) in ctx["input_acyl"]
+        fa_m = _fa_mass(c, db, n_o)
+        ket_m = _ketene_mass(c, db, n_o)
+
+        if positive:
+            if base == "PC":
+                if adduct == "[M+H]+":
+                    add_nl(ch_label, is_in, "NL ketene", f"[M+H - {ch_label} ketene]+", ket_m)
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
+                    add_nl(ch_label, is_in, "NL RCOOH+TMA", f"[M+H - {ch_label} FA - TMA]+", fa_m + tma)
+                elif adduct == "[M+Na]+":
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+Na - {ch_label} FA]+", fa_m)
+                    add_nl(ch_label, is_in, "NL RCOOH+TMA", f"[M+Na - {ch_label} FA - TMA]+", fa_m + tma)
+            elif base == "PE":
+                if adduct == "[M+Na]+":
+                    add_nl(ch_label, is_in, "NL 43+RCOOH", f"[M+Na - C2H5N - {ch_label} FA]+", aziridine + fa_m)
+                elif adduct == "[M+H]+":
+                    add_nl(ch_label, is_in, "NL ketene", f"[M+H - {ch_label} ketene]+", ket_m)
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
+            elif base == "PS":
+                if adduct == "[M+Na]+":
+                    add_nl(ch_label, is_in, "NL Ser+RCOOH", f"[M+Na - Serine - {ch_label} FA]+", serine + fa_m)
+                else:
+                    add_nl(ch_label, is_in, "NL ketene", f"[M+H - {ch_label} ketene]+", ket_m)
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
+            elif base in ("PG", "PA", "BMP"):
+                if adduct == "[M+NH4]+":
+                    add_nl(ch_label, is_in, "NL NH3+RCOOH", f"[M+NH4 - NH3 - {ch_label} FA]+", _NH3 + fa_m)
+                else:
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
+            elif base in ("TG", "DG"):
+                if adduct == "[M+NH4]+":
+                    add_nl(ch_label, is_in, "NL NH3+RCOOH", f"[M+NH4 - NH3 - {ch_label} FA]+", _NH3 + fa_m)
+                elif adduct == "[M+Na]+":
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+Na - {ch_label} FA]+", fa_m)
+                    add_nl(ch_label, is_in, "NL RCOONa", f"[M+Na - {ch_label} FA-Na]+", fa_m - ATOMIC["H"] + ATOMIC["Na"])
+                else:
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
+            elif base in ("DGTS", "DGTA", "DGCC"):
+                add_nl(ch_label, is_in, "NL ketene", f"[M+H - {ch_label} ketene]+", ket_m)
+                add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
+            elif cf in ("DG-Hex", "DG-Hex2", "DG-sq", "DG-HexA", "DG-Hex-ether", "DG-Hex2-ether"):
+                if adduct == "[M+NH4]+":
+                    add_nl(ch_label, is_in, "NL NH3+RCOOH", f"[M+NH4 - NH3 - {ch_label} FA]+", _NH3 + fa_m)
+                elif adduct == "[M+Na]+":
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+Na - {ch_label} FA]+", fa_m)
+                else:
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
+            elif base == "SM" and adduct == "[M+H]+":
+                add_nl(ch_label, is_in, "NL ketene", f"[M+H - {ch_label} ketene]+", ket_m)
+        else:
+            if base == "PC":
+                if adduct in _NEG_ADDUCT_TO_M_MINUS_CH3:
+                    _, m_ch3_nl = _NEG_ADDUCT_TO_M_MINUS_CH3[adduct]
+                    add_nl(ch_label, is_in, "NL ketene", f"[M-CH3 - {ch_label} ketene]-", m_ch3_nl + ket_m)
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M-CH3 - {ch_label} FA]-", m_ch3_nl + fa_m)
+                if adduct in _NEG_ADDUCT_TO_CHOLINE_LOSS:
+                    _, chol_nl = _NEG_ADDUCT_TO_CHOLINE_LOSS[adduct]
+                    add_nl(ch_label, is_in, "NL RCOOH+Choline", f"[M - Choline - {ch_label} FA]-", chol_nl + fa_m)
+            elif base == "PE":
+                add_nl(ch_label, is_in, "NL ketene", f"[M-H - {ch_label} ketene]-", ket_m)
+                add_nl(ch_label, is_in, "NL RCOOH", f"[M-H - {ch_label} FA]-", fa_m)
+            elif base in ("PG", "BMP"):
+                add_nl(ch_label, is_in, "NL ketene", f"[M-H - {ch_label} ketene]-", ket_m)
+                add_nl(ch_label, is_in, "NL RCOOH", f"[M-H - {ch_label} FA]-", fa_m)
+                add_nl(ch_label, is_in, "NL ketene+Gly", f"[M-H - Glycerol - {ch_label} ketene]-", glycerol + ket_m)
+                add_nl(ch_label, is_in, "NL RCOOH+Gly", f"[M-H - Glycerol - {ch_label} FA]-", glycerol + fa_m)
+            elif base == "PI":
+                add_nl(ch_label, is_in, "NL ketene", f"[M-H - {ch_label} ketene]-", ket_m)
+                add_nl(ch_label, is_in, "NL RCOOH", f"[M-H - {ch_label} FA]-", fa_m)
+                add_nl(ch_label, is_in, "NL ketene+Ins", f"[M-H - Inositol - {ch_label} ketene]-", inositol + ket_m)
+                add_nl(ch_label, is_in, "NL RCOOH+Ins", f"[M-H - Inositol - {ch_label} FA]-", inositol + fa_m)
+            elif base == "PS":
+                add_nl(ch_label, is_in, "NL Ser+ketene", f"[M-H - Serine - {ch_label} ketene]-", serine + ket_m)
+                add_nl(ch_label, is_in, "NL Ser+RCOOH", f"[M-H - Serine - {ch_label} FA]-", serine + fa_m)
+                add_nl(ch_label, is_in, "NL RCOOH", f"[M-H - {ch_label} FA]-", fa_m)
+            elif base in ("PA", "CL"):
+                add_nl(ch_label, is_in, "NL ketene", f"[M-H - {ch_label} ketene]-", ket_m)
+                add_nl(ch_label, is_in, "NL RCOOH", f"[M-H - {ch_label} FA]-", fa_m)
+            elif cf in ("DG-Hex", "DG-Hex2", "DG-sq", "DG-HexA", "DG-Hex-ether", "DG-Hex2-ether"):
+                _, add_nl_m = _NEG_ADDUCT_TO_M_MINUS_H.get(adduct, ("", 0.0))
+                add_nl(ch_label, is_in, "NL ketene", f"[M-H - {ch_label} ketene]-", add_nl_m + ket_m)
+                add_nl(ch_label, is_in, "NL RCOOH", f"[M-H - {ch_label} FA]-", add_nl_m + fa_m)
+            elif base == "SM" and adduct in _NEG_ADDUCT_TO_M_MINUS_CH3:
+                _, m_ch3_nl = _NEG_ADDUCT_TO_M_MINUS_CH3[adduct]
+                add_nl(ch_label, is_in, "NL ketene", f"[M-CH3 - {ch_label} ketene]-", m_ch3_nl + ket_m)
+            elif base == "Cer" and cf in ("Cer-phos", "Cer-Hex-sulf"):
+                add_nl(ch_label, is_in, "NL ketene", f"[M-H - {ch_label} ketene]-", ket_m)
+                add_nl(ch_label, is_in, "NL ketene+H2O", f"[M-H - {ch_label} ketene - H2O]-", ket_m + _H2O)
+
+    return items
+
+
+# --------------------------------------------------------------------------
+# Main annotation engine
+# --------------------------------------------------------------------------
+def _tol(theo_mz: float, tol_abs: float, tol_ppm: float) -> float:
+    """MetFrag's combined peak tolerance rule: tol_abs + theo_mz * tol_ppm * 1e-6."""
+    return tol_abs + theo_mz * tol_ppm * 1e-6
+
+
+def _is_even_chain(chain: str) -> bool:
+    m = re.search(r"(\d+):", chain or "")
+    return bool(m) and (int(m.group(1)) % 2 == 0)
+
+
+def _sort_key(ann: dict) -> tuple:
+    role = ann["role"]
+    if role == "diagnostic":
+        rank = 0 if not ann.get("generic_backbone") else 1
+    elif role == "tail_input":
+        rank = 2
+    else:
+        rank = 3
+    # Prefer chain-intrinsic ions over precursor NLs; prefer intact ions over -H2O dehydration ions; prefer smaller mass error; prefer even carbon on ties
+    is_nl = 1 if ann.get("_is_nl") else 0
+    is_dehyd = 1 if "-H2O" in (ann.get("ion_type") or "") else 0
+    return (rank, is_nl, is_dehyd, round(abs(ann["err_ppm"]), 2), 0 if _is_even_chain(ann.get("chain", "")) else 1, ann["label"])
+
+
+def _dedupe_and_clean(matches: list[dict], max_other_tails: int = 4) -> list[dict]:
+    """Deduplicate 2-chain duality & identical matches on a single peak, sort by priority, strip private keys."""
+    if not matches:
+        return []
+    # 1. Collapse identical (role, chain, theo_mz rounded 4dp) when one is chain-intrinsic and one is NL for the SAME chain
+    #    (e.g. symmetric PC 14:0_14:0: LPC(14:0)+H and [M+H - 14:0 ketene]+).
+    by_chain: dict[tuple[str, str], list[dict]] = {}
+    others: list[dict] = []
+    for m in matches:
+        if m["role"] in ("tail_input", "tail_other") and m.get("chain"):
+            by_chain.setdefault((m["role"], m["chain"]), []).append(m)
+        else:
+            others.append(m)
+
+    merged = list(others)
+    for (_, _ch), group in by_chain.items():
+        group.sort(key=lambda x: (1 if x.get("_is_nl") else 0, abs(x["err_ppm"])))
+        kept: list[dict] = []
+        for g in group:
+            dup = next((k for k in kept if abs(k["theo_mz"] - g["theo_mz"]) < 5e-4), None)
+            if dup is None:
+                kept.append(dict(g))
+            elif dup.get("_is_nl") != g.get("_is_nl") and g["name"] not in dup["name"]:
+                dup["name"] = f"{dup['name']} / {g['name']}"
+        merged.extend(kept)
+
+    # Deduplicate diagnostics with identical label or near-identical theo_mz + name
+    deduped: list[dict] = []
+    seen_diag: set[tuple[str, float]] = set()
+    for m in merged:
+        if m["role"] == "diagnostic":
+            key = (m["label"], round(m["theo_mz"], 4))
+            if key in seen_diag:
+                continue
+            seen_diag.add(key)
+        deduped.append(m)
+
+    deduped.sort(key=_sort_key)
+
+    # Cap excess tail_other matches per peak (keeps UI crisp even at wide tolerances)
+    out: list[dict] = []
+    other_count = 0
+    for m in deduped:
+        if m["role"] == "tail_other":
+            if other_count >= max_other_tails:
+                continue
+            other_count += 1
+        clean = {k: v for k, v in m.items() if not k.startswith("_")}
+        out.append(clean)
+    return out
+
+
+def annotate_peaks(
+    peaks: list[tuple[float, float]] | list[dict],
+    lipid: dict | None,
+    *,
+    positive: bool,
+    adduct: str,
+    precursor_mz: float | None = None,
+    tol_abs: float = 0.002,
+    tol_ppm: float = 10.0,
+) -> list[list[dict]]:
+    """Annotate observed MS2 peaks with exact-mass Diagnostic and Tail Chain rules.
+
+    Args:
+        peaks: list of (mz, intensity) tuples or annotation dicts containing "mz".
+        lipid: normalized lipid dict from mzdesk.lipid_name_map.normalize() (or None -> no matches).
+        positive: True for Positive ion mode, False for Negative.
+        adduct: adduct string (e.g. "[M+H]+", "[M+HCOO]-", "[M-H]-").
+        precursor_mz: measured or theoretical precursor m/z (for precursor-dependent neutral losses).
+        tol_abs: absolute mass tolerance in Da.
+        tol_ppm: relative mass tolerance in ppm.
+
+    Returns:
+        List of annotation lists, one per input peak (same length & order as ``peaks``).
+        Each annotation dict follows the PeakCard.annotations contract:
+        {role, label, name, chain?, is_input_chain?, generic_backbone?, ion_type, formula?, theo_mz, err_ppm}.
+    """
+    n_peaks = len(peaks)
+    if not n_peaks or not has_rules(lipid):
+        return [[] for _ in range(n_peaks)]
+
+    mzs = [float(p["mz"] if isinstance(p, dict) else p[0]) for p in peaks]
+    ctx = _parse_input_context(lipid)
+    has_input_chains = bool(ctx["input_acyl"] or ctx["input_ether"] or ctx["input_lcb"] or ctx["input_hfa"])
+    prec = precursor_mz if precursor_mz is not None else theoretical_precursor_mz(lipid, adduct)
+
+    # Precompute all diagnostic candidate ions
+    diag_candidates: list[dict] = []
+    for r in _diagnostic_rules(ctx, positive, adduct):
+        if r["kind"] == "ion":
+            theo = r["theo_mz"]
+            formula = r["formula"]
+        else:
+            if prec is None:
+                continue
+            theo = prec - r["nl_mass"]
+            if theo <= 40.0:
+                continue
+            formula = ""
+        diag_candidates.append({
+            "theo_mz": theo,
+            "label": r["label"],
+            "name": r["name"],
+            "ion_type": r["ion_type"],
+            "formula": formula,
+            "generic_backbone": bool(r.get("generic_backbone")),
+            "_is_nl": r["kind"] == "nl",
+        })
+
+    # Precompute all tail candidates (chain-intrinsic + feasible precursor NLs)
+    tail_candidates = (
+        _chain_intrinsic_tail_ions(ctx, positive, adduct)
+        + _precursor_nl_tail_ions(ctx, positive, adduct, prec)
+    )
+
+    # Sort candidates by theo_mz for fast binary-search matching
+    import bisect
+
+    diag_candidates.sort(key=lambda d: d["theo_mz"])
+    diag_mzs = [d["theo_mz"] for d in diag_candidates]
+
+    tail_candidates.sort(key=lambda d: d["theo_mz"])
+    tail_mzs = [d["theo_mz"] for d in tail_candidates]
+
+    results: list[list[dict]] = []
+    for obs_mz in mzs:
+        # Don't annotate the intact precursor itself as a fragment
+        if prec is not None and abs(obs_mz - prec) <= _tol(prec, tol_abs, tol_ppm):
+            results.append([])
+            continue
+
+        win = _tol(obs_mz, tol_abs, tol_ppm) + 1e-4  # generous bracket, exact check per theo_mz
+        matches: list[dict] = []
+
+        # Match diagnostics
+        lo = bisect.bisect_left(diag_mzs, obs_mz - win)
+        hi = bisect.bisect_right(diag_mzs, obs_mz + win)
+        for d in diag_candidates[lo:hi]:
+            theo = d["theo_mz"]
+            if abs(obs_mz - theo) <= _tol(theo, tol_abs, tol_ppm):
+                err_ppm = (obs_mz - theo) / theo * 1e6
+                entry = {
+                    "role": "diagnostic",
+                    "label": d["label"],
+                    "name": d["name"],
+                    "ion_type": d["ion_type"],
+                    "theo_mz": round(theo, 5),
+                    "err_ppm": round(err_ppm, 2),
+                    "_is_nl": d["_is_nl"],
+                }
+                if d["formula"]:
+                    entry["formula"] = d["formula"]
+                if d["generic_backbone"]:
+                    entry["generic_backbone"] = True
+                matches.append(entry)
+
+        # Match tail chains
+        lo = bisect.bisect_left(tail_mzs, obs_mz - win)
+        hi = bisect.bisect_right(tail_mzs, obs_mz + win)
+        for t in tail_candidates[lo:hi]:
+            theo = t["theo_mz"]
+            if abs(obs_mz - theo) <= _tol(theo, tol_abs, tol_ppm):
+                err_ppm = (obs_mz - theo) / theo * 1e6
+                is_in = bool(t["is_input"])
+                role = "tail_input" if is_in else "tail_other"
+                ch = t["chain"]
+                entry = {
+                    "role": role,
+                    "label": ch if (is_in or not has_input_chains) else f"{ch} (other)",
+                    "name": t["name"],
+                    "chain": ch,
+                    "is_input_chain": is_in,
+                    "ion_type": t["ion_type"],
+                    "theo_mz": round(theo, 5),
+                    "err_ppm": round(err_ppm, 2),
+                    "_is_nl": t["is_nl"],
+                }
+                if t["formula"]:
+                    entry["formula"] = t["formula"]
+                matches.append(entry)
+
+        results.append(_dedupe_and_clean(matches))
+
+    return results

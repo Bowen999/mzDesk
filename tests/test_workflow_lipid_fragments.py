@@ -132,13 +132,35 @@ def test_a_structure_is_drawn_as_given():
     assert blocks[0]["label"] == "Structure" and "help" not in blocks[0]
 
 
-def test_a_class_without_a_template_keeps_its_names_and_skips_the_rest():
-    q = lf.parse_inputs(form("ST 27:1;O", ion="Positive", mz=""))
+def test_a_class_without_a_template_or_rules_keeps_its_names_and_skips_the_rest():
+    q = lf.parse_inputs(form("SL 18:1", ion="Positive", mz=""))
     r = lf.run_query(q)
     assert [s["status"] for s in r["steps"]] == ["done", "skipped", "skipped"]
     assert "No illustrative structure for this lipid class" in r["steps"][1]["note"] and "SMILES" in r["steps"][1]["note"]
-    assert r["answer"]["statement"].startswith("ST 27:1;O has no illustrative structure") and "draw it" in r["answer"]["statement"]
+    assert r["answer"]["statement"].startswith("SL 18:1 has no illustrative structure") and "draw it" in r["answer"]["statement"]
     assert [b["id"] for b in r["blocks"]][:2] == ["lipid_plus", "lipid_maps"] and "structure" not in {b["id"] for b in r["blocks"]}
+    assert r["warnings"] == []
+
+
+def test_a_class_without_a_template_still_runs_rules_when_supported():
+    shexcer_ms2 = "96.9601 100\n241.0024 35\n365.3425 20\n888.6240 60"
+    q = lf.parse_inputs(form("SHexCer d18:1/24:1", ion="Negative", mz="888.6240", ms2={"source": "Paste", "value": shexcer_ms2}))
+    r = lf.run_query(q)
+    assert [s["status"] for s in r["steps"]] == ["done", "skipped", "done"]
+    assert "No illustrative structure for this lipid class" in r["steps"][1]["note"]
+    assert r["answer"]["statement"] == "SHexCer d18:1/24:1 has no illustrative structure; lipid fragment rules explain 4 of 4 peaks (100.0 % of the intensity)."
+    facts = dict(r["answer"]["facts"])
+    assert facts["Adduct"] == "[M-H]- (Auto)" and facts["Method"] == "Lipid fragment rules" and "Tree depth" not in facts
+    blocks = {b["id"]: b for b in r["blocks"]}
+    assert "structure" not in blocks and {"summary", "spectrum", "peaks"}.issubset(blocks)
+    assert blocks["summary"]["data"]["values"]["Explained peaks"] == "4 / 4"
+    assert blocks["summary"]["data"]["values"]["Diagnostic ions"]["value"] == "2"
+    assert blocks["summary"]["data"]["values"]["Input tail fragments"]["value"] == "1"
+    rows = {row[0]: row for row in blocks["peaks"]["data"]["rows"]}
+    assert "Diagnostic: HSO4-" in rows["96.9601"][2]["text"] and rows["96.9601"][2]["modal"]["clickable"] is True
+    assert "Diagnostic: Hex-SO4" in rows["241.0024"][2]["text"]
+    assert "Tail 24:1" in rows["365.3425"][2]["text"]
+    assert rows["888.6240"][2] == "Precursor ion"
     assert r["warnings"] == []
 
 
@@ -192,7 +214,11 @@ def test_an_added_class_is_explained_end_to_end_glcadg():
     blocks = {b["id"]: b for b in r["blocks"]}
     assert blocks["assumptions"]["data"]["items"] == ["C=C positions assumed", "Hexuronic acid drawn as α-glucuronic acid", "sn positions assumed: sn-1 16:0, sn-2 18:2"]
     explained = {row[0]: row[2] for row in blocks["peaks"]["data"]["rows"]}
-    assert all(explained[mz] == "MetFrag fragment" for mz in ("175.0248", "193.0354", "255.2329", "279.2330", "487.2913", "511.2913"))      # head and fatty acid anions, acid losses
+    assert all(isinstance(explained[mz], dict) and "MetFrag" in explained[mz]["text"] and "modal" in explained[mz]
+               for mz in ("175.0248", "193.0354", "255.2329", "279.2330", "487.2913", "511.2913"))
+    assert "Diagnostic: GlcA-H2O" in explained["175.0248"]["text"] and "Diagnostic: GlcA" in explained["193.0354"]["text"]
+    assert "Tail 16:0" in explained["255.2329"]["text"] and "Tail 18:2" in explained["279.2330"]["text"]
+    assert "Tail 16:0" in explained["487.2913"]["text"] and "Tail 18:2" in explained["511.2913"]["text"]
     assert explained["767.5315"] == "Precursor ion" and explained["150.0412"] == explained["300.1033"] == "Not explained"
 
 
@@ -211,13 +237,36 @@ def test_a_slash_order_gives_no_sn_assumption_and_the_structural_species_shows_i
 def test_a_name_runs_end_to_end():
     r = lf.run_query(lf.parse_inputs(form()))
     assert [s["status"] for s in r["steps"]] == ["done", "done", "done"]
-    assert r["answer"]["statement"] == "The illustrative structure of PG 18:1/18:1 explains 4 of 13 peaks (91.6 % of the intensity)."
+    assert r["answer"]["statement"] == (
+        "The illustrative structure of PG 18:1/18:1 explains 4 of 13 peaks (91.6 % of the intensity); "
+        "2 additional peaks match other class tail chains (18:0, 24:6)."
+    )
     assert r["answer"]["level"] == "Assumed parts"
-    assert dict(r["answer"]["facts"]) == {"Lipid": "PG 18:1/18:1", "Formula": "C42H79O10P", "Adduct": "[M-H]- (Auto)", "Tree depth": "3"}
+    assert dict(r["answer"]["facts"]) == {
+        "Lipid": "PG 18:1/18:1", "Formula": "C42H79O10P", "Adduct": "[M-H]- (Auto)",
+        "Tree depth": "3", "Other class tails": "2 (18:0, 24:6)",
+    }
     assert [b["id"] for b in r["blocks"]] == ["lipid_plus", "lipid_maps", "structure", "summary", "spectrum", "peaks", "assumptions"]
     blocks = {b["id"]: b for b in r["blocks"]}
-    assert blocks["summary"]["data"]["values"]["Explained peaks"] == "4 / 13" and blocks["summary"]["title"] == "Fragment explanation"
-    assert len(blocks["peaks"]["data"]["rows"]) == 13 and blocks["spectrum"]["data"]["plotly"]
+    summary_vals = blocks["summary"]["data"]["values"]
+    assert summary_vals["Explained peaks"] == "4 / 13" and blocks["summary"]["title"] == "Fragment explanation"
+    assert summary_vals["Diagnostic ions"]["value"] == "1" and "G3P-H2O" in summary_vals["Diagnostic ions"]["note"]
+    assert summary_vals["Input tail fragments"]["value"] == "2" and "18:1" in summary_vals["Input tail fragments"]["note"]
+    assert summary_vals["Other class tails"]["value"] == "2" and "18:0" in summary_vals["Other class tails"]["note"]
+    assert len(blocks["peaks"]["columns"]) == 8                                          # table columns stay unchanged
+    rows = blocks["peaks"]["data"]["rows"]
+    assert len(rows) == 13 and all(len(row) == 8 for row in rows)
+    by_mz = {row[0]: row for row in rows}
+    assert "Diagnostic: G3P-H2O" in by_mz["152.9962"][2]["text"] and "<svg" in by_mz["152.9962"][7]["svg"]
+    assert "Tail 18:1" in by_mz["281.2471"][2]["text"] and by_mz["281.2471"][7]["modal"]["role"] == "tail_input"
+    assert "Tail 18:0 (other)" in by_mz["283.2620"][2]["text"] and by_mz["283.2620"][2]["modal"]["role"] == "tail_other"
+    assert by_mz["283.2620"][7] == ""                                                    # rule-only other tail has no MetFrag structure
+    spec_data = blocks["spectrum"]["data"]
+    assert spec_data["plotly"] and spec_data["plotly"]["layout"]["showlegend"] is True
+    cards_by_mz = {f"{c['mz']:.4f}": c for c in spec_data["peaks"]}
+    assert cards_by_mz["152.9962"]["role"] == "diagnostic" and cards_by_mz["152.9962"]["force_label"] is True
+    assert cards_by_mz["281.2471"]["role"] == "tail_input" and "<svg" in cards_by_mz["281.2471"]["svg"]
+    assert cards_by_mz["283.2620"]["role"] == "tail_other" and cards_by_mz["283.2620"]["on"] is False and cards_by_mz["283.2620"]["clickable"] is True
     assert blocks["lipid_plus"]["data"]["values"] == {"L1": "PG 36:2", "L2": "PG 18:1_18:1", "L3": "PG 18:1_18:1"}
     assert r["warnings"] == []
 

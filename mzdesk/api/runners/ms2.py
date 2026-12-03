@@ -154,7 +154,55 @@ def _metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_ppm):
 _KIND = {"precursor": "Precursor ion", "fragment": "MetFrag fragment", "": "Not explained"}
 
 
-def run_fragments(inputs):
+def fragment_peak_card(a, adduct):
+    """Build a PeakCard dict for a MetFrag annotation row (shared by ms2_fragments and lipid_fragments)."""
+    rows = []
+    if a["ion_formula"]:
+        rows.append(["Ion formula", a["ion_formula"]])
+    if a["calc_mz"] is not None:
+        rows.append(["Theor. m/z", fmt(a["calc_mz"], 4)])
+    if a["ppm"] is not None:
+        rows.append(["Mass error", f"{signed(a['ppm'], 1)} ppm"])
+    if a["kind"] == "fragment" and a["nl"] is not None:
+        rows.append(["Neutral loss", fmt(a["nl"], 4)])
+    rows.append(["Rel. intensity", f"{fmt(a['rel'], 1)} %"])
+    kind = f"Precursor ion · {adduct}" if a["kind"] == "precursor" else _KIND[a["kind"]]
+    role = a["kind"] if a["kind"] in ("precursor", "fragment") else ""
+    img = f"data:image/png;base64,{a['b64']}" if a.get("b64") else ""
+    svg = a.get("svg") or ""
+    smiles = a.get("smiles") or ""
+    card = {
+        "mz": a["mz"], "rel": a["rel"], "on": bool(a["annotated"]), "kind": kind,
+        "role": role, "rows": rows, "img": img,
+    }
+    if svg:
+        card["svg"] = svg
+    if smiles:
+        card["smiles"] = smiles
+    if svg or img or smiles or card["on"]:
+        card["clickable"] = True
+    return card
+
+
+def fragment_structure_cell(a, card):
+    """Peaks table col 7 ('Fragment structure'): thumbnail + modal payload matching PeakCard."""
+    img = f"data:image/png;base64,{a['b64']}" if a.get("b64") else ""
+    svg = a.get("svg") or ""
+    smiles = a.get("smiles") or ""
+    if not (svg or img):
+        return ""
+    cell = {"modal": dict(card)}
+    if img:
+        cell["img"] = img
+    if svg:
+        cell["svg"] = svg
+    if smiles:
+        cell["smiles"] = smiles
+    return cell
+
+
+def explain_fragments(inputs):
+    """Parse Fragment Explanation form and run cached MetFrag -> (result, adduct, warnings)."""
     from mzdesk.ms2 import metfrag_engine as mf
 
     warnings = []
@@ -178,26 +226,19 @@ def run_fragments(inputs):
 
     result = copy.deepcopy(_metfrag(smiles, tuple(peaks), adduct, precursor_mz, depth, tol_abs, tol_ppm))
     warnings += result["warnings"]
+    return result, adduct, warnings
+
+
+def run_fragments(inputs):
+    from mzdesk.ms2 import metfrag_engine as mf
+
+    result, adduct, warnings = explain_fragments(inputs)
     ann = result["annotation"]
     total = sum(a["intensity"] for a in ann) or 1.0
     explained = [a for a in ann if a["annotated"]]
     sign = "+" if result["positive"] else "-"
 
-    def card(a):
-        rows = []
-        if a["ion_formula"]:
-            rows.append(["Ion formula", a["ion_formula"]])
-        if a["calc_mz"] is not None:
-            rows.append(["Theor. m/z", fmt(a["calc_mz"], 4)])
-        if a["ppm"] is not None:
-            rows.append(["Mass error", f"{signed(a['ppm'], 1)} ppm"])
-        if a["kind"] == "fragment" and a["nl"] is not None:
-            rows.append(["Neutral loss", fmt(a["nl"], 4)])
-        rows.append(["Rel. intensity", f"{fmt(a['rel'], 1)} %"])
-        kind = f"Precursor ion · {adduct}" if a["kind"] == "precursor" else _KIND[a["kind"]]
-        return {"mz": a["mz"], "rel": a["rel"], "on": a["annotated"], "kind": kind, "rows": rows,
-                "img": f"data:image/png;base64,{a['b64']}" if a["b64"] else ""}
-
+    cards = [fragment_peak_card(a, adduct) for a in ann]
     fig = mf.build_figure(result)
     return {"outputs": {
         "summary": {"values": {
@@ -205,10 +246,11 @@ def run_fragments(inputs):
             "Explained intensity": f"{sum(a['intensity'] for a in explained) / total * 100:.1f}",
             "Theoretical precursor m/z": {"value": fmt(result["theo_precursor_mz"], 4), "note": adduct},
             "Ion formula": result["ion_formula"] + sign}},
-        "spectrum": common.plotly(fig, peaks=[card(a) for a in ann]),
+        "spectrum": common.plotly(fig, peaks=cards),
         "peaks": {"rows": [[fmt(a["mz"], 4), fmt(a["rel"], 1), _KIND[a["kind"]], a["ion_formula"] or common.MISSING,
                             fmt(a["calc_mz"], 4), signed(a["ppm"], 1) if a["ppm"] is not None else common.MISSING,
-                            fmt(a["nl"], 4) if a["kind"] == "fragment" else common.MISSING, common.png(a["b64"])] for a in ann]},
+                            fmt(a["nl"], 4) if a["kind"] == "fragment" else common.MISSING,
+                            fragment_structure_cell(a, card)] for a, card in zip(ann, cards)]},
     }, "warnings": warnings}
 
 

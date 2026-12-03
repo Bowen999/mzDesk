@@ -1266,5 +1266,21 @@
   "Propranolol": "プロプラノロール",
   "Quinine": "キニーネ",
   "Sulfamethoxazole": "スルファメトキサゾール",
-  "Testosterone": "テストステロン"
+  "Testosterone": "テストステロン",
+  "Class tail (other)": "同クラスの鎖（その他）",
+  "Click to enlarge": "クリックして拡大",
+  "Diagnostic": "診断イオン",
+  "Diagnostic · Backbone": "診断イオン · 骨格",
+  "Diagnostic ions": "診断イオン",
+  "Enlarge fragment structure": "フラグメント構造を拡大",
+  "Input tail": "入力鎖",
+  "Input tail fragments": "入力鎖フラグメント",
+  "Lipid fragment rules": "脂質フラグメントルール",
+  "No 2D structure for this peak.": "このピークの 2D 構造はありません。",
+  "Other class tails": "同クラスの他の鎖",
+  "Peak details": "ピークの詳細",
+  "Peak measurements": "ピーク測定値",
+  "Rel. intensity": "相対強度",
+  "Show peak details": "ピークの詳細を表示",
+  "Theor. m/z": "理論 m/z"
 }

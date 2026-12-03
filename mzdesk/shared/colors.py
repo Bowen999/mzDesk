@@ -54,6 +54,15 @@ FRAGMENT_COLORS = tuple(_oklch_hex(0.70, 0.11, h) for h in FRAGMENT_HUES)
 FRAGMENT_TEXT = tuple(_oklch_hex(0.52, 0.11, h) for h in FRAGMENT_HUES)
 PURE_INK = "#000000"          # the page turns it into pure white in the dark theme (web/src/darkColors.ts)
 
+# ---- lipid fragment roles (mzdesk/lipid/fragment_rules.py & mzdesk/workflows/lipid_fragments.py)
+# Sticks & dark-mode labels use the primary hex (HSL lightness < 0.62, so darkColors.ts lifts them for dark-mode contrast); light-mode labels use the darker *_TEXT ink.
+LIPID_DIAGNOSTIC = "#0F8B6D"
+LIPID_DIAGNOSTIC_TEXT = "#0B6E56"
+LIPID_TAIL_INPUT = "#D97706"
+LIPID_TAIL_INPUT_TEXT = "#B45309"
+LIPID_TAIL_OTHER = "#7C3AED"
+LIPID_TAIL_OTHER_TEXT = "#6D28D9"
+
 # ---- RDKit atom highlights: the data colours as soft tints, so the structure stays readable on top of them
 HL_ACID = _rgb(DATA_CORAL, .55)
 HL_BASE = _rgb(DATA_TEAL, .55)

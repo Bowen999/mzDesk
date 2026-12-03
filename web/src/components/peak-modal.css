@@ -1,0 +1,221 @@
+/* Peak & fragment structure modal (components/PeakModal.tsx), kind pills (Blocks.tsx), and spectrum hover/click cues (Figure.tsx).
+   Uses dedicated --pk-* tokens so design.css's --ov-* overrides do not flatten the Diagnostic / Input Tail / Class Tail colour distinction. */
+:root {
+  --pk-diag-ink: #0b6b54;
+  --pk-diag-bg: #ecf8f4;
+  --pk-diag-line: #a7dfcf;
+  --pk-diag-dot: #0f8b6d;
+
+  --pk-tail-ink: #9a4e04;
+  --pk-tail-bg: #fef6e7;
+  --pk-tail-line: #f5ce86;
+  --pk-tail-dot: #d97706;
+
+  --pk-other-ink: #5b3fa6;
+  --pk-other-bg: #f5f2fd;
+  --pk-other-line: #d5c8f6;
+  --pk-other-dot: #7c3aed;
+}
+:root[data-theme="dark"] {
+  --pk-diag-ink: #72dfc2;
+  --pk-diag-bg: rgba(15, 139, 109, .18);
+  --pk-diag-line: rgba(87, 197, 168, .42);
+  --pk-diag-dot: #34d399;
+
+  --pk-tail-ink: #f8c471;
+  --pk-tail-bg: rgba(217, 119, 6, .18);
+  --pk-tail-line: rgba(245, 176, 65, .42);
+  --pk-tail-dot: #f5b041;
+
+  --pk-other-ink: #c5b3fa;
+  --pk-other-bg: rgba(124, 58, 237, .15);
+  --pk-other-line: rgba(167, 139, 250, .36);
+  --pk-other-dot: #a78bfa;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --pk-diag-ink: #72dfc2;
+    --pk-diag-bg: rgba(15, 139, 109, .18);
+    --pk-diag-line: rgba(87, 197, 168, .42);
+    --pk-diag-dot: #34d399;
+
+    --pk-tail-ink: #f8c471;
+    --pk-tail-bg: rgba(217, 119, 6, .18);
+    --pk-tail-line: rgba(245, 176, 65, .42);
+    --pk-tail-dot: #f5b041;
+
+    --pk-other-ink: #c5b3fa;
+    --pk-other-bg: rgba(124, 58, 237, .15);
+    --pk-other-line: rgba(167, 139, 250, .36);
+    --pk-other-dot: #a78bfa;
+  }
+}
+
+/* ---- spectrum plot clickable peak cursor & HoverCard enrichments ---- */
+.fig-plot.is-peak-clickable,
+.fig-plot.is-peak-clickable .nsewdrag,
+.fig-plot.is-peak-clickable .drag {
+  cursor: pointer !important;
+}
+.hover-card .hc-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 5px; }
+.hover-card img.hc-svg { display: block; width: 224px; max-width: 100%; max-height: min(180px, max(0px, calc(100vh - 250px))); object-fit: contain; margin: 7px auto 0; border-top: 1px solid var(--line); padding-top: 6px; background: transparent; }
+.hover-card .hc-hint { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); color: var(--faint); font-family: var(--sans); font-size: 11px; text-align: center; }
+
+/* ---- role pills (shared by table Kind cell, HoverCard and PeakModal) ---- */
+.pk-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; }
+.pk-tag {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+  font-family: var(--sans); font-size: 11.5px; font-weight: 500; line-height: 1.45; white-space: nowrap;
+  color: var(--ink-2); background: var(--canvas); border: 1px solid var(--line-strong);
+}
+.pk-tag::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; }
+.pk-tag.pk-role-diagnostic { color: var(--pk-diag-ink); background: var(--pk-diag-bg); border-color: var(--pk-diag-line); font-weight: 600; }
+.pk-tag.pk-role-diagnostic::before { background: var(--pk-diag-dot); opacity: 1; }
+.pk-tag.pk-role-diagnostic.is-backbone { font-weight: 500; border-style: dashed; }
+.pk-tag.pk-role-tail_input { color: var(--pk-tail-ink); background: var(--pk-tail-bg); border-color: var(--pk-tail-line); font-weight: 600; }
+.pk-tag.pk-role-tail_input::before { background: var(--pk-tail-dot); opacity: 1; }
+.pk-tag.pk-role-tail_other { color: var(--pk-other-ink); background: var(--pk-other-bg); border-color: var(--pk-other-line); border-style: dashed; font-weight: 500; }
+.pk-tag.pk-role-tail_other::before { background: var(--pk-other-dot); opacity: .75; }
+.pk-tag.pk-role-fragment { color: var(--accent-ink); background: var(--accent-bg); border-color: var(--accent-line); }
+.pk-tag.pk-role-fragment::before { background: var(--accent); opacity: 1; }
+.pk-tag.pk-role-precursor { color: var(--ink-2); background: var(--canvas); border-color: var(--line-strong); }
+.pk-tag.pk-role-precursor::before { background: var(--muted); opacity: .85; }
+.pk-tag.is-compact { padding: 0 6px; font-size: 10.5px; line-height: 1.4; gap: 4px; }
+.pk-tag.is-compact::before { width: 5px; height: 5px; }
+
+/* ---- clickable table cells: Fragment structure & Kind tags ---- */
+.cell-struct-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  padding: 4px 6px; margin: -2px; background: transparent; border: 1px solid transparent; border-radius: 7px;
+  cursor: zoom-in; line-height: 0;
+}
+.cell-struct-btn:hover { background: var(--panel-soft); border-color: var(--accent-line); box-shadow: var(--shadow-sm); }
+.cell-struct-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cell-struct-btn .cell-svg { display: block; max-height: 86px; max-width: 140px; width: auto; height: auto; border: 0; padding: 0; background: transparent; border-radius: 0; }
+.cell-struct-btn .cell-img { border: 0; }
+.cell-struct-zoom {
+  position: absolute; right: 4px; bottom: 4px; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 5px; color: var(--accent-ink); background: var(--bg);
+  border: 1px solid var(--accent-line); opacity: 0; transform: scale(.9); pointer-events: none;
+  transition: opacity .15s ease, transform .15s var(--ease-out);
+}
+.cell-struct-btn:hover .cell-struct-zoom,
+.cell-struct-btn:focus-visible .cell-struct-zoom { opacity: 1; transform: scale(1); }
+
+.cell-svg-static { display: block; max-height: 90px; max-width: 140px; width: auto; height: auto; border: 0; padding: 0; background: transparent; border-radius: 0; }
+
+.cell-kind-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 5px; margin: -3px -5px;
+  background: transparent; border: 1px solid transparent; border-radius: 8px;
+  font: inherit; text-align: left; cursor: pointer; max-width: 100%;
+}
+.cell-kind-btn:hover { background: var(--hover); border-color: var(--line-strong); }
+.cell-kind-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- PeakModal dialog ---- */
+.dialog-overlay.pm-overlay { z-index: 130; align-items: center; overflow: hidden; padding: 20px; }
+.pm-card {
+  display: flex; flex-direction: column; width: min(720px, 100%); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px);
+  margin: 0 auto; overflow: hidden; color: var(--ink-2); background: var(--bg);
+  border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow-pop);
+  animation: feedback-in .18s ease-out; outline: none;
+}
+.pm-card.no-struct { width: min(620px, 100%); }
+.pm-head { flex: none; display: flex; align-items: flex-start; gap: 12px; padding: 18px 22px 14px; border-bottom: 1px solid var(--line); }
+.pm-head-text { flex: 1; min-width: 0; }
+.pm-kicker { color: var(--muted); font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.pm-title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; margin-top: 5px; }
+.pm-head h2 { margin: 0; color: var(--ink); font-family: var(--mono); font-size: 22px; font-weight: 600; letter-spacing: -.015em; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.pm-formula-pill {
+  display: inline-flex; align-items: baseline; padding: 2px 9px; border-radius: 7px;
+  color: var(--ink); background: var(--panel-soft); border: 1px solid var(--line);
+  font-family: var(--mono); font-size: 13.5px; font-weight: 500;
+}
+.pm-formula sub, .pm-formula sup { font-size: .75em; line-height: 0; }
+.pm-sub { margin-top: 5px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.pm-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  display: flex; flex-direction: column; gap: 16px; padding: 18px 22px 22px;
+}
+
+/* large crisp structure stage */
+.pm-stage {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.pm-stage-canvas {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-height: 170px;
+}
+.pm-struct-svg {
+  display: block; width: min(560px, 100%); max-height: 260px; height: auto; object-fit: contain;
+  border: 0; padding: 0; background: transparent; border-radius: 0;
+}
+.pm-struct-img {
+  display: block; width: min(500px, 100%); max-height: 250px; object-fit: contain;
+  padding: 10px; background: var(--image-bg); border: 1px solid var(--line); border-radius: 8px;
+}
+.pm-stage-msg { color: var(--faint); font-size: 13px; }
+.pm-smiles {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding-top: 10px; border-top: 1px solid var(--line);
+}
+.pm-smiles-label { flex: none; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.pm-smiles code {
+  flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 3px 8px;
+  color: var(--ink-2); background: var(--canvas); border: 1px solid var(--line); border-radius: 6px;
+  font-size: 12px; scrollbar-width: thin;
+}
+.pm-smiles .copy { flex: none; margin-left: 0; }
+
+/* sections */
+.pm-section-head { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--ink); font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.pm-count {
+  padding: 0 7px; border-radius: 999px; font-family: var(--mono); font-size: 11px; font-weight: 500;
+  color: var(--muted); background: var(--canvas); border: 1px solid var(--line);
+}
+
+/* lipid fragment rule annotations */
+.pm-ann-list { display: flex; flex-direction: column; gap: 8px; }
+.pm-ann {
+  padding: 11px 14px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--line-strong);
+  border-radius: 10px;
+}
+.pm-ann.pk-role-diagnostic { border-left-color: var(--pk-diag-dot); }
+.pm-ann.pk-role-tail_input { border-left-color: var(--pk-tail-dot); }
+.pm-ann.pk-role-tail_other { border-left-color: var(--pk-other-dot); background: var(--panel-soft); }
+.pm-ann-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.pm-ann-chain {
+  padding: 1px 7px; border-radius: 6px; font-family: var(--mono); font-size: 11.5px; font-weight: 600;
+  color: var(--ink); background: var(--canvas); border: 1px solid var(--line-strong);
+}
+.pm-ann-type {
+  padding: 1px 7px; border-radius: 6px; font-family: var(--mono); font-size: 11px;
+  color: var(--muted); background: var(--canvas); border: 1px solid var(--line);
+}
+.pm-ann-name { margin-top: 6px; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.35; }
+.pm-ann-sub { margin-left: 6px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.pm-ann-meta {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-top: 5px;
+  color: var(--muted); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.pm-ann-meta strong { color: var(--ink-2); font-weight: 500; }
+
+/* peak measurements grid */
+.pm-meta-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; margin: 0;
+  padding: 13px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.pm-meta-grid > div { min-width: 0; }
+.pm-meta-grid dt { color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.35; }
+.pm-meta-grid dd { margin: 2px 0 0; color: var(--ink); font-family: var(--mono); font-size: 13.5px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.pm-no-struct-note { margin: 0; color: var(--faint); font-size: 12px; }
+
+@media (max-width: 560px) {
+  .dialog-overlay.pm-overlay { align-items: stretch; padding: 0; }
+  .pm-card, .pm-card.no-struct { width: 100%; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; border-radius: 0; border: 0; }
+  .pm-head, .pm-body { padding-left: 16px; padding-right: 16px; }
+  .pm-stage-canvas { min-height: 150px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pm-card, .cell-struct-zoom { animation: none; transition: none; }
+}

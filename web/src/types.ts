@@ -49,12 +49,35 @@ export type Group = { id: string; title: string };
 export type Spec = { groups: Group[]; subgroups: Group[]; pipelines: Pipeline[]; modules: Module[]; version?: string; hosted?: boolean };
 
 /** 后端结果：按输出块 id 填数据（形状见 mzdesk/api/common.py）。 */
-/** Table cell: plain text, an image, or an object with text / badge, optional link (url, or href), optional structure
- *  preview on hover (hover_svg: an SVG string), optional help. */
+/** Table cell: plain text, a structure image/SVG (optionally clickable for PeakModal), structured kind tags, a Fragment View button,
+ *  or an object with text / badge, optional link (url, or href), optional structure preview on hover (hover_svg: an SVG string), optional help. */
+export type PeakRole = "precursor" | "diagnostic" | "tail_input" | "tail_other" | "fragment" | "";
+export type PeakAnnotation = {
+  role: "diagnostic" | "tail_input" | "tail_other";
+  label: string;
+  name: string;
+  chain?: string;
+  is_input_chain?: boolean;
+  generic_backbone?: boolean;
+  ion_type?: string;
+  formula?: string;
+  theo_mz: number;
+  err_ppm: number;
+};
+export type KindTag = {
+  role: "diagnostic" | "tail_input" | "tail_other" | "fragment" | "precursor";
+  label: string;
+  detail?: string;
+  generic_backbone?: boolean;
+};
+export type StructureCell = { img?: string; svg?: string; smiles?: string; modal?: PeakCard };
+export type KindTagsCell = { kind_tags: KindTag[]; text: string; modal?: PeakCard; help?: Help };
 export type Cell = string | number | null
-  | { img: string }
+  | ({ img: string } & Partial<StructureCell>)
+  | ({ svg: string } & Partial<StructureCell>)
+  | KindTagsCell
   | { fragment: FragmentTarget; help?: Help }
-  | { text?: string; badge?: string; tone?: string; url?: string; href?: string; hover_svg?: string; help?: Help };
+  | { text?: string; badge?: string; tone?: string; url?: string; href?: string; hover_svg?: string; help?: Help; modal?: PeakCard };
 /** Table row: a list of cells, or {cells, help} when the row has its own "?" (spec row_help=true).
  *  `reference` (Reference Spectra): the library record of the row; a click on the row shows it in the Selected spectrum block (components/ReferenceSpectrum.tsx). */
 export type Row = Cell[] | { cells: Cell[]; help?: Help; reference?: ReferenceTarget };
@@ -65,8 +88,13 @@ export type StatusChip = { label: string; level: string; value?: string; help?: 
 export type RxStep = { from: string; reagent?: string; to: string; count?: number };
 export type RxOption = { label: string; steps: RxStep[]; formula?: string; mass?: string | number; heavy?: string | number; help?: Help; svg?: string; product_svg?: string };
 export type RowGroup = { title: string; meta?: string; url?: string; help?: Help; rows: Row[] };
-/** color / ink / label: a peak drawn in its fragment's colour with its own two-line label (m/z, Δ ppm) in the fragment view (Figure.tsx); ink = the darker hue for text on a white page. */
-export type PeakCard = { mz: number; rel: number; on: boolean; kind: string; rows: [string, string][]; img?: string; color?: string; ink?: string; label?: string };
+/** color / ink / label: a peak drawn in its fragment's colour with its own label in the spectrum (Figure.tsx); ink = the darker hue for text on a white page. */
+export type PeakCard = {
+  mz: number; rel: number; on: boolean; kind: string; rows: [string, string][];
+  img?: string; svg?: string; smiles?: string;
+  role?: PeakRole; annotations?: PeakAnnotation[];
+  color?: string; ink?: string; label?: string; force_label?: boolean; clickable?: boolean;
+};
 /** Fragment view (mzdesk/ms2/fragment_view.py): a "View" cell names one structure; the table's `fragments` is the spectrum they share. */
 export type FragmentTarget = { smiles: string; adduct: string; name?: string };
 export type FragmentQuery = { peaks: [number, number][]; precursor_mz: number; tol_da: number };
@@ -78,7 +106,7 @@ export type FragmentView = {
   name: string; smiles: string; formula: string; adduct: string; ion_formula: string; precursor_mz: number; theo_mz: number; positive: boolean;
   peaks: number; explained: number; explained_fraction: number; coverage: { atoms: number; heavy: number; fraction: number };
   overview: string; fragments: FragmentItem[];
-  figure: { plotly: { data: any[]; layout: any }; peaks: PeakCard[] }; notes: string[];
+  figure: { plotly: { data: any[]; layout: any }; peaks: PeakCard[]; only_colored_labels?: boolean }; notes: string[];
   settings: { tol_da: number; tol_ppm: number; tree_depth: number; engine: string }; seconds: number;
 };
 /** Reference Spectra (mzdesk/api/reference.py): a row names one library record; the Selected spectrum block's `query` is what every row shares
@@ -104,7 +132,7 @@ export type FormatSet = { label: string; formats: Record<string, string> };
 export type BlockData = {
   rows?: Row[]; values?: Record<string, CardValue>; text?: string; formats?: Record<string, string>; items?: string[];
   files?: { name: string; content: string; mime?: string }[];
-  plotly?: { data: any[]; layout: any }; peaks?: PeakCard[]; svg?: string; img?: string; mol3d?: string;
+  plotly?: { data: any[]; layout: any }; peaks?: PeakCard[]; only_colored_labels?: boolean; svg?: string; img?: string; mol3d?: string;
   help?: Help; count?: number | string;                       // any block: runtime "?" text; table / grouptable: count pill next to the title
   fragments?: FragmentQuery;                                   // table: the spectrum behind its "View" (fragment) cells
   note?: string;                                               // table / grouptable: one muted line under the block title (may use the inline markup of help text)

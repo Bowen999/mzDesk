@@ -1266,5 +1266,21 @@
   "Propranolol": "普萘洛尔",
   "Quinine": "奎宁",
   "Sulfamethoxazole": "磺胺甲恶唑",
-  "Testosterone": "睾酮"
+  "Testosterone": "睾酮",
+  "Class tail (other)": "同类尾链（其他）",
+  "Click to enlarge": "点击放大",
+  "Diagnostic": "诊断离子",
+  "Diagnostic · Backbone": "诊断离子 · 骨架",
+  "Diagnostic ions": "诊断离子",
+  "Enlarge fragment structure": "放大碎片结构",
+  "Input tail": "输入尾链",
+  "Input tail fragments": "输入尾链碎片",
+  "Lipid fragment rules": "脂质碎片规则",
+  "No 2D structure for this peak.": "该峰无二维结构。",
+  "Other class tails": "其他同类尾链",
+  "Peak details": "峰详情",
+  "Peak measurements": "峰测量值",
+  "Rel. intensity": "相对强度",
+  "Show peak details": "显示峰详情",
+  "Theor. m/z": "理论 m/z"
 }

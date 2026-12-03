@@ -2,6 +2,24 @@ import type { PeakCard } from "../types";
 
 type Axis = { _offset: number; _length: number; l2p: (value: number) => number };
 export type PeakHit = { index: number; x: number; y0: number; y1: number; tipVisible: boolean };
+export type PointerDown = { x: number; y: number; button: number };
+
+/** Maximum pointer travel (px) between mousedown and click to count as a peak click rather than a Plotly drag-zoom. */
+export const PEAK_CLICK_MOVE_PX = 4;
+
+/** Whether clicking this peak should open the enlarged PeakModal. */
+export function isPeakClickable(p: PeakCard | null | undefined): boolean {
+  if (!p) return false;
+  if (typeof p.clickable === "boolean") return p.clickable;
+  return Boolean(p.svg || p.img || p.smiles || (p.annotations && p.annotations.length > 0));
+}
+
+/** Distinguish a genuine primary single-click from a Plotly drag-zoom or double-click zoom reset. */
+export function isPeakClick(down: PointerDown | null, up: { x: number; y: number; detail?: number }, maxMove = PEAK_CLICK_MOVE_PX): boolean {
+  if (!down || down.button !== 0) return false;
+  if (up.detail !== undefined && up.detail > 1) return false;
+  return Math.hypot(up.x - down.x, up.y - down.y) <= maxMove;
+}
 
 /** The common stick traces share a baseline; MetFrag starts slightly below zero. */
 export function stickBaseline(traces: any[]): number {

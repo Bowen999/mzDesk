@@ -1266,5 +1266,21 @@
   "Propranolol": "Propranolol",
   "Quinine": "Quinine",
   "Sulfamethoxazole": "Sulfaméthoxazole",
-  "Testosterone": "Testostérone"
+  "Testosterone": "Testostérone",
+  "Class tail (other)": "Chaîne de classe (autre)",
+  "Click to enlarge": "Cliquer pour agrandir",
+  "Diagnostic": "Diagnostique",
+  "Diagnostic · Backbone": "Diagnostique · Squelette",
+  "Diagnostic ions": "Ions diagnostiques",
+  "Enlarge fragment structure": "Agrandir la structure du fragment",
+  "Input tail": "Chaîne d’entrée",
+  "Input tail fragments": "Fragments de chaîne d’entrée",
+  "Lipid fragment rules": "Règles de fragmentation lipidique",
+  "No 2D structure for this peak.": "Aucune structure 2D pour ce pic.",
+  "Other class tails": "Autres chaînes de la classe",
+  "Peak details": "Détails du pic",
+  "Peak measurements": "Mesures du pic",
+  "Rel. intensity": "Intensité rel.",
+  "Show peak details": "Afficher les détails du pic",
+  "Theor. m/z": "m/z théor."
 }

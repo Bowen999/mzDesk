@@ -137,26 +137,48 @@ def formula_str(counts):
 # --------------------------------------------------------------------------
 # Structure rendering
 # --------------------------------------------------------------------------
-def render_frag_png(smi, size=(240, 170)):
-    """Best-effort 2D depiction of a (possibly artifact-laden) MetFrag fragment SMILES -> base64 PNG str."""
+def _parse_frag_mol(smi):
+    """Best-effort RDKit parse of a (possibly artifact-laden) MetFrag fragment SMILES."""
     if not smi:
-        return ""
+        return None
     m = Chem.MolFromSmiles(smi)
     if m is None:
         m = Chem.MolFromSmiles(smi, sanitize=False)
         if m is None:
-            return ""
+            return None
         try:
             m.UpdatePropertyCache(strict=False)
             Chem.SanitizeMol(m, sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL ^
                              Chem.SanitizeFlags.SANITIZE_PROPERTIES ^ Chem.SanitizeFlags.SANITIZE_KEKULIZE)
         except Exception:
             pass
+    return m
+
+
+def render_frag_png(smi, size=(240, 170)):
+    """Best-effort 2D depiction of a (possibly artifact-laden) MetFrag fragment SMILES -> base64 PNG str."""
+    m = _parse_frag_mol(smi)
+    if m is None:
+        return ""
     try:
         d = depict.style(rdMolDraw2D.MolDraw2DCairo(*size))
         rdMolDraw2D.PrepareAndDrawMolecule(d, m)
         d.FinishDrawing()
         return base64.b64encode(d.GetDrawingText()).decode()
+    except Exception:
+        return ""
+
+
+def render_frag_svg(smi, size=(360, 240)):
+    """Best-effort 2D SVG depiction of a fragment SMILES (transparent, styled for light & dark themes via <ThemedSvg>)."""
+    m = _parse_frag_mol(smi)
+    if m is None:
+        return ""
+    try:
+        d = depict.svg_drawer(*size)
+        rdMolDraw2D.PrepareAndDrawMolecule(d, m)
+        d.FinishDrawing()
+        return d.GetDrawingText()
     except Exception:
         return ""
 
@@ -417,19 +439,21 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
     tol_prec = tol_abs + theo_mz * tol_ppm / 1e6        # MetFrag's peak window (absolute + relative)
     keys = sorted(formulas)
     precursor_png = None
+    precursor_svg = None
     annotation = []
     for done, (mz, inten) in enumerate(peaks, 1):
         if done % 25 == 0:
             tick(0.60 + 0.20 * done / len(peaks), "Drawing fragment structures")
         row = {"mz": mz, "intensity": inten, "rel": inten / max_inten * 100.0,
                "annotated": False, "kind": "", "ion_formula": "", "metfrag_ion": "",
-               "calc_mz": None, "ppm": None, "nl": None, "smiles": "", "b64": ""}
+               "calc_mz": None, "ppm": None, "nl": None, "smiles": "", "b64": "", "svg": ""}
         if abs(mz - theo_mz) <= tol_prec:
             if precursor_png is None:
                 precursor_png = render_frag_png(neutral_smiles)
+                precursor_svg = render_frag_svg(neutral_smiles)
             row.update(annotated=True, kind="precursor", ion_formula=ion_formula,
                        calc_mz=theo_mz, ppm=(mz - theo_mz) / theo_mz * 1e6, nl=0.0,
-                       smiles=neutral_smiles, b64=precursor_png)
+                       smiles=neutral_smiles, b64=precursor_png, svg=precursor_svg)
         else:
             key = _nearest_key(keys, mz)
             if key is not None:
@@ -441,7 +465,7 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
                            ion_formula=formula_str(counts) if counts else ion,
                            calc_mz=calc, ppm=((mz - calc) / calc * 1e6) if calc else None,
                            nl=precursor_mz - mz, smiles=frag_smiles,
-                           b64=render_frag_png(frag_smiles))
+                           b64=render_frag_png(frag_smiles), svg=render_frag_svg(frag_smiles))
         annotation.append(row)
     return {
         "mol_formula": mol_formula, "mono_mass": mono_mass, "ion_formula": ion_formula,

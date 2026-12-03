@@ -161,7 +161,7 @@ function Result({ view, extra }: { view: FragmentView; extra?: string }) {
           <ThemedSvg svg={view.overview} keep={colors} className="fv-overview-img" alt={t("Structure with every explained fragment in its colour")} />
           <figcaption>{t("One colour per fragment; where fragments overlap, the colours share the atoms.")}</figcaption>
         </figure>}
-        <div className="fv-spectrum"><FigureView data={view.figure} /></div>
+        <div className="fv-spectrum"><FigureView data={{ ...view.figure, only_colored_labels: view.figure.only_colored_labels ?? true }} disablePeakModal /></div>
       </div>
       {view.fragments.length > 0 && <div className="fv-frags">{view.fragments.map(f => <FragmentCard f={f} colors={colors} key={f.mz} />)}</div>}
       <ul className="fv-notes">{lines.map((n, i) => <li key={i}>{n}</li>)}</ul>

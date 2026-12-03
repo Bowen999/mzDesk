@@ -9,7 +9,7 @@ import { createServer } from "vite";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const cache = mkdtempSync(join(tmpdir(), "mzdesk-peak-hover-test-"));
 const server = await createServer({ configFile: false, root, cacheDir: cache, server: { middlewareMode: true, hmr: false }, appType: "custom" });
-const { hitPeak, hoverCardPosition, stickBaseline } = await server.ssrLoadModule("/src/components/peakHover.ts");
+const { hitPeak, hoverCardPosition, isPeakClick, isPeakClickable, PEAK_CLICK_MOVE_PX, stickBaseline } = await server.ssrLoadModule("/src/components/peakHover.ts");
 after(async () => { await server.close(); rmSync(cache, { recursive: true, force: true }); });
 
 const peak = (mz, rel) => ({ mz, rel, on: true, kind: "Peak", rows: [] });
@@ -60,4 +60,26 @@ test("the measured tooltip flips and stays within the viewport", () => {
   assert.deepEqual(hoverCardPosition(100, 100, 250, 160, 800, 600), { left: 116, top: 20 });
   assert.deepEqual(hoverCardPosition(790, 590, 250, 160, 800, 600), { left: 524, top: 434 });
   assert.deepEqual(hoverCardPosition(150, 10, 288, 300, 300, 320), { left: 6, top: 6 });
+});
+
+test("isPeakClick accepts a small primary single-click and rejects drags, double-clicks and non-primary buttons", () => {
+  assert.equal(PEAK_CLICK_MOVE_PX, 4);
+  const down = { x: 100, y: 200, button: 0 };
+  assert.equal(isPeakClick(down, { x: 100, y: 200, detail: 1 }), true);
+  assert.equal(isPeakClick(down, { x: 103, y: 202, detail: 1 }), true);       // hypot(3,2) = 3.6 <= 4
+  assert.equal(isPeakClick(down, { x: 105, y: 200, detail: 1 }), false);      // drag-zoom
+  assert.equal(isPeakClick(down, { x: 100, y: 200, detail: 2 }), false);      // double-click zoom reset
+  assert.equal(isPeakClick({ x: 100, y: 200, button: 2 }, { x: 100, y: 200, detail: 1 }), false);
+  assert.equal(isPeakClick(null, { x: 100, y: 200, detail: 1 }), false);
+});
+
+test("isPeakClickable respects explicit clickable flag and falls back to structure/annotation presence without making plain clean-spectrum peaks clickable", () => {
+  assert.equal(isPeakClickable(null), false);
+  assert.equal(isPeakClickable(peak(100, 80)), false);                        // plain ms2_clean peak (on=true only)
+  assert.equal(isPeakClickable({ ...peak(100, 80), clickable: true }), true);
+  assert.equal(isPeakClickable({ ...peak(100, 80), img: "data:image/png;base64,AA", clickable: false }), false);
+  assert.equal(isPeakClickable({ ...peak(100, 80), svg: "<svg/>" }), true);
+  assert.equal(isPeakClickable({ ...peak(100, 80), smiles: "CCO" }), true);
+  assert.equal(isPeakClickable({ ...peak(100, 80), annotations: [{ role: "diagnostic", label: "PC", name: "PC head", theo_mz: 184.0733, err_ppm: 0.1 }] }), true);
+  assert.equal(isPeakClickable({ ...peak(100, 80), annotations: [] }), false);
 });

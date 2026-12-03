@@ -273,7 +273,7 @@ details.tl-details > summary:focus-visible { outline: 2px solid var(--accent); o
 .page-button, .fv-open, .workflow-tabs button, .gm-site, .copy, .feedback-add, input::file-selector-button,
 .rail-btn, .rail-item, .theme-switch button, .lang-btn, .feedback-btn, .sidebar .lock-btn, .menu-btn,
 .hp-btn, .fv-close, .feedback-close, .feedback-shot-x, .mol3d-reset, .cand-toggle, .gt-link,
-.link-btn, .cell-expand, .cell-depict,
+.link-btn, .cell-expand, .cell-depict, .cell-struct-btn, .cell-kind-btn,
 .nav-link, .nav-sub-title, .internet-switch, .lang-menu button,
 .gm-row, .gt-head, .gt-toggle, .report-row,
 details.form-section > summary, .gnps-advanced > summary, details.tl-details > summary, .tl-node,
@@ -339,7 +339,9 @@ input:not(:disabled)::file-selector-button:active {
 }
 .link-btn:active:not(:disabled):not([aria-disabled="true"]),
 .cell-expand:active:not(:disabled):not([aria-disabled="true"]),
-.cell-depict:active:not(:disabled):not([aria-disabled="true"]) {
+.cell-depict:active:not(:disabled):not([aria-disabled="true"]),
+.cell-struct-btn:active:not(:disabled):not([aria-disabled="true"]),
+.cell-kind-btn:active:not(:disabled):not([aria-disabled="true"]) {
   transform: translateY(1px) scale(.97); opacity: .8;
   transition-duration: 60ms; transition-timing-function: ease-out;
 }
@@ -415,7 +417,7 @@ details.tl-details > summary:active .tl-node { transform: scale(.94); transition
   .page-button, .fv-open, .workflow-tabs button, .gm-site, .copy, .feedback-add, input::file-selector-button,
   .rail-btn, .rail-item, .theme-switch button, .lang-btn, .feedback-btn, .sidebar .lock-btn, .menu-btn,
   .hp-btn, .fv-close, .feedback-close, .feedback-shot-x, .mol3d-reset, .cand-toggle, .gt-link,
-  .link-btn, .cell-expand, .cell-depict,
+  .link-btn, .cell-expand, .cell-depict, .cell-struct-btn, .cell-kind-btn,
   .nav-link, .nav-sub-title, .internet-switch, .lang-menu button,
   .gm-row, .gt-head, .gt-toggle, .report-row,
   details.form-section > summary, .gnps-advanced > summary, details.tl-details > summary, .tl-node,
@@ -427,7 +429,7 @@ details.tl-details > summary:active .tl-node { transform: scale(.94); transition
   .page-button:active, .fv-open:active, .workflow-tabs button:active, .gm-site:active, .copy:active, .feedback-add:active, input::file-selector-button:active,
   .rail-btn:active, .rail-item:active, .theme-switch button:active, .lang-btn:active, .feedback-btn:active, .sidebar .lock-btn:active, .menu-btn:active,
   .hp-btn:active, .fv-close:active, .feedback-close:active, .feedback-shot-x:active, .mol3d-reset:active, .cand-toggle:active, .gt-link:active,
-  .link-btn:active, .cell-expand:active, .cell-depict:active,
+  .link-btn:active, .cell-expand:active, .cell-depict:active, .cell-struct-btn:active, .cell-kind-btn:active,
   .nav-link:active, .nav-sub-title:active, .internet-switch:active, .lang-menu button:active,
   .gm-row:active, .gt-head:active .gt-toggle,
   details.form-section > summary:active, .gnps-advanced > summary:active, details.tl-details > summary:active .tl-node,

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { BASE } from "../api";
 import { useT } from "../i18n";
 import type { AnnotationResult } from "../types";
-import { ThemedSvg } from "./Figure";
+import { ThemedSvg } from "./ThemedSvg";
 import { useHelpPopover } from "./Help";
 
 /**

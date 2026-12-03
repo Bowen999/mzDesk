@@ -138,6 +138,62 @@ def pick_adduct(smiles, positive, precursor_mz):
                      f"({default} is {theo:.4f}); {default} was used. Choose the adduct, or check the precursor m/z and the lipid.")
 
 
+def pick_adduct_no_structure(lipid, positive, precursor_mz):
+    """Auto adduct using exact lipid theoretical precursor m/z when no 2D structure template exists."""
+    from mzdesk.lipid import fragment_rules as fr
+    from mzdesk.ms2 import metfrag_engine as mf
+
+    base = (lipid.get("class_nucleus") or "").strip() if lipid else ""
+    default = "[M+H]+" if positive else ("[M+HCOO]-" if base in ("PC", "SM") and precursor_mz is None else "[M-H]-")
+    if precursor_mz is None:
+        return default, None
+    tol = max(PRECURSOR_TOL_DA, precursor_mz * PRECURSOR_TOL_PPM * 1e-6)
+    best = None
+    for name, add in mf.ADDUCTS.items():
+        if add["positive"] != positive or name == "[M]+":
+            continue
+        theo = fr.theoretical_precursor_mz(lipid, name)
+        if theo is None:
+            return default, None
+        diff = abs(theo - precursor_mz)
+        if best is None or diff < best[1]:
+            best = (name, diff)
+    if best and best[1] <= tol:
+        return best[0], None
+    theo = fr.theoretical_precursor_mz(lipid, default)
+    if theo is None:
+        return default, None
+    return default, (f"Precursor m/z {precursor_mz:.4f} fits none of the {'positive' if positive else 'negative'} adducts of this lipid "
+                     f"({default} is {theo:.4f}); {default} was used. Choose the adduct, or check the precursor m/z and the lipid.")
+
+
+def _resolve_adduct(q, smiles):
+    """Resolve user-chosen or Auto adduct; in negative mode for zwitterionic PC/SM with no precursor m/z, prefer formate/acetate/chloride."""
+    if q.adduct:
+        return q.adduct, None
+    base = (q.lipid.get("class_nucleus") or "").strip() if q.lipid else ""
+    if q.precursor_mz is None and not q.positive and base in ("PC", "SM", "Cer"):
+        from mzdesk.lipid import fragment_rules as fr
+        from mzdesk.ms2 import metfrag_engine as mf
+
+        cands = ("[M+HCOO]-", "[M+CH3COO]-", "[M+Cl]-") if base in ("PC", "SM") else ("[M-H]-", "[M+HCOO]-", "[M+CH3COO]-", "[M+Cl]-")
+        for cand in cands:
+            if smiles:
+                info = mf.precursor_info(smiles, cand)
+                theo = None if info.get("error") else info["theo_mz"]
+            else:
+                theo = fr.theoretical_precursor_mz(q.lipid, cand)
+            if theo is None:
+                continue
+            tol = max(PRECURSOR_TOL_DA, theo * PRECURSOR_TOL_PPM * 1e-6)
+            if any(abs(mz - theo) <= tol for mz, _ in q.peaks):
+                return cand, None
+        return ("[M+HCOO]-" if base in ("PC", "SM") else "[M-H]-"), None
+    if smiles:
+        return pick_adduct(smiles, q.positive, q.precursor_mz)
+    return pick_adduct_no_structure(q.lipid, q.positive, q.precursor_mz)
+
+
 # ---------------------------------------------------------------- step 1: Lipid name
 def step_names(q):
     from mzdesk.api.runners import lipid as lipid_page
@@ -187,28 +243,432 @@ def structure_block(got):
 
 
 # ---------------------------------------------------------------- step 3: Fragment explanation
-def step_fragments(q, smiles):
+_LIPID_Y_TOP = 128.0      # extra headroom for 2-line Diagnostic/Tail labels and the top colour legend
+_MAX_FORCED_OTHER_TAILS = 10
+
+
+def _short_list(items, limit=4):
+    if len(items) <= limit:
+        return ", ".join(items)
+    return f"{', '.join(items[:limit])} (+{len(items) - limit})"
+
+
+def _lipid_spectrum_figure(rows, cards, theo_mz, adduct, *, rule_only=False, height=None):
+    """Stick spectrum for lipid_fragments: coloured traces + legend when Diagnostic/Tail rules match, else standard 2-trace MetFrag figure."""
+    import plotly.graph_objects as go
+
+    from mzdesk.ms2 import metfrag_engine as mf
+    from mzdesk.shared import colors as theme
+    from mzdesk.shared import ms2_plot
+
+    height = height or ms2_plot.HEIGHT
+    fig = go.Figure()
+    if not rows:
+        return fig
+    xs = [r["mz"] for r in rows]
+    ys = [r["rel"] for r in rows]
+    x_range = ms2_plot.mz_range(xs + ([theo_mz] if theo_mz else []))
+    width = ms2_plot.stick_px(xs, x_range)
+
+    has_lipid_roles = any(c.get("role") in ("diagnostic", "tail_input", "tail_other") for c in cards)
+    y_top = _LIPID_Y_TOP if has_lipid_roles else mf.Y_TOP
+
+    if has_lipid_roles:
+        metfrag_label = "Precursor" if rule_only else "MetFrag fragment"
+        groups = [
+            ("Unexplained", ms2_plot.LIGHT, [r for r, c in zip(rows, cards) if c.get("role", "") == ""]),
+            (metfrag_label, ms2_plot.DARK, [r for r, c in zip(rows, cards) if c.get("role") in ("fragment", "precursor")]),
+            ("Other class tail", theme.LIPID_TAIL_OTHER, [r for r, c in zip(rows, cards) if c.get("role") == "tail_other"]),
+            ("Input tail", theme.LIPID_TAIL_INPUT, [r for r, c in zip(rows, cards) if c.get("role") == "tail_input"]),
+            ("Diagnostic", theme.LIPID_DIAGNOSTIC, [r for r, c in zip(rows, cards) if c.get("role") == "diagnostic"]),
+        ]
+        for name, color, grp in groups:
+            if grp:
+                tr = ms2_plot.stick_trace([r["mz"] for r in grp], [r["rel"] for r in grp], color, name, y0=-mf.Y_FLOOR, width=width)
+                tr.showlegend = True
+                fig.add_trace(tr)
+    else:
+        for name, color, grp in (("unannotated", ms2_plot.LIGHT, [r for r, c in zip(rows, cards) if not c.get("on")]),
+                                 ("annotated", ms2_plot.DARK, [r for r, c in zip(rows, cards) if c.get("on")])):
+            if grp:
+                fig.add_trace(ms2_plot.stick_trace([r["mz"] for r in grp], [r["rel"] for r in grp], color, name, y0=-mf.Y_FLOOR, width=width))
+
+    fig.add_trace(ms2_plot.hover_markers(xs, ys))
+
+    shapes, annotations = [], []
+    if theo_mz and x_range[0] <= theo_mz <= x_range[1]:
+        prec_rel = max((r["rel"] for r in rows if r["kind"] == "precursor"), default=None)
+        y_start = -mf.Y_FLOOR if prec_rel is None else prec_rel + 10.0
+        if y_top - y_start >= 0.1 * y_top:
+            shapes.append(ms2_plot.precursor_line(theo_mz, y_start, y_top))
+        annotations.append(ms2_plot.precursor_label(
+            theo_mz, f"precursor {adduct} {theo_mz:.4f}".replace("  ", " "), x_range))
+
+    layout = ms2_plot.base_layout(
+        height, x_range=x_range, y_range=[-mf.Y_FLOOR, y_top], y_title="Relative intensity (%)",
+        margin=dict(l=62, r=22, t=66, b=50) if has_lipid_roles else None,
+        shapes=shapes, annotations=annotations, yaxis=ms2_plot.percent_ticks(),
+    )
+    if has_lipid_roles:
+        layout["showlegend"] = True
+        layout["legend"] = dict(
+            orientation="h", yanchor="bottom", y=1.09, xanchor="left", x=0.0,
+            font=dict(size=11, color=theme.MUTED), bgcolor="rgba(0,0,0,0)",
+            traceorder="reversed", itemsizing="constant",
+        )
+    fig.update_layout(**layout)
+    return fig
+
+
+def _peak_kind_cell(a, anns, card):
+    """Peaks table col 2 ('Kind'): plain string when no lipid rules matched, else structured KindTagsCell with PeakModal."""
+    from mzdesk.api.common import signed
     from mzdesk.api.runners import ms2
 
-    adduct, adduct_note = (q.adduct, None) if q.adduct else pick_adduct(smiles, q.positive, q.precursor_mz)
-    form = {"structure": {"mode": "SMILES / InChI", "value": smiles},
-            "precursor": {"precursor_mz": q.precursor_mz, "ion_mode": "Positive" if q.positive else "Negative", "adduct": adduct},
-            "ms2": q.ms2, "tree_depth": q.depth, "tol_abs": q.tol_abs, "tol_ppm": q.tol_ppm}
-    out = ms2.run_fragments(form)
-    o = out["outputs"]
-    blocks = [_module_block("ms2_fragments", "summary", o["summary"], title="Fragment explanation"),
-              _module_block("ms2_fragments", "spectrum", o["spectrum"]),
-              _module_block("ms2_fragments", "peaks", o["peaks"], title="Peaks")]
-    values = o["summary"]["values"]
-    note = f"{values['Explained peaks']} peaks explained ({values['Explained intensity']} % of the intensity) as {adduct}, tree depth {q.depth}."
+    if not anns:
+        return ms2._KIND[a["kind"]]
+
+    tags = []
+    seen = set()
+    primary_role = anns[0]["role"]
+    role_counts = {"diagnostic": 0, "tail_input": 0, "tail_other": 0}
+    role_limits = {"diagnostic": 3, "tail_input": 3, "tail_other": 2}
+
+    for ann in anns:
+        r = ann["role"]
+        dedupe_key = (r, ann.get("chain") or ann["label"])
+        if dedupe_key in seen:
+            continue
+        if role_counts[r] >= role_limits[r]:
+            continue
+        if r == "tail_other" and primary_role != "tail_other" and len(tags) >= 3:
+            continue
+        seen.add(dedupe_key)
+        role_counts[r] += 1
+        err = f"{signed(ann['err_ppm'], 1)} ppm"
+        if r == "diagnostic":
+            if ann.get("generic_backbone"):
+                tags.append({
+                    "role": "diagnostic", "label": f"Diagnostic: {ann['label']}", "generic_backbone": True,
+                    "detail": f"{ann['name']} · Phospholipid backbone · Theor. {ann['theo_mz']:.4f} ({err})",
+                })
+            else:
+                tags.append({
+                    "role": "diagnostic", "label": f"Diagnostic: {ann['label']}",
+                    "detail": f"{ann['name']} · Theor. {ann['theo_mz']:.4f} ({err})",
+                })
+        elif r == "tail_input":
+            ch = ann.get("chain") or ann["label"]
+            tags.append({
+                "role": "tail_input", "label": f"Tail {ch}",
+                "detail": f"{ann['name']} · Input chain · Theor. {ann['theo_mz']:.4f} ({err})",
+            })
+        else:
+            tags.append({
+                "role": "tail_other", "label": f"Tail {ann['label']}",
+                "detail": f"{ann['name']} · Other possible class chain · Theor. {ann['theo_mz']:.4f} ({err})",
+            })
+
+    if a["annotated"] and a["kind"] == "fragment":
+        detail = f"MetFrag fragment · {a['ion_formula']}" if a["ion_formula"] else "MetFrag fragment"
+        tags.append({"role": "fragment", "label": "MetFrag", "detail": detail})
+
+    return {"kind_tags": tags, "text": " · ".join(t["label"] for t in tags), "modal": dict(card)}
+
+
+def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
+    """Merge MetFrag rows with LipidMatch rule annotations -> (cards, table_rows, stats)."""
+    from mzdesk.api.common import fmt, signed
+    from mzdesk.api.runners import ms2
+    from mzdesk.shared import colors as theme
+
+    # Pick top N tail_other-primary peaks by intensity so force_label avoids clutter on dense spectra
+    other_primary = [
+        (i, a["rel"]) for i, (a, anns) in enumerate(zip(rows, rule_anns))
+        if a["kind"] != "precursor" and anns and anns[0]["role"] == "tail_other"
+    ]
+    other_primary.sort(key=lambda x: x[1], reverse=True)
+    top_other_idx = {i for i, _ in other_primary[:_MAX_FORCED_OTHER_TAILS]}
+
+    cards = []
+    table_rows = []
+    explained_rows = []
+    diag_head_labels = []
+    diag_backbone_labels = []
+    input_tail_chains = []
+    other_tail_chains = []
+    other_tail_only_chains = []
+    n_diag_peaks = 0
+    n_input_tail_peaks = 0
+    n_other_tail_peaks = 0
+    other_tail_only_count = 0
+
+    for i, (a, anns) in enumerate(zip(rows, rule_anns)):
+        metfrag_explained = bool(a["annotated"])
+        has_diag = any(x["role"] == "diagnostic" for x in anns)
+        has_tail_input = any(x["role"] == "tail_input" for x in anns)
+        has_tail_other = any(x["role"] == "tail_other" for x in anns)
+        explained = metfrag_explained or has_diag or has_tail_input
+        other_tail_only = has_tail_other and not explained
+
+        if explained:
+            explained_rows.append(a)
+        if has_diag:
+            n_diag_peaks += 1
+            for x in anns:
+                if x["role"] == "diagnostic":
+                    bucket = diag_backbone_labels if x.get("generic_backbone") else diag_head_labels
+                    if x["label"] not in bucket:
+                        bucket.append(x["label"])
+        if has_tail_input:
+            n_input_tail_peaks += 1
+            for x in anns:
+                ch = x.get("chain") or x["label"]
+                if x["role"] == "tail_input" and ch not in input_tail_chains:
+                    input_tail_chains.append(ch)
+        if has_tail_other:
+            n_other_tail_peaks += 1
+            for x in anns:
+                ch = x.get("chain") or x["label"]
+                if x["role"] == "tail_other" and ch not in other_tail_chains:
+                    other_tail_chains.append(ch)
+        if other_tail_only:
+            other_tail_only_count += 1
+            for x in anns:
+                ch = x.get("chain") or x["label"]
+                if x["role"] == "tail_other" and ch not in other_tail_only_chains:
+                    other_tail_only_chains.append(ch)
+
+        if a["kind"] == "precursor":
+            role = "precursor"
+        elif anns:
+            role = anns[0]["role"]
+        elif metfrag_explained:
+            role = "fragment"
+        else:
+            role = ""
+
+        # Keep MetFrag formula/mass/structure when MetFrag explained it; fill from primary rule when rule-only
+        if metfrag_explained:
+            ion_formula = a["ion_formula"] or (anns[0].get("formula", "") if anns else "")
+            calc_mz = a["calc_mz"]
+            ppm = a["ppm"]
+            nl = a["nl"]
+        elif anns:
+            ion_formula = anns[0].get("formula", "")
+            calc_mz = anns[0]["theo_mz"]
+            ppm = anns[0]["err_ppm"]
+            nl = (prec_for_nl - a["mz"]) if prec_for_nl is not None else None
+        else:
+            ion_formula, calc_mz, ppm, nl = "", None, None, None
+
+        card_rows = []
+        if ion_formula:
+            card_rows.append(["Ion formula", ion_formula])
+        if calc_mz is not None:
+            card_rows.append(["Theor. m/z", fmt(calc_mz, 4)])
+        if ppm is not None:
+            card_rows.append(["Mass error", f"{signed(ppm, 1)} ppm"])
+        if role != "precursor" and nl is not None:
+            card_rows.append(["Neutral loss", fmt(nl, 4)])
+        card_rows.append(["Rel. intensity", f"{fmt(a['rel'], 1)} %"])
+
+        mf_suffix = " · MetFrag" if (metfrag_explained and a["kind"] == "fragment") else ""
+        if role == "precursor":
+            kind_str = f"Precursor ion · {adduct}"
+        elif role == "diagnostic":
+            prefix = "Diagnostic (backbone)" if anns[0].get("generic_backbone") else "Diagnostic"
+            kind_str = f"{prefix} · {anns[0]['name']}{mf_suffix}"
+        elif role == "tail_input":
+            kind_str = f"Input tail · {anns[0]['name']}{mf_suffix}"
+        elif role == "tail_other":
+            kind_str = f"Class tail (other) · {anns[0]['name']}{mf_suffix}"
+        elif role == "fragment":
+            kind_str = "MetFrag fragment"
+        else:
+            kind_str = "Not explained"
+
+        img = f"data:image/png;base64,{a['b64']}" if a.get("b64") else ""
+        svg = a.get("svg") or ""
+        smiles = a.get("smiles") or ""
+
+        card = {
+            "mz": a["mz"], "rel": a["rel"], "on": explained, "kind": kind_str,
+            "role": role, "rows": card_rows, "img": img,
+        }
+        if svg:
+            card["svg"] = svg
+        if smiles:
+            card["smiles"] = smiles
+        if anns:
+            card["annotations"] = anns
+        if role == "diagnostic":
+            card["color"] = theme.LIPID_DIAGNOSTIC
+            card["ink"] = theme.LIPID_DIAGNOSTIC_TEXT
+            card["label"] = f"{a['mz']:.4f}<br>{anns[0]['label']}"
+            card["force_label"] = True
+        elif role == "tail_input":
+            card["color"] = theme.LIPID_TAIL_INPUT
+            card["ink"] = theme.LIPID_TAIL_INPUT_TEXT
+            card["label"] = f"{a['mz']:.4f}<br>{anns[0]['label']}"
+            card["force_label"] = True
+        elif role == "tail_other":
+            card["color"] = theme.LIPID_TAIL_OTHER
+            card["ink"] = theme.LIPID_TAIL_OTHER_TEXT
+            card["label"] = f"{a['mz']:.4f}<br>{anns[0]['label']}"
+            card["force_label"] = i in top_other_idx
+        if svg or img or smiles or anns or explained:
+            card["clickable"] = True
+
+        cards.append(card)
+        table_rows.append([
+            fmt(a["mz"], 4),
+            fmt(a["rel"], 1),
+            _peak_kind_cell(a, anns, card),
+            ion_formula or common.MISSING,
+            fmt(calc_mz, 4),
+            signed(ppm, 1) if ppm is not None else common.MISSING,
+            fmt(nl, 4) if (role != "precursor" and nl is not None) else common.MISSING,
+            ms2.fragment_structure_cell(a, card),
+        ])
+
+    diag_labels = diag_head_labels + [x for x in diag_backbone_labels if x not in diag_head_labels]
+    total_inten = sum(a["intensity"] for a in rows) or 1.0
+    stats = {
+        "n_explained": len(explained_rows),
+        "n_total": len(rows),
+        "explained_pct": sum(a["intensity"] for a in explained_rows) / total_inten * 100.0,
+        "n_diag_peaks": n_diag_peaks,
+        "diag_labels": diag_labels,
+        "n_input_tail_peaks": n_input_tail_peaks,
+        "input_tail_chains": input_tail_chains,
+        "n_other_tail_peaks": n_other_tail_peaks,
+        "other_tail_chains": other_tail_chains,
+        "other_tail_only_count": other_tail_only_count,
+        "other_tail_only_chains": other_tail_only_chains,
+    }
+    return cards, table_rows, stats
+
+
+def step_fragments(q, smiles):
+    from mzdesk.api.common import fmt
+    from mzdesk.api.runners import ms2
+    from mzdesk.lipid import fragment_rules as fr
+
+    adduct, adduct_note = _resolve_adduct(q, smiles)
+    rule_only = not smiles
     warnings = [adduct_note] if adduct_note else []
-    warnings += [w for w in out["warnings"] if not (adduct_note and w.startswith("Precursor m/z") and "does not match" in w)]
-    return STATUS_DONE, note, blocks, {"adduct": adduct, "auto": q.adduct is None, "values": values, "warnings": warnings, "blocks": blocks}
+
+    if smiles:
+        form = {"structure": {"mode": "SMILES / InChI", "value": smiles},
+                "precursor": {"precursor_mz": q.precursor_mz, "ion_mode": "Positive" if q.positive else "Negative", "adduct": adduct},
+                "ms2": q.ms2, "tree_depth": q.depth, "tol_abs": q.tol_abs, "tol_ppm": q.tol_ppm}
+        result, adduct, mf_warnings = ms2.explain_fragments(form)
+        rows = result["annotation"]
+        theo_mz = result["theo_precursor_mz"]
+        prec_for_nl = result["precursor_mz"]
+        sign = "+" if result["positive"] else "-"
+        ion_formula_summary = result["ion_formula"] + sign
+        warnings += [w for w in mf_warnings if not (adduct_note and w.startswith("Precursor m/z") and "does not match" in w)]
+    else:
+        theo_mz = fr.theoretical_precursor_mz(q.lipid, adduct)
+        prec_for_nl = q.precursor_mz if q.precursor_mz is not None else theo_mz
+        ion_formula_summary = common.MISSING
+        if q.precursor_mz is not None and theo_mz is not None and abs(q.precursor_mz - theo_mz) > 0.5 and not adduct_note:
+            warnings.append(
+                f"Precursor m/z {q.precursor_mz:.4f} does not match the lipid's {adduct} m/z "
+                f"{theo_mz:.4f} (Δ {q.precursor_mz - theo_mz:+.3f} Da). Check the lipid, adduct or precursor value.")
+        max_inten = max((i for _, i in q.peaks), default=0.0) or 1.0
+        tol_prec = (q.tol_abs + theo_mz * q.tol_ppm / 1e6) if theo_mz is not None else 0.0
+        rows = []
+        for mz, inten in q.peaks:
+            is_prec = theo_mz is not None and abs(mz - theo_mz) <= tol_prec
+            rows.append({
+                "mz": mz, "intensity": inten, "rel": inten / max_inten * 100.0,
+                "annotated": is_prec, "kind": "precursor" if is_prec else "",
+                "ion_formula": "", "metfrag_ion": "",
+                "calc_mz": theo_mz if is_prec else None,
+                "ppm": ((mz - theo_mz) / theo_mz * 1e6) if is_prec else None,
+                "nl": 0.0 if is_prec else None,
+                "smiles": "", "b64": "", "svg": "",
+            })
+
+    # Apply exact-mass LipidMatch diagnostic & all-class-tail rules when input is a recognized lipid name
+    if q.lipid is not None and fr.has_rules(q.lipid):
+        rule_prec = theo_mz if theo_mz is not None else q.precursor_mz
+        rule_anns = fr.annotate_peaks(
+            rows, q.lipid, positive=q.positive, adduct=adduct,
+            precursor_mz=rule_prec, tol_abs=q.tol_abs, tol_ppm=q.tol_ppm,
+        )
+    else:
+        rule_anns = [[] for _ in rows]
+
+    cards, table_rows, stats = _enrich_peaks(rows, rule_anns, adduct, prec_for_nl)
+    fig = _lipid_spectrum_figure(rows, cards, theo_mz, adduct, rule_only=rule_only)
+
+    values = {
+        "Explained peaks": f"{stats['n_explained']} / {stats['n_total']}",
+        "Explained intensity": f"{stats['explained_pct']:.1f}",
+        "Theoretical precursor m/z": {"value": fmt(theo_mz, 4), "note": adduct} if theo_mz is not None else common.MISSING,
+        "Ion formula": ion_formula_summary,
+    }
+    if stats["n_diag_peaks"] > 0:
+        values["Diagnostic ions"] = {
+            "value": str(stats["n_diag_peaks"]),
+            "note": " · ".join(stats["diag_labels"][:3]) + (f" (+{len(stats['diag_labels']) - 3})" if len(stats["diag_labels"]) > 3 else ""),
+            "help": "Class-specific headgroup and phospholipid backbone diagnostic ions matched within tolerance.",
+        }
+    if stats["n_input_tail_peaks"] > 0:
+        values["Input tail fragments"] = {
+            "value": str(stats["n_input_tail_peaks"]),
+            "note": _short_list(stats["input_tail_chains"], 4),
+            "help": "Tail chain fragments matching the input lipid's chains (counted in Explained peaks).",
+        }
+    if stats["n_other_tail_peaks"] > 0:
+        values["Other class tails"] = {
+            "value": str(stats["n_other_tail_peaks"]),
+            "note": _short_list(stats["other_tail_chains"], 4),
+            "help": "Peaks matching other possible tail chains for this lipid class (excluded from Explained peaks unless MetFrag also explained them).",
+        }
+
+    summary_block = _module_block("ms2_fragments", "summary", {"values": values}, title="Fragment explanation")
+    summary_block["items"] += [
+        {"label": "Diagnostic ions", "unit": "", "optional": True},
+        {"label": "Input tail fragments", "unit": "", "optional": True},
+        {"label": "Other class tails", "unit": "", "optional": True},
+    ]
+    has_lipid_roles = any(c.get("role") in ("diagnostic", "tail_input", "tail_other") for c in cards)
+    spectrum_help = (
+        ["Green: Diagnostic headgroup / backbone ions. Amber: Input lipid tail chains. Purple: Other possible tail chains for this lipid class. Blue: MetFrag fragments.",
+         "Click any highlighted peak (or a table structure / Kind pill) to inspect its enlarged structure and fragment rule details."]
+        if has_lipid_roles else
+        ["Click any explained peak or fragment structure in the table to enlarge it."]
+    )
+    blocks = [
+        summary_block,
+        _module_block("ms2_fragments", "spectrum", common.plotly(fig, peaks=cards, help=spectrum_help)),
+        _module_block("ms2_fragments", "peaks", {"rows": table_rows}, title="Peaks"),
+    ]
+    if rule_only:
+        note = f"{values['Explained peaks']} peaks explained ({values['Explained intensity']} % of the intensity) as {adduct} using lipid fragment rules."
+    else:
+        note = f"{values['Explained peaks']} peaks explained ({values['Explained intensity']} % of the intensity) as {adduct}, tree depth {q.depth}."
+    if stats["other_tail_only_count"] > 0:
+        n_oth = stats["other_tail_only_count"]
+        note += f" {n_oth} additional {'peak matches' if n_oth == 1 else 'peaks match'} other class tails ({_short_list(stats['other_tail_only_chains'], 3)})."
+    return STATUS_DONE, note, blocks, {
+        "adduct": adduct, "auto": q.adduct is None, "values": values, "warnings": warnings, "blocks": blocks,
+        "rule_only": rule_only,
+        "other_tail_only": stats["other_tail_only_count"],
+        "other_tail_chains": stats["other_tail_only_chains"],
+    }
 
 
 # ---------------------------------------------------------------- run
 def run_query(q, progress=None):
-    """The three steps in order. A name the templates cannot draw skips steps 2 and 3 with the reason; the names still show."""
+    """The three steps in order. A name without a 2D template skips step 2, and still runs step 3 via lipid fragment rules when available."""
+    from mzdesk.lipid import fragment_rules as fr
+
     steps = StepRunner(STEP_TITLES, progress)
     got = {}
     if q.lipid is not None:
@@ -218,6 +678,8 @@ def run_query(q, progress=None):
     got[2] = steps.guarded(2, lambda: step_structure(q))
     if got[2]:
         got[3] = steps.guarded(3, lambda: step_fragments(q, got[2]["smiles"]))
+    elif q.lipid is not None and fr.has_rules(q.lipid):
+        got[3] = steps.guarded(3, lambda: step_fragments(q, None))
     else:
         steps.skip(3, "No structure to explain the spectrum with.")
 
@@ -272,11 +734,26 @@ def answer(q, got):
         if not info.get("error"):
             facts.append(["Formula", info["formula"]])
     if frag:
-        facts += [["Adduct", frag["adduct"] + (" (Auto)" if frag["auto"] else "")], ["Tree depth", str(q.depth)]]
+        rule_only = bool(frag.get("rule_only"))
+        facts.append(["Adduct", frag["adduct"] + (" (Auto)" if frag["auto"] else "")])
+        if rule_only:
+            facts.append(["Method", "Lipid fragment rules"])
+        else:
+            facts.append(["Tree depth", str(q.depth)])
         v = frag["values"]
         n, total = (s.strip() for s in v["Explained peaks"].split("/"))
-        who = f"The illustrative structure of {label}" if struct and struct["illustrative"] else "The structure"
-        statement = f"{who} explains {n} of {total} peaks ({v['Explained intensity']} % of the intensity)."
+        other_only = int(frag.get("other_tail_only") or 0)
+        other_chains = frag.get("other_tail_chains") or []
+        if other_only > 0:
+            facts.append(["Other class tails", f"{other_only} ({_short_list(other_chains, 4)})"])
+        if rule_only:
+            statement = f"{label} has no illustrative structure; lipid fragment rules explain {n} of {total} peaks ({v['Explained intensity']} % of the intensity)."
+        else:
+            who = f"The illustrative structure of {label}" if struct and struct["illustrative"] else "The structure"
+            statement = f"{who} explains {n} of {total} peaks ({v['Explained intensity']} % of the intensity)."
+        if other_only > 0:
+            tail_txt = f" ({_short_list(other_chains, 4)})" if other_chains else ""
+            statement = statement[:-1] + f"; {other_only} additional {'peak matches' if other_only == 1 else 'peaks match'} other class tail chains{tail_txt}."
         level, level_label = None, None
         if struct and struct["illustrative"] and struct["assumptions"]:
             level, level_label = "Assumed parts", assumed_label(struct["assumptions"])
