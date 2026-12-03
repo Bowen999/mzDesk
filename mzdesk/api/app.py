@@ -15,12 +15,12 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from mzdesk import __version__
 from mzdesk.annotation import pipeline as annotation_pipeline
-from mzdesk.api import admin, reports, security
+from mzdesk.api import admin, reports, security, seo
 from mzdesk.api import feedback as feedback_api
 from mzdesk.api import local as local_api
 from mzdesk.api import release as release_api
@@ -410,6 +410,30 @@ def lib_file(name: str):
     return FileResponse(path, media_type="text/javascript")
 
 
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+def robots_txt():
+    return Response(seo.render_robots_txt(), media_type="text/plain; charset=utf-8",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
+def sitemap_xml():
+    return Response(seo.render_sitemap_xml(), media_type="application/xml; charset=utf-8",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
+def llms_txt():
+    return Response(seo.render_llms_txt(), media_type="text/markdown; charset=utf-8",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.api_route("/llms-full.txt", methods=["GET", "HEAD"], include_in_schema=False)
+def llms_full_txt():
+    return Response(seo.render_llms_full_txt(), media_type="text/markdown; charset=utf-8",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
 class _ImmutableFiles(StaticFiles):
     """Vite 给 assets 文件名加了内容哈希，浏览器可以一直缓存。"""
 
@@ -420,10 +444,24 @@ class _ImmutableFiles(StaticFiles):
         return response
 
 
+_STATIC_ASSET_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".gif"})
+_index_cache: tuple[tuple[str, int, int] | None, str] = (None, "")
+
+
+def _read_static_index() -> str:
+    global _index_cache
+    index_path = STATIC / "index.html"
+    st = index_path.stat()
+    key = (str(index_path), st.st_mtime_ns, st.st_size)
+    if _index_cache[0] != key:
+        _index_cache = (key, index_path.read_text(encoding="utf-8"))
+    return _index_cache[1]
+
+
 if (STATIC / "index.html").exists():
     app.mount("/assets", _ImmutableFiles(directory=STATIC / "assets"), name="assets")
 
-    @app.get("/{path:path}")
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def spa(path: str):
         try:
             candidate = (STATIC / path).resolve()
@@ -431,9 +469,10 @@ if (STATIC / "index.html").exists():
         except (ValueError, OSError):                      # a NUL byte or a name too long: it is just another page address
             is_file = False
         if is_file:
-            return FileResponse(candidate)
+            headers = {"Cache-Control": "public, max-age=86400"} if candidate.suffix.lower() in _STATIC_ASSET_EXTS else None
+            return FileResponse(candidate, headers=headers)
         # the page itself must never be cached: it names the current (hashed) assets
-        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(seo.render_spa_html(_read_static_index(), path), headers={"Cache-Control": "no-cache"})
 else:
     @app.get("/")
     def no_frontend():

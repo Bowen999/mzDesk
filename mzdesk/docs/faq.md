@@ -12,6 +12,10 @@ No account and no login. mzDesk is free, and its code is open source under the M
 
 The interface comes in English, 中文, 日本語, Deutsch, Français and Español. Change it with the language button in the sidebar footer. The Docs are in English only.
 
+### How does mzDesk relate to GNPS, MetFrag, CFM-ID, MS-FINDER, BUDDY and SIRIUS?
+
+mzDesk brings open tools and libraries (including GNPS, MassBank, MetFrag, CFM-ID, MS-FINDER and BUDDY) into one no-code workbench, so you do not have to switch apps or reformat files by hand. It works alongside standalone tools like SIRIUS, reads SIRIUS `.ms` files directly and saves your inputs, results and tool versions in a [Session Report](/docs/session-report). See [Licenses and Based On](/docs/licenses) for the full list.
+
 ## Inputs
 
 ### Can I upload an mzML or other raw data file?
@@ -29,6 +33,10 @@ No. Each run takes one spectrum or one compound. A file with several spectra use
 ### Does it work in negative ion mode?
 
 Yes, apart from FRIGID: De Novo Structure and the FRIGID step of MS/MS Annotation take positive ions only. In Library Search, the MS2DeepScore and Spec2Vec scores are N/A for a negative-mode spectrum.
+
+### Can mzDesk convert lipid shorthand names to standard names and structures?
+
+Yes. Enter a shorthand name such as `PC 16:0/18:1` or `PC 34:1` in [Lipid Short Name](/docs/lipid_short_name) to get standardized LIPID+ and LIPID MAPS names along with an illustrative 2D structure. Shaded highlights mark assumed details that the shorthand does not specify, such as double-bond positions or chain splits.
 
 ## Results
 
@@ -52,6 +60,10 @@ A FRIGID run on the server takes about two minutes and 3 GB of its 4 GB of memor
 
 The spectral libraries are MassBank and GNPS. mzDesk includes no NIST or other commercial library.
 
+### Can I explain MS/MS or lipid fragments online without installing Java or MetFrag?
+
+Yes. [Fragment Explanation](/docs/ms2_fragments) runs MetFrag directly from your browser on mzdesk.com, and [Lipid Fragment Explanation](/docs/lipid_fragments) adds exact-mass rules for diagnostic headgroup ions and all possible acyl chains in that lipid class. Both support `[M+NH4]+` and `[M+Na]+` adducts alongside `[M+H]+` and negative ions, with no Java or local setup needed.
+
 ### My result differs from another program, or a page shows an error. What should I do?
 
 Click the bug button in the sidebar footer and describe what you saw. A screenshot helps. See [Feedback](/docs/feedback). The **Based on** line at the foot of each page names the tools behind the result.
@@ -65,6 +77,10 @@ Click **Session report** in the sidebar. It downloads a `.zip` with `report.html
 ### Does mzdesk.com keep my data?
 
 Your inputs are sent to the server, computed in memory and not saved. Only compound lookups are cached, for 30 days, then deleted. No IP address is written to disk. If your data must stay on your computer, use the local version. See [Privacy and Internet Search](/docs/privacy).
+
+### Can I use mzDesk offline for confidential or unpublished data?
+
+Yes. Install the local version with one command on macOS, Windows or Linux; it needs no administrator rights and keeps your spectra and structures on your own computer. Turn off the **Internet search** switch in the sidebar so nothing is sent online without asking first. See [Local Version](/docs/local-version) and [Privacy and Internet Search](/docs/privacy).
 
 ### Does the local version work without the internet?
 

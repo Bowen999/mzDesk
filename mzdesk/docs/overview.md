@@ -1,6 +1,6 @@
 # Overview
 
-mzDesk helps chemists and biologists identify and check small molecules from mass-spectrometry data, without writing code.
+mzDesk is a free, no-code web and offline desktop workbench for small-molecule and lipid mass spectrometry. Use it on [mzdesk.com](https://mzdesk.com) with no sign-up, or on your own computer, to turn MS/MS spectra into ranked candidate structures, explain lipid diagnostic and acyl-chain fragments, search reference libraries, predict CCS and plan targeted LC-MS methods.
 
 ![What mzDesk does](fig:overview-scene)
 *Give a spectrum, a compound or an m/z value; mzDesk runs a workflow or a module and returns the answer, on mzdesk.com or on your own computer.*

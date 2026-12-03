@@ -2,6 +2,12 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.11 (2026-12-03)
+
+- On-site search and AI discovery: every workflow, module, and documentation page now serves route-specific titles, meta descriptions, canonical links, an Open Graph social preview card (`og-image.png`), JSON-LD structured data (including `FAQPage` on the FAQ), and crawler-readable HTML fallbacks with zero visual flash, while browser tab titles stay in sync as you navigate.
+- Added `/robots.txt` (allowing search and AI crawlers while blocking internal API paths), `/sitemap.xml`, `/llms.txt`, and `/llms-full.txt`, and clarified the [Overview](/docs/overview) and [FAQ](/docs/faq) pages.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.10 (2026-12-03)
 
 - [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): redesigned the **Illustrative structure** layout and legend. The highlight legend now sits outside the SVG in a centered, hairline-separated HTML bar translated across all interface languages (consistent 12.5 px typography regardless of molecule size), structures automatically orient horizontally along their principal axis while preserving stereochemistry, and dark-mode highlight shades are balanced so OH and bond labels remain clear.

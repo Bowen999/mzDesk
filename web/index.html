@@ -3,9 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>mzDesk</title>
+    <title>mzDesk — Small-Molecule &amp; Lipid Mass Spectrometry Tools</title>
+    <meta name="description" content="Free, no-code web and offline desktop tools for small-molecule and lipid MS/MS annotation, fragment explanation, spectral search, and CCS prediction." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
+      /* mark JS browsers before first paint so server-injected crawler fallback HTML stays hidden */
+      document.documentElement.className += " js";
       /* the saved theme, before the first paint (src/themeMode.ts keeps it from there) */
       try { var t = localStorage.getItem("mzdesk.theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
       /* the opening splash plays once per browser session (tab): the first load sets the mark, later loads of the session skip it */
@@ -16,6 +19,7 @@
       html { background: #fff; }
       html[data-theme="dark"] { background: #121418; }
       @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) { background: #121418; } }
+      html.js .seo-fallback { display: none; }
       #splash {
         --ink: #161a23; --paper: #fff; --top: #2f4b86; --back: #5b6070; --wall: #d7dae1; --ceil: #9aa0ad; --bg: #fff;
         position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; overflow: hidden; background: var(--bg); cursor: pointer;

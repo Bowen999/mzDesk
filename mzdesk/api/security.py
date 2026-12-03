@@ -27,7 +27,10 @@ HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 
-_INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S | re.I)
+_INLINE_SCRIPT = re.compile(
+    r"<script(?![^>]*\bsrc=)(?![^>]*\btype\s*=\s*[\"']?application/ld\+json\b)[^>]*>(.*?)</script>",
+    re.S | re.I,
+)
 
 
 def inline_script_hashes(html: str) -> list[str]:

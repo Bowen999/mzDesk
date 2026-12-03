@@ -7,6 +7,7 @@ import { SetupDialog } from "./components/SetupDialog";
 import { FeedbackFromLink } from "./components/Feedback";
 import { Brand, Sidebar } from "./components/Sidebar";
 import { SidebarResizer, useSidebarWidth } from "./components/SidebarResizer";
+import { GENERAL_PAGES } from "./docs/outline";
 import { localizeSpec, useT } from "./i18n";
 import { isLockedModule, useUnlocked } from "./lock";
 import { setHostedSite } from "./network";
@@ -21,6 +22,37 @@ import type { Spec } from "./types";
 
 /** "/" opens Identity. Without it, the first module once unlocked; while locked, the first open page instead of a blurred wall. */
 export const START_MODULE = "identity";
+
+/** Browser tab title for the current route. Uses the localized spec titles for modules/workflows and Docs titles for /docs/:id. */
+export function pageTitle(
+  pathname: string,
+  spec: { modules: readonly { id: string; title: string }[]; pipelines: readonly { id: string; title: string }[] } | null | undefined,
+): string {
+  const moduleId = matchPath("/modules/:id", pathname)?.params.id;
+  if (moduleId) {
+    const mod = spec?.modules.find(m => m.id === moduleId);
+    if (mod) return `${mod.title} — mzDesk`;
+  }
+  const pipelineId = matchPath("/pipelines/:id", pathname)?.params.id;
+  if (pipelineId) {
+    const pipe = spec?.pipelines.find(p => p.id === pipelineId);
+    if (pipe) return `${pipe.title} — mzDesk`;
+  }
+  if (pathname === "/docs" || pathname.startsWith("/docs/")) {
+    const docId = matchPath("/docs/:id", pathname)?.params.id;
+    if (docId) {
+      const general = GENERAL_PAGES.find(p => p.id === docId);
+      if (general) return `${general.title} — mzDesk Docs`;
+      const pipe = spec?.pipelines.find(p => p.id === docId);
+      if (pipe) return `${pipe.title} — mzDesk Docs`;
+      const mod = spec?.modules.find(m => m.id === docId);
+      if (mod) return `${mod.title} — mzDesk Docs`;
+    }
+    return "Docs — mzDesk";
+  }
+  return "mzDesk";
+}
+
 function Home({ spec }: { spec: Spec }) {
   const unlocked = useUnlocked();
   const first = spec.modules.find(m => m.id === START_MODULE)
@@ -79,6 +111,8 @@ function Shell({ spec }: { spec: Spec }) {
   useEffect(() => setDrawer(false), [pathname]);
   useEffect(() => { window.scrollTo({ top: 0, left: 0, behavior: "auto" }); }, [pathname]);
   useEffect(() => { if (!pathname.startsWith("/stats") && !pathname.startsWith("/reports")) trackView(pathname); }, [pathname]);   // page views for /stats
+  const title = pageTitle(pathname, spec);
+  useEffect(() => { document.title = title; }, [title]);
   useEffect(() => {
     if (!drawer) return;
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") setDrawer(false); };
