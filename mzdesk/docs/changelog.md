@@ -2,6 +2,12 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.9 (2026-12-02)
+
+- [Fragment Explanation](/docs/ms2_fragments) and [Lipid Fragment Explanation](/docs/lipid_fragments): `[M+NH4]+` and `[M+Na]+` spectra now run a sequential protonated (`[M+H]+`) companion MetFrag pass for unannotated or adduct-free peaks, explaining `-NH3` (`[M+H]+`), `[DAG+H]+` and protonated headgroup ions (such as PC `184.0733` and PE `142.0264`) cleanly without overwriting sodiated or ammoniated fragments.
+- [Lipid Fragment Explanation](/docs/lipid_fragments): added a formula-consistency guard so contradicting MetFrag structures are not shown on matched input-lipid diagnostic or tail peaks, expanded `[M+NH4]+` and `[M+Na]+` diagnostic and tail-chain rules, and added blank-precursor positive Auto-adduct scanning (`[M+NH4]+`, `[M+Na]+`, `[M+H]+`) for ammonium-preferring neutral and glycolipid/acidic classes (TG, DG, MG, CE, MGDG, DGDG, SQDG, GlcADG, PMeOH, PEtOH and BMP).
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.8 (2026-12-02)
 
 - [Lipid Fragment Explanation](/docs/lipid_fragments) and [Fragment Explanation](/docs/ms2_fragments): redesigned the peak detail modal into an enlarged, minimalist layout featuring a larger vector fragment structure (520×300 RDKit SVG, ~3.4× area), interactive 100%–250% zoom and drag-panning, and a single grouped table below the structure that eliminates duplicate m/z and formula readouts.

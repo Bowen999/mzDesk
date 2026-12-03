@@ -5,7 +5,7 @@ Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPI
 ## Inputs
 
 - **Lipid**: a short name such as `PC 16:0/18:1`, a SMILES or a drawing. Only a short name gives the names and lipid class fragment rules.
-- **Precursor m/z (optional)**: Blank = theoretical m/z. **Auto** picks the adduct whose m/z fits the precursor within 10 ppm or 0.01 Da; with no precursor, or none that fits, it uses `[M+H]+` or `[M-H]-` (for PC and SM in negative mode with no precursor, it checks `[M+HCOO]-`, `[M+CH3COO]-` and `[M+Cl]-` and defaults to `[M+HCOO]-`).
+- **Precursor m/z (optional)**: Blank = theoretical m/z. **Auto** picks the adduct whose m/z fits the precursor within 10 ppm or 0.01 Da; with no precursor, or none that fits, it uses `[M+H]+` or `[M-H]-` (with no precursor, negative PC, SM and Cer scan `[M+HCOO]-`, `[M+CH3COO]-` and `[M+Cl]-` with PC/SM defaulting to `[M+HCOO]-`; positive ammonium-preferring neutral and glycolipid/acidic classes — TG, DG, MG, CE, MGDG, DGDG, SQDG, GlcADG, PMeOH, PEtOH and BMP — scan `[M+NH4]+`, `[M+Na]+` and `[M+H]+`).
 - **MS2 spectrum**: the measured spectrum. A precursor in the file header is used when the field is blank.
 - **Tree depth (bond cleavages)**: default 3. Higher is slower and can over-explain.
 
@@ -23,13 +23,14 @@ Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPI
 
 ### Fragment explanation
 
-- Combines [Fragment Explanation](/docs/ms2_fragments) (MetFrag on the structure above) with exact-mass lipid fragment rules based on LipidMatch when a recognized lipid short name is given.
-- **Diagnostic fragments** (green): class-specific headgroup ions and precursor headgroup neutral losses, plus universal glycerophospholipid phosphate backbone ions (`PO3-`, `H2PO4-`, `G3P-H2O`, labelled as backbone).
-- **Tail chain fragments**: matched across all possible tail chains for that lipid class (the 206-chain C4–C36 catalog, not limited to the input lipid's chains). Fragments matching the input lipid's own chains are highlighted as **Input tail** (amber); fragments matching other possible chains of the same class are highlighted separately as **Class tail (other)** (purple).
+- Combines [Fragment Explanation](/docs/ms2_fragments) (MetFrag on the structure above) with exact-mass lipid fragment rules based on LipidMatch when a recognized lipid short name is given. For `[M+NH4]+` and `[M+Na]+` spectra, a sequential protonated (`[M+H]+`) companion MetFrag pass automatically checks peaks left unannotated or matched adduct-free so `-NH3` (`[M+H]+`), `[DAG+H]+` and protonated headgroup ions (such as PC `184.0733` and PE `142.0264`) are explained cleanly without overwriting sodiated or ammoniated fragments.
+- **Diagnostic fragments** (green): class-specific headgroup ions and precursor headgroup neutral losses across `[M+H]+`, `[M+NH4]+`, `[M+Na]+` and negative adducts (including `-NH3` neutral losses and sodiated headgroup ions/losses), plus universal glycerophospholipid phosphate backbone ions (`PO3-`, `H2PO4-`, `G3P-H2O`, labelled as backbone).
+- **Tail chain fragments**: matched across all possible tail chains for that lipid class (the 206-chain C4–C36 catalog, not limited to the input lipid's chains), including `[M+NH4]+` and `[M+Na]+` acyl ions and neutral losses. Fragments matching the input lipid's own chains are highlighted as **Input tail** (amber); fragments matching other possible chains of the same class are highlighted separately as **Class tail (other)** (purple).
 - **Explained peaks and intensity**: counts MetFrag fragments, diagnostic ions and input-chain tail fragments. Non-input (**Other class tails**) matches are highlighted and summarized separately without inflating the input lipid's **Explained peaks** or **Explained intensity** (unless MetFrag also explains that peak).
 - **Click to enlarge**: click any explained or annotated peak in the MS2 spectrum, or any fragment structure or annotated **Kind** tag in the **Peaks** table, to open an enlarged detail modal with a zoomable, draggable vector 2D structure (100%–250%, when available) above a single grouped table of peak measurements, formula, SMILES and matched lipid rules.
 
 ### Run notes
 
 - The MetFrag explanation is only as good as the structure. A fragment that depends on an assumed C=C position or chain split is not evidence for that position or split.
+- A formula-consistency guard checks MetFrag's ion formula against matched input-lipid diagnostic and tail rules and hides a contradicting MetFrag structure so the peak displays its rule-based annotation instead.
 - **Other class tails** can reveal co-eluting isomers or alternative chain compositions for the same lipid class, so they are shown on the spectrum and in the **Peaks** table without counting toward the input lipid's explained coverage.

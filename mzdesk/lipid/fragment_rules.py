@@ -517,8 +517,10 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                 if adduct == "[M+Na]+":
                     rules += [
                         _diag_ion("PE+Na head", "Phosphoethanolamine + Na", "C2H8NO4NaP", True),
+                        _diag_ion("PE head", "Phosphoethanolamine headgroup", "C2H9NO4P", True),
                         _diag_nl("-C2H5N", "[M+Na - Aziridine]+", "C2H5N"),
                         _diag_nl("-PE head", "[M+Na - Phosphoethanolamine]+", "C2H8NO4P"),
+                        _diag_nl("-NaPE", "[M+Na - Na-Phosphoethanolamine]+", "C2H7NO4PNa"),
                     ]
                 else:
                     rules += [
@@ -544,8 +546,17 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
         if positive:
             if adduct == "[M+NH4]+":
                 rules += [
+                    _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
                     _diag_nl("-NH3-G3P", "[M+NH4 - NH3 - Glycerol-3-P]+ ([DAG-H2O+H]+)", "C3H12NO6P"),
                     _diag_nl("-NH3-G3P+H2O", "[M+NH4 - NH3 - (G3P-H2O)]+ ([DAG+H]+)", "C3H10NO5P"),
+                ]
+            elif adduct == "[M+Na]+":
+                rules += [
+                    _diag_ion("G3P+Na", "Glycerol-3-phosphate + Na", "C3H9O6NaP", True),
+                    _diag_ion("G3P-H2O+Na", "Cyclic glycerophosphate + Na", "C3H7O5NaP", True),
+                    _diag_nl("-Glycerol", "[M+Na - Glycerol]+", "C3H6O2"),
+                    _diag_nl("-G3P", "[M+Na - Glycerol-3-P]+ ([DAG-H2O+Na]+)", "C3H9O6P"),
+                    _diag_nl("-NaG3P", "[M+Na - Na-Glycerol-3-P]+ ([DAG-H2O+H]+)", "C3H8O6PNa"),
                 ]
             else:
                 rules += [
@@ -565,7 +576,19 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
     elif base == "PI":
         if positive:
             if adduct == "[M+NH4]+":
-                rules.append(_diag_nl("-NH3-InsP", "[M+NH4 - NH3 - Inositol-P]+", "C6H16NO9P"))
+                rules += [
+                    _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
+                    _diag_nl("-NH3-InsP", "[M+NH4 - NH3 - Inositol-P]+", "C6H16NO9P"),
+                ]
+            elif adduct == "[M+Na]+":
+                rules += [
+                    _diag_ion("InsP+Na", "Inositol phosphate + Na", "C6H13O9NaP", True),
+                    _diag_ion("InsP-H2O+Na", "Cyclic inositol phosphate + Na", "C6H11O8NaP", True),
+                    _diag_ion("Ins+Na", "Inositol + Na", "C6H12O6Na", True),
+                    _diag_nl("-Inositol", "[M+Na - Inositol]+", "C6H10O5"),
+                    _diag_nl("-InsP", "[M+Na - Inositol-P]+ ([DAG-H2O+Na]+)", "C6H13O9P"),
+                    _diag_nl("-NaInsP", "[M+Na - Na-Inositol-P]+ ([DAG-H2O+H]+)", "C6H12O9PNa"),
+                ]
             else:
                 rules.append(_diag_nl("-InsP", "[M+H - Inositol-P]+", "C6H13O9P"))
         else:
@@ -614,7 +637,15 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
             if positive:
                 rules.append(_diag_ion("PMeOH head", "Glycerophosphomethanol - H2O", "C4H10O5P", True))
                 if adduct == "[M+NH4]+":
-                    rules.append(_diag_nl("-NH3-PMeOH", "[M+NH4 - NH3 - Methylphosphate]+", "CH8NO4P"))
+                    rules += [
+                        _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
+                        _diag_nl("-NH3-PMeOH", "[M+NH4 - NH3 - Methylphosphate]+", "CH8NO4P"),
+                    ]
+                elif adduct == "[M+Na]+":
+                    rules += [
+                        _diag_nl("-PMeOH", "[M+Na - Methylphosphate]+ ([DAG-H2O+Na]+)", "CH5O4P"),
+                        _diag_nl("-NaPMeOH", "[M+Na - Na-Methylphosphate]+ ([DAG-H2O+H]+)", "CH4O4PNa"),
+                    ]
                 else:
                     rules.append(_diag_nl("-PMeOH", "[M+H - Methylphosphate]+", "CH5O4P"))
             else:
@@ -627,7 +658,15 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
             if positive:
                 rules.append(_diag_ion("PEtOH head", "Glycerophosphoethanol - H2O", "C5H12O5P", True))
                 if adduct == "[M+NH4]+":
-                    rules.append(_diag_nl("-NH3-PEtOH", "[M+NH4 - NH3 - Ethylphosphate]+", "C2H10NO4P"))
+                    rules += [
+                        _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
+                        _diag_nl("-NH3-PEtOH", "[M+NH4 - NH3 - Ethylphosphate]+", "C2H10NO4P"),
+                    ]
+                elif adduct == "[M+Na]+":
+                    rules += [
+                        _diag_nl("-PEtOH", "[M+Na - Ethylphosphate]+ ([DAG-H2O+Na]+)", "C2H7O4P"),
+                        _diag_nl("-NaPEtOH", "[M+Na - Na-Ethylphosphate]+ ([DAG-H2O+H]+)", "C2H6O4PNa"),
+                    ]
                 else:
                     rules.append(_diag_nl("-PEtOH", "[M+H - Ethylphosphate]+", "C2H7O4P"))
             else:
@@ -639,7 +678,17 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
         else:
             if positive:
                 if adduct == "[M+NH4]+":
-                    rules.append(_diag_nl("-NH3-H3PO4", "[M+NH4 - NH3 - H3PO4]+", "H6NO4P"))
+                    rules += [
+                        _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
+                        _diag_nl("-NH3-H3PO4", "[M+NH4 - NH3 - H3PO4]+", "H6NO4P"),
+                    ]
+                elif adduct == "[M+Na]+":
+                    rules += [
+                        _diag_ion("H3PO4+Na", "Phosphoric acid + Na", "H3O4NaP", True),
+                        _diag_ion("G3P-H2O+Na", "Cyclic glycerophosphate + Na", "C3H7O5NaP", True),
+                        _diag_nl("-H3PO4", "[M+Na - H3PO4]+ ([DAG-H2O+Na]+)", "H3PO4"),
+                        _diag_nl("-NaH2PO4", "[M+Na - NaH2PO4]+ ([DAG-H2O+H]+)", "H2O4PNa"),
+                    ]
                 else:
                     rules.append(_diag_nl("-H3PO4", "[M+H - H3PO4]+", "H3PO4"))
             else:
@@ -661,6 +710,7 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
         if positive:
             if adduct == "[M+NH4]+":
                 rules += [
+                    _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
                     _diag_nl("-NH3-Hex", "[M+NH4 - NH3 - Hexose]+", "C6H13NO5"),
                     _diag_nl("-NH3-Hex-H2O", "[M+NH4 - NH3 - Hexose - H2O]+", "C6H15NO6"),
                 ]
@@ -684,8 +734,21 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
         if positive:
             if adduct == "[M+NH4]+":
                 rules += [
+                    _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
                     _diag_nl("-NH3-Hex2", "[M+NH4 - NH3 - Dihexose]+", "C12H23NO10"),
                     _diag_nl("-NH3-Hex2-H2O", "[M+NH4 - NH3 - Dihexose - H2O]+", "C12H25NO11"),
+                ]
+            elif adduct == "[M+Na]+":
+                rules += [
+                    _diag_ion("Hex2+Na", "Dihexose + Na", "C12H22O11Na", True),
+                    _diag_ion("Hex2-H2O+Na", "Dihexose - H2O + Na", "C12H20O10Na", True),
+                    _diag_ion("Gly-Hex2-H2O+Na", "Glycerol-dihexose - H2O + Na", "C15H26O12Na", True),
+                    _diag_ion("Gly-Hex2-2H2O+Na", "Glycerol-dihexose - 2H2O + Na", "C15H24O11Na", True),
+                    _diag_ion("Hex+Na", "Hexose + Na", "C6H12O6Na", True),
+                    _diag_nl("-Hex", "[M+Na - Hexose]+", "C6H10O5"),
+                    _diag_nl("-Hex2", "[M+Na - Dihexose]+ ([DAG+Na]+)", "C12H20O10"),
+                    _diag_nl("-Hex2-H2O", "[M+Na - Dihexose - H2O]+ ([DAG-H2O+Na]+)", "C12H22O11"),
+                    _diag_nl("-NaHex2", "[M+Na - Na-Dihexose]+ ([DAG-H2O+H]+)", "C12H21O11Na"),
                 ]
             else:
                 rules += [
@@ -706,6 +769,7 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
         if positive:
             if adduct == "[M+NH4]+":
                 rules += [
+                    _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
                     _diag_nl("-NH3-SQ", "[M+NH4 - NH3 - Sulfoquinovose]+", "C6H13NO7S"),
                     _diag_nl("-NH3-SQ-H2O", "[M+NH4 - NH3 - Sulfoquinovose - H2O]+", "C6H15NO8S"),
                 ]
@@ -721,6 +785,7 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
         if positive:
             if adduct == "[M+NH4]+":
                 rules += [
+                    _diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"),
                     _diag_nl("-NH3-HexA", "[M+NH4 - NH3 - Hexuronic acid]+", "C6H11NO6"),
                     _diag_nl("-NH3-HexA-H2O", "[M+NH4 - NH3 - Hexuronic acid - H2O]+", "C6H13NO7"),
                 ]
@@ -753,7 +818,11 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                 _diag_nl("-TMA", "[M+H - N(CH3)3]+", "C3H9N"),
             ]
 
-    # ---- Neutral glycerolipids: DG, MG (TG has no fixed headgroup ion; tail-driven)
+    # ---- Neutral glycerolipids: TG, DG, MG
+    elif base == "TG":
+        if positive and adduct == "[M+NH4]+":
+            rules.append(_diag_nl("-NH3", "[M+NH4 - NH3]+ ([M+H]+)", "NH3"))
+
     elif base in ("DG", "MG"):
         if positive and adduct == "[M+NH4]+":
             rules += [
@@ -766,15 +835,24 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
     # ---- SM / LSM
     elif base == "SM":
         if positive:
-            rules += [
-                _diag_ion("PC head", "Phosphocholine headgroup", "C5H15NO4P", True),
-                _diag_ion("Choline-H2O", "Dehydrocholine ion [C5H12N]+", "C5H12N", True),
-                _diag_nl("-PC head", "[M+H - Phosphocholine]+", "C5H14NO4P"),
-                _diag_nl("-PC-H2O", "[M+H - Phosphocholine - H2O]+", "C5H16NO5P"),
-                _diag_nl("-TMA", "[M+H - N(CH3)3]+", "C3H9N"),
-            ]
-            if is_lyso:
-                rules.append(_diag_nl("-H2O", "[M+H - H2O]+", "H2O"))
+            if adduct == "[M+Na]+":
+                rules += [
+                    _diag_ion("PC+Na head", "Cyclo-1,2-ethanediol phosphate + Na", "C2H5O4NaP", True),
+                    _diag_ion("PC head", "Phosphocholine headgroup", "C5H15NO4P", True),
+                    _diag_nl("-TMA", "[M+Na - N(CH3)3]+", "C3H9N"),
+                    _diag_nl("-PC head", "[M+Na - Phosphocholine]+", "C5H14NO4P"),
+                    _diag_nl("-NaPC", "[M+Na - Na-Phosphocholine]+", "C5H13NO4PNa"),
+                ]
+            else:
+                rules += [
+                    _diag_ion("PC head", "Phosphocholine headgroup", "C5H15NO4P", True),
+                    _diag_ion("Choline-H2O", "Dehydrocholine ion [C5H12N]+", "C5H12N", True),
+                    _diag_nl("-PC head", "[M+H - Phosphocholine]+", "C5H14NO4P"),
+                    _diag_nl("-PC-H2O", "[M+H - Phosphocholine - H2O]+", "C5H16NO5P"),
+                    _diag_nl("-TMA", "[M+H - N(CH3)3]+", "C3H9N"),
+                ]
+                if is_lyso:
+                    rules.append(_diag_nl("-H2O", "[M+H - H2O]+", "H2O"))
         else:
             rules += [
                 _diag_ion("PC-CH3", "Phosphocholine - CH3", "C4H11NO4P", False),
@@ -1212,25 +1290,24 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
                         add_ion(ch_label, is_in, "[M-H-FA]-", f"[GlcAMG({ch_label})-H-H2O]-", _add(fa, C=9, H=11, O=7), False)
                         add_ion(ch_label, is_in, "[GlcAMG-H]-", f"[GlcAMG({ch_label})-H]-", _add(fa, C=9, H=13, O=8), False)
             else:
-                # Positive-mode chain-intrinsic acyl ions
+                # Positive-mode chain-intrinsic acyl ions (including [M+Na]+ and [M+NH4]+)
                 # [RCOO+58]+ = [RCO+74]+ = [SN+C3H4O2+H]+ = C_{c+3} H_{2c-2db+5} O_{3+n_o}+
-                if adduct != "[M+Na]+":
-                    if base in ("PC", "PE", "PG", "PI", "PS", "PA", "BMP", "CL", "TG", "DG", "MG", "DGTS", "DGTA", "DGCC"):
-                        add_ion(ch_label, is_in, "[RCOO+58]+", f"FA {ch_label} [RCOO+58]+", _add(fa, C=3, H=5, O=1), True)
-                    if base in ("PE", "PG", "PI", "PS", "PA", "TG", "DG", "MG", "CL", "BMP", "DGTS", "DGTA", "DGCC") or ctx["is_ether"]:
-                        add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
-                    if base in ("TG", "DG"):
-                        add_ion(ch_label, is_in, "[RCOO+58-H2O]+", f"FA {ch_label} [RCO+74-H2O]+", _add(fa, C=3, H=3), True)
-                    if base == "DG":
-                        add_ion(ch_label, is_in, "[RCO-H2O]+", f"FA {ch_label} [RCO-H2O]+", _add(fa, H=-3, O=-2), True)
-                    # Single-tail LPC(X)+H and LPC(X)+H-H2O in positive [M+H]+ PC / ether-PC / LPC
-                    if base == "PC" and adduct == "[M+H]+":
-                        if not is_lyso:
-                            add_ion(ch_label, is_in, "LPC+H", f"[LPC({ch_label})+H]+", _add(fa, C=8, H=19, N=1, O=5, P=1), True)
-                            add_ion(ch_label, is_in, "LPC+H-H2O", f"[LPC({ch_label})+H-H2O]+", _add(fa, C=8, H=17, N=1, O=4, P=1), True)
-                        else:
-                            # For LPC, other LPC(X)+H-H2O ions can appear for co-eluting LPCs
-                            add_ion(ch_label, is_in, "LPC+H-H2O", f"[LPC({ch_label})+H-H2O]+", _add(fa, C=8, H=17, N=1, O=4, P=1), True)
+                if base in ("PC", "PE", "PG", "PI", "PS", "PA", "BMP", "CL", "TG", "DG", "MG", "DGTS", "DGTA", "DGCC"):
+                    add_ion(ch_label, is_in, "[RCOO+58]+", f"FA {ch_label} [RCOO+58]+", _add(fa, C=3, H=5, O=1), True)
+                if base in ("PE", "PG", "PI", "PS", "PA", "TG", "DG", "MG", "CL", "BMP", "DGTS", "DGTA", "DGCC") or ctx["is_ether"]:
+                    add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+                if base in ("TG", "DG"):
+                    add_ion(ch_label, is_in, "[RCOO+58-H2O]+", f"FA {ch_label} [RCO+74-H2O]+", _add(fa, C=3, H=3), True)
+                if base == "DG":
+                    add_ion(ch_label, is_in, "[RCO-H2O]+", f"FA {ch_label} [RCO-H2O]+", _add(fa, H=-3, O=-2), True)
+                # Single-tail LPC(X)+H and LPC(X)+H-H2O in positive [M+H]+ PC / ether-PC / LPC
+                if base == "PC" and adduct == "[M+H]+":
+                    if not is_lyso:
+                        add_ion(ch_label, is_in, "LPC+H", f"[LPC({ch_label})+H]+", _add(fa, C=8, H=19, N=1, O=5, P=1), True)
+                        add_ion(ch_label, is_in, "LPC+H-H2O", f"[LPC({ch_label})+H-H2O]+", _add(fa, C=8, H=17, N=1, O=4, P=1), True)
+                    else:
+                        # For LPC, other LPC(X)+H-H2O ions can appear for co-eluting LPCs
+                        add_ion(ch_label, is_in, "LPC+H-H2O", f"[LPC({ch_label})+H-H2O]+", _add(fa, C=8, H=17, N=1, O=4, P=1), True)
 
     # ---- Ether chains (O- / P-) — ONLY for ether lipid classes
     if ctx["is_ether"]:
@@ -1290,6 +1367,7 @@ def _precursor_nl_tail_ions(ctx: dict, positive: bool, adduct: str, precursor_mz
     serine = neutral_mass("C3H5NO2")
     glycerol = neutral_mass("C3H6O2")
     inositol = neutral_mass("C6H10O5")
+    insp = neutral_mass("C6H13O9P")
 
     for c, db, n_o in _acyl_candidates(ctx):
         if not _nl_feasible(ctx, c, db, n_o):
@@ -1310,6 +1388,7 @@ def _precursor_nl_tail_ions(ctx: dict, positive: bool, adduct: str, precursor_mz
                     add_nl(ch_label, is_in, "NL RCOOH+TMA", f"[M+Na - {ch_label} FA - TMA]+", fa_m + tma)
             elif base == "PE":
                 if adduct == "[M+Na]+":
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+Na - {ch_label} FA]+", fa_m)
                     add_nl(ch_label, is_in, "NL 43+RCOOH", f"[M+Na - C2H5N - {ch_label} FA]+", aziridine + fa_m)
                 elif adduct == "[M+H]+":
                     add_nl(ch_label, is_in, "NL ketene", f"[M+H - {ch_label} ketene]+", ket_m)
@@ -1323,6 +1402,17 @@ def _precursor_nl_tail_ions(ctx: dict, positive: bool, adduct: str, precursor_mz
             elif base in ("PG", "PA", "BMP"):
                 if adduct == "[M+NH4]+":
                     add_nl(ch_label, is_in, "NL NH3+RCOOH", f"[M+NH4 - NH3 - {ch_label} FA]+", _NH3 + fa_m)
+                elif adduct == "[M+Na]+":
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+Na - {ch_label} FA]+", fa_m)
+                else:
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
+            elif base == "PI":
+                if adduct == "[M+NH4]+":
+                    add_nl(ch_label, is_in, "NL NH3+RCOOH", f"[M+NH4 - NH3 - {ch_label} FA]+", _NH3 + fa_m)
+                    add_nl(ch_label, is_in, "NL NH3+InsP+RCOOH", f"[M+NH4 - NH3 - InsP - {ch_label} FA]+", _NH3 + insp + fa_m)
+                elif adduct == "[M+Na]+":
+                    add_nl(ch_label, is_in, "NL RCOOH", f"[M+Na - {ch_label} FA]+", fa_m)
+                    add_nl(ch_label, is_in, "NL Ins+RCOOH", f"[M+Na - Inositol - {ch_label} FA]+", inositol + fa_m)
                 else:
                     add_nl(ch_label, is_in, "NL RCOOH", f"[M+H - {ch_label} FA]+", fa_m)
             elif base in ("TG", "DG"):

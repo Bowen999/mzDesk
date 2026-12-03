@@ -387,3 +387,238 @@ def test_fragment_view_sets_only_colored_labels():
     peaks = [(138.0662, 100.0), (110.0713, 35.0), (195.0877, 80.0)]
     res = fv.build(caffeine, peaks, "[M+H]+", 195.0877, name="Caffeine", tree_depth=2)
     assert res["figure"]["only_colored_labels"] is True
+
+
+# ---------------------------------------------------------------- v1.2.9 [M+NH4]+ & [M+Na]+ rule coverage
+@pytest.mark.parametrize("name", [
+    "TG 16:0_18:1_18:2", "DG 16:0_18:1", "PG 16:0_18:1", "PI 16:0_18:1",
+    "PA 16:0_18:1", "MGDG 16:0_18:1", "DGDG 16:0_18:1", "SQDG 16:0_18:1",
+    "GlcADG 16:0_18:1", "BMP 18:1_18:1", "PMeOH 16:0_18:1", "PEtOH 16:0_18:1",
+])
+def test_nh4_minus_nh3_diagnostic_rule_across_classes(name):
+    lipid = _norm(name)
+    mh_mz = fr.theoretical_precursor_mz(lipid, "[M+H]+")
+    res = _ann_map(name, [mh_mz], positive=True, adduct="[M+NH4]+")[mh_mz]
+    assert res, f"{name} [M+NH4]+ missed -NH3 ([M+H]+) at {mh_mz:.4f}"
+    assert res[0]["role"] == "diagnostic" and res[0]["label"] == "-NH3"
+    assert abs(res[0]["err_ppm"]) < 0.2
+
+
+def test_pi_nh4_tail_neutral_losses():
+    lipid = _norm("PI 16:0_18:1")
+    prec = fr.theoretical_precursor_mz(lipid, "[M+NH4]+")
+    fa16 = fr.neutral_mass("C16H32O2")
+    insp = fr.neutral_mass("C6H13O9P")
+    nl_fa = prec - fr._NH3 - fa16
+    nl_head_fa = prec - fr._NH3 - insp - fa16
+    res = _ann_map("PI 16:0_18:1", [nl_fa, nl_head_fa], positive=True, adduct="[M+NH4]+")
+    assert any(a["role"] == "tail_input" and a["chain"] == "16:0" and a["ion_type"] == "NL NH3+RCOOH" for a in res[nl_fa])
+    assert any(a["role"] == "tail_input" and a["chain"] == "16:0" and a["ion_type"] == "NL NH3+InsP+RCOOH" for a in res[nl_head_fa])
+
+
+def test_na_adduct_enables_rco_and_rcoo58_and_class_rules():
+    # 1. [RCO]+ and [RCOO+58]+ are active under [M+Na]+ (no longer suppressed)
+    pe_tails = _ann_map("PE 16:0_18:1", [239.23694, 265.25259, 313.27372, 339.28937], positive=True, adduct="[M+Na]+")
+    assert pe_tails[239.23694][0]["role"] == "tail_input" and pe_tails[239.23694][0]["chain"] == "16:0"
+    assert pe_tails[265.25259][0]["role"] == "tail_input" and pe_tails[265.25259][0]["chain"] == "18:1"
+    assert pe_tails[313.27372][0]["role"] == "tail_input" and pe_tails[313.27372][0]["ion_type"] == "[RCOO+58]+"
+    assert pe_tails[339.28937][0]["role"] == "tail_input" and pe_tails[339.28937][0]["ion_type"] == "[RCOO+58]+"
+
+    # 2. PE [M+Na]+: PE head (142.0264), PE+Na head (164.0083), -NaPE (-163.0010), -RCOOH tail NL
+    p_pe = fr.theoretical_precursor_mz(_norm("PE 16:0_18:1"), "[M+Na]+")
+    pe_na_pe = p_pe - fr.neutral_mass("C2H7NO4PNa")
+    pe_fa16 = p_pe - fr.neutral_mass("C16H32O2")
+    pe = _ann_map("PE 16:0_18:1", [142.02637, 164.00832, pe_na_pe, pe_fa16], positive=True, adduct="[M+Na]+")
+    assert pe[142.02637][0]["role"] == "diagnostic" and pe[142.02637][0]["label"] == "PE head" and pe[142.02637][0]["formula"] == "C2H9NO4P+"
+    assert pe[164.00832][0]["role"] == "diagnostic" and pe[164.00832][0]["label"] == "PE+Na head"
+    assert pe[pe_na_pe][0]["role"] == "diagnostic" and pe[pe_na_pe][0]["label"] == "-NaPE"
+    assert pe[pe_fa16][0]["role"] == "tail_input" and pe[pe_fa16][0]["chain"] == "16:0" and pe[pe_fa16][0]["ion_type"] == "NL RCOOH"
+
+    # 3. SM [M+Na]+: 146.9818, 184.0733, -TMA, -PC head, -NaPC
+    p_sm = fr.theoretical_precursor_mz(_norm("SM d18:1/16:0"), "[M+Na]+")
+    sm_tma = p_sm - fr.neutral_mass("C3H9N")
+    sm_pc = p_sm - fr.neutral_mass("C5H14NO4P")
+    sm_napc = p_sm - fr.neutral_mass("C5H13NO4PNa")
+    sm = _ann_map("SM d18:1/16:0", [146.98177, 184.07332, sm_tma, sm_pc, sm_napc], positive=True, adduct="[M+Na]+")
+    assert sm[146.98177][0]["label"] == "PC+Na head" and sm[146.98177][0]["formula"] == "C2H5NaO4P+"
+    assert sm[184.07332][0]["label"] == "PC head" and sm[184.07332][0]["formula"] == "C5H15NO4P+"
+    assert sm[sm_tma][0]["label"] == "-TMA"
+    assert sm[sm_pc][0]["label"] == "-PC head"
+    assert sm[sm_napc][0]["label"] == "-NaPC"
+
+    # 4. PG [M+Na]+: G3P+Na, G3P-H2O+Na, -Glycerol, -G3P, -NaG3P, -RCOOH
+    p_pg = fr.theoretical_precursor_mz(_norm("PG 16:0_18:1"), "[M+Na]+")
+    pg_mzs = [195.00290, 176.99233, p_pg - fr.neutral_mass("C3H6O2"), p_pg - fr.neutral_mass("C3H9O6P"),
+              p_pg - fr.neutral_mass("C3H8O6PNa"), p_pg - fr.neutral_mass("C16H32O2")]
+    pg = _ann_map("PG 16:0_18:1", pg_mzs, positive=True, adduct="[M+Na]+")
+    assert [pg[m][0]["label"] for m in pg_mzs[:5]] == ["G3P+Na", "G3P-H2O+Na", "-Glycerol", "-G3P", "-NaG3P"]
+    assert pg[pg_mzs[5]][0]["role"] == "tail_input" and pg[pg_mzs[5]][0]["chain"] == "16:0"
+
+    # 5. PI [M+Na]+: InsP+Na, InsP-H2O+Na, Ins+Na, -Inositol, -InsP, -NaInsP, -RCOOH, -Inositol-RCOOH
+    p_pi = fr.theoretical_precursor_mz(_norm("PI 16:0_18:1"), "[M+Na]+")
+    pi_mzs = [283.01894, 265.00838, 203.05261, p_pi - fr.neutral_mass("C6H10O5"),
+              p_pi - fr.neutral_mass("C6H13O9P"), p_pi - fr.neutral_mass("C6H12O9PNa"),
+              p_pi - fr.neutral_mass("C16H32O2"), p_pi - fr.neutral_mass("C6H10O5") - fr.neutral_mass("C16H32O2")]
+    pi = _ann_map("PI 16:0_18:1", pi_mzs, positive=True, adduct="[M+Na]+")
+    assert [pi[m][0]["label"] for m in pi_mzs[:6]] == ["InsP+Na", "InsP-H2O+Na", "Ins+Na", "-Inositol", "-InsP", "-NaInsP"]
+    assert pi[pi_mzs[6]][0]["role"] == "tail_input" and pi[pi_mzs[6]][0]["chain"] == "16:0"
+    assert pi[pi_mzs[7]][0]["role"] == "tail_input" and pi[pi_mzs[7]][0]["chain"] == "16:0"
+
+    # 6. PA [M+Na]+: H3PO4+Na, G3P-H2O+Na, -H3PO4, -NaH2PO4, -RCOOH
+    p_pa = fr.theoretical_precursor_mz(_norm("PA 16:0_18:1"), "[M+Na]+")
+    pa_mzs = [120.96612, 176.99233, p_pa - fr.neutral_mass("H3PO4"),
+              p_pa - fr.neutral_mass("H2O4PNa"), p_pa - fr.neutral_mass("C16H32O2")]
+    pa = _ann_map("PA 16:0_18:1", pa_mzs, positive=True, adduct="[M+Na]+")
+    assert [pa[m][0]["label"] for m in pa_mzs[:4]] == ["H3PO4+Na", "G3P-H2O+Na", "-H3PO4", "-NaH2PO4"]
+    assert pa[pa_mzs[4]][0]["role"] == "tail_input" and pa[pa_mzs[4]][0]["chain"] == "16:0"
+
+    # 7. DGDG [M+Na]+: Hex2+Na, Hex2-H2O+Na, Gly-Hex2-H2O+Na, Gly-Hex2-2H2O+Na, Hex+Na, -Hex, -Hex2, -Hex2-H2O, -NaHex2, -RCOOH
+    p_dgdg = fr.theoretical_precursor_mz(_norm("DGDG 16:0_18:1"), "[M+Na]+")
+    dg_mzs = [365.10543, 347.09487, 421.13165, 403.12108, 203.05261,
+              p_dgdg - fr.neutral_mass("C6H10O5"), p_dgdg - fr.neutral_mass("C12H20O10"),
+              p_dgdg - fr.neutral_mass("C12H22O11"), p_dgdg - fr.neutral_mass("C12H21O11Na"),
+              p_dgdg - fr.neutral_mass("C16H32O2")]
+    dg = _ann_map("DGDG 16:0_18:1", dg_mzs, positive=True, adduct="[M+Na]+")
+    assert [dg[m][0]["label"] for m in dg_mzs[:9]] == [
+        "Hex2+Na", "Hex2-H2O+Na", "Gly-Hex2-H2O+Na", "Gly-Hex2-2H2O+Na", "Hex+Na",
+        "-Hex", "-Hex2", "-Hex2-H2O", "-NaHex2",
+    ]
+    assert dg[dg_mzs[9]][0]["role"] == "tail_input" and dg[dg_mzs[9]][0]["chain"] == "16:0"
+
+
+def test_formula_consistency_guard_strips_contradicting_metfrag_and_keeps_agreeing():
+    rows = [
+        # 1) Contradiction: MetFrag misassigns 184.0733 to C9H12O4 (+1.7 ppm) vs rule C5H15NO4P+ (-0.1 ppm)
+        {"mz": 184.0733, "intensity": 100.0, "rel": 100.0, "annotated": True, "kind": "fragment",
+         "ion_formula": "C9H12O4", "metfrag_ion": "[C9H13O4-H]+", "calc_mz": 184.0730, "ppm": 1.69,
+         "nl": 598.4938, "smiles": "CC(=O)OC=CC(=O)OC", "b64": "ZmFrZQ==", "svg": "<svg>bad</svg>"},
+        # 2) Agreement with different element order & charge sign: C2H5NaO4P vs C2H5O4NaP+
+        {"mz": 146.9818, "intensity": 80.0, "rel": 80.0, "annotated": True, "kind": "fragment",
+         "ion_formula": "C2H5NaO4P", "metfrag_ion": "[C2H4O4P+H]+Na+", "calc_mz": 146.9818, "ppm": 0.2,
+         "nl": 635.5853, "smiles": "CCOP(=O)([O-])O", "b64": "Z29vZA==", "svg": "<svg>ok</svg>"},
+        # 3) Rule without formula (NL rule): must keep MetFrag structure
+        {"mz": 577.5190, "intensity": 60.0, "rel": 60.0, "annotated": True, "kind": "fragment",
+         "ion_formula": "C37H69O4", "metfrag_ion": "[C37H69O4]+", "calc_mz": 577.5190, "ppm": 0.0,
+         "nl": 205.0480, "smiles": "CCCC(=O)OCC", "b64": "Z29vZDI=", "svg": "<svg>nl-ok</svg>"},
+    ]
+    rule_anns = [
+        [{"role": "diagnostic", "label": "PC head", "name": "Phosphocholine headgroup",
+          "ion_type": "Headgroup ion", "formula": "C5H15NO4P+", "theo_mz": 184.07332, "err_ppm": -0.11}],
+        [{"role": "diagnostic", "label": "PC+Na head", "name": "Cyclo-1,2-ethanediol phosphate + Na",
+          "ion_type": "Headgroup ion", "formula": "C2H5O4NaP+", "theo_mz": 146.98177, "err_ppm": 0.20}],
+        [{"role": "diagnostic", "label": "-NaPC", "name": "[M+Na - Na-Phosphocholine]+",
+          "ion_type": "Headgroup NL", "theo_mz": 577.51904, "err_ppm": -0.07}],
+    ]
+    cards, table_rows, stats = lf._enrich_peaks(rows, rule_anns, "[M+Na]+", 782.5671)
+    assert stats["n_explained"] == 3
+
+    # Peak 0 (contradicting): false MetFrag structure/SMILES/badge stripped, exact rule formula/mass used
+    c0, r0 = cards[0], table_rows[0]
+    assert c0["on"] is True and c0["role"] == "diagnostic"
+    assert c0["img"] == "" and "svg" not in c0 and "smiles" not in c0
+    assert "MetFrag" not in c0["kind"]
+    assert not any(t["role"] == "fragment" for t in r0[2]["kind_tags"])
+    assert r0[3] == "C5H15NO4P+" and r0[4] == "184.0733" and r0[7] == ""
+    assert ["Ion formula", "C5H15NO4P+"] in c0["rows"]
+
+    # Peak 1 (agreeing): keeps MetFrag structure, SMILES, and MetFrag pill
+    c1, r1 = cards[1], table_rows[1]
+    assert c1["svg"] == "<svg>ok</svg>" and c1["smiles"] == "CCOP(=O)([O-])O"
+    assert "MetFrag" in c1["kind"] and any(t["role"] == "fragment" for t in r1[2]["kind_tags"])
+    assert r1[7]["svg"] == "<svg>ok</svg>"
+
+    # Peak 2 (rule has no formula): keeps MetFrag structure & formula
+    c2, r2 = cards[2], table_rows[2]
+    assert c2["svg"] == "<svg>nl-ok</svg>" and r2[3] == "C37H69O4" and r2[7]["svg"] == "<svg>nl-ok</svg>"
+
+
+def test_formula_consistency_guard_ignores_tail_other_collisions():
+    # (a) Real [M+Na]+ fragment 335.2557 (C19H36NaO3, +0.1 ppm) within 7 ppm of hypothetical tail_other 18:3 (C21H35O3+, -7.1 ppm)
+    # (b) Primary no-formula diagnostic NL rule + secondary tail_other rule with different formula
+    rows = [
+        {"mz": 335.2557, "intensity": 100.0, "rel": 100.0, "annotated": True, "kind": "fragment",
+         "ion_formula": "C19H36NaO3", "metfrag_ion": "[C19H36O3]+Na+", "calc_mz": 335.25567, "ppm": 0.10,
+         "nl": 405.2644, "smiles": "CCCCCCCCCCCCCCCC(=O)OCC(O)C", "b64": "c29kaXVt", "svg": "<svg>na-frag</svg>"},
+        {"mz": 577.5190, "intensity": 80.0, "rel": 80.0, "annotated": True, "kind": "fragment",
+         "ion_formula": "C37H69O4", "metfrag_ion": "[C37H69O4]+", "calc_mz": 577.51904, "ppm": -0.07,
+         "nl": 163.0010, "smiles": "CCCCCCCC=CCCCCCCC(=O)OCC", "b64": "ZGFn", "svg": "<svg>dag-nl</svg>"},
+    ]
+    rule_anns = [
+        [{"role": "tail_other", "label": "18:3 (other)", "name": "FA 18:3 [RCOO+58]+", "chain": "18:3",
+          "is_input_chain": False, "ion_type": "[RCOO+58]+", "formula": "C21H35O3+", "theo_mz": 335.25807, "err_ppm": -7.07}],
+        [{"role": "diagnostic", "label": "-NaPE", "name": "[M+Na - Na-Phosphoethanolamine]+",
+          "ion_type": "Headgroup NL", "theo_mz": 577.51904, "err_ppm": -0.07},
+         {"role": "tail_other", "label": "22:6 (other)", "name": "Hypothetical other tail", "chain": "22:6",
+          "is_input_chain": False, "ion_type": "Other", "formula": "C35H65O6+", "theo_mz": 577.5200, "err_ppm": -1.7}],
+    ]
+    cards, table_rows, stats = lf._enrich_peaks(rows, rule_anns, "[M+Na]+", 740.5201)
+    assert stats["n_explained"] == 2
+    assert stats["other_tail_only_count"] == 0
+
+    # Peak 0: MetFrag C19H36NaO3 structure, formula, and explained status preserved despite tail_other 18:3 collision
+    c0, r0 = cards[0], table_rows[0]
+    assert c0["on"] is True and c0["svg"] == "<svg>na-frag</svg>" and c0["smiles"] == "CCCCCCCCCCCCCCCC(=O)OCC(O)C"
+    assert "MetFrag" in c0["kind"] and any(t["role"] == "fragment" for t in r0[2]["kind_tags"])
+    assert r0[3] == "C19H36NaO3" and r0[4] == "335.2557" and r0[7]["svg"] == "<svg>na-frag</svg>"
+
+    # Peak 1: Primary no-formula diagnostic NL + secondary tail_other keeps MetFrag structure & C37H69O4 formula
+    c1, r1 = cards[1], table_rows[1]
+    assert c1["on"] is True and c1["svg"] == "<svg>dag-nl</svg>" and r1[3] == "C37H69O4" and r1[7]["svg"] == "<svg>dag-nl</svg>"
+
+
+@needs_java
+def test_pe_na_real_sodiated_fragments_survive_tail_other_isobar_collision():
+    # End-to-end repro on PE 16:0_18:1 [M+Na]+: real sodiated fragments 335.2557 (C19H36NaO3) and 361.2713 (C21H38NaO3)
+    # sit ~7 ppm from tail_other 18:3 / 20:4 [RCOO+58]+ due to C2 - HNa = 2.406 mDa; all 4/4 peaks must stay explained with SVGs!
+    pe_ms2 = "142.0264 40\n335.2557 50\n361.2713 55\n740.5201 80"
+    q = lf.parse_inputs({
+        "lipid": {"mode": "Lipid name", "value": "PE 16:0_18:1"},
+        "precursor": {"precursor_mz": "740.5201", "ion_mode": "Positive", "adduct": "Auto"},
+        "ms2": {"source": "Paste", "value": pe_ms2},
+    })
+    r = lf.run_query(q)
+    blocks = {b["id"]: b for b in r["blocks"]}
+    assert blocks["summary"]["data"]["values"]["Explained peaks"] == "4 / 4"
+    rows = {row[0]: row for row in blocks["peaks"]["data"]["rows"]}
+    assert rows["335.2557"][3] == "C19H36NaO3" and "<svg" in rows["335.2557"][7]["svg"]
+    assert rows["361.2713"][3] == "C21H38NaO3" and "<svg" in rows["361.2713"][7]["svg"]
+    assert rows["142.0264"][3] == "C2H9NO4P" and "<svg" in rows["142.0264"][7]["svg"]
+
+
+def test_positive_auto_adduct_spectrum_scan_for_neutral_and_ammonium_classes():
+    for name in (
+        "TG 16:0_18:1_18:2", "DG 16:0_18:1", "MG 16:0", "CE 18:1",
+        "MGDG 16:0_18:1", "DGDG 16:0_18:1", "SQDG 16:0_18:1",
+        "GlcADG 16:0_18:1", "AcylGlcADG 16:0_18:1_18:2",
+        "PMeOH 16:0_18:1", "PEtOH 16:0_18:1", "BMP 18:1_18:1", "HBMP 16:0_18:1_18:1",
+    ):
+        lipid = _norm(name)
+        ill, *_ = lipid_page.illustrate(lipid, name)
+        smi = ill.smiles if ill else None
+        p_nh4 = fr.theoretical_precursor_mz(lipid, "[M+NH4]+")
+        p_na = fr.theoretical_precursor_mz(lipid, "[M+Na]+")
+        p_h = fr.theoretical_precursor_mz(lipid, "[M+H]+")
+
+        # When both [M+NH4]+ and [M+H]+ (-NH3 fragment) are present, [M+NH4]+ wins
+        q_nh4 = lf.parse_inputs({
+            "lipid": {"mode": "Lipid name", "value": name},
+            "precursor": {"precursor_mz": "", "ion_mode": "Positive", "adduct": "Auto"},
+            "ms2": {"source": "Paste", "value": f"239.2369 20\n{p_h:.5f} 30\n{p_nh4:.5f} 80"},
+        })
+        assert lf._resolve_adduct(q_nh4, smi) == ("[M+NH4]+", None), name
+
+        # When [M+Na]+ is present (and no [M+NH4]+), [M+Na]+ wins
+        q_na = lf.parse_inputs({
+            "lipid": {"mode": "Lipid name", "value": name},
+            "precursor": {"precursor_mz": "", "ion_mode": "Positive", "adduct": "Auto"},
+            "ms2": {"source": "Paste", "value": f"239.2369 20\n{p_na:.5f} 80"},
+        })
+        assert lf._resolve_adduct(q_na, smi) == ("[M+Na]+", None), name
+
+        # When no precursor peak is present in the spectrum, falls back to [M+H]+
+        q_none = lf.parse_inputs({
+            "lipid": {"mode": "Lipid name", "value": name},
+            "precursor": {"precursor_mz": "", "ion_mode": "Positive", "adduct": "Auto"},
+            "ms2": {"source": "Paste", "value": "239.2369 20\n313.2737 40"},
+        })
+        assert lf._resolve_adduct(q_none, smi) == ("[M+H]+", None), name

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 from dataclasses import dataclass, field
 
 from mzdesk.api import common
@@ -167,28 +168,51 @@ def pick_adduct_no_structure(lipid, positive, precursor_mz):
                      f"({default} is {theo:.4f}); {default} was used. Choose the adduct, or check the precursor m/z and the lipid.")
 
 
+_POS_AMMONIUM_CLASSES = frozenset({
+    "TG", "TG-ether",
+    "DG", "DG-ether",
+    "MG", "MG-ether",
+    "ST-oacyl",
+    "DG-Hex", "DG-Hex-ether", "MG-Hex",
+    "DG-Hex2", "DG-Hex2-ether", "MG-Hex2",
+    "DG-sq", "MG-sq", "MG-sq-ether",
+    "DG-HexA", "DG-HexA-oacyl",
+    "PA-OMe", "PA-OEt",
+    "BMP", "BMP-oacyl",
+})
+
+
+def _scan_spectrum_adduct(q, smiles, candidates, fallback):
+    """Scan observed spectrum peaks for the first matching candidate adduct within precursor tolerance."""
+    from mzdesk.lipid import fragment_rules as fr
+    from mzdesk.ms2 import metfrag_engine as mf
+
+    for cand in candidates:
+        if smiles:
+            info = mf.precursor_info(smiles, cand)
+            theo = None if info.get("error") else info["theo_mz"]
+        else:
+            theo = fr.theoretical_precursor_mz(q.lipid, cand)
+        if theo is None:
+            continue
+        tol = max(PRECURSOR_TOL_DA, theo * PRECURSOR_TOL_PPM * 1e-6)
+        if any(abs(mz - theo) <= tol for mz, _ in q.peaks):
+            return cand, None
+    return fallback, None
+
+
 def _resolve_adduct(q, smiles):
-    """Resolve user-chosen or Auto adduct; in negative mode for zwitterionic PC/SM with no precursor m/z, prefer formate/acetate/chloride."""
+    """Resolve user-chosen or Auto adduct; scan spectrum peaks when precursor m/z is blank for adduct-specific classes."""
     if q.adduct:
         return q.adduct, None
     base = (q.lipid.get("class_nucleus") or "").strip() if q.lipid else ""
+    cf = (q.lipid.get("class_full") or "").strip() if q.lipid else ""
     if q.precursor_mz is None and not q.positive and base in ("PC", "SM", "Cer"):
-        from mzdesk.lipid import fragment_rules as fr
-        from mzdesk.ms2 import metfrag_engine as mf
-
         cands = ("[M+HCOO]-", "[M+CH3COO]-", "[M+Cl]-") if base in ("PC", "SM") else ("[M-H]-", "[M+HCOO]-", "[M+CH3COO]-", "[M+Cl]-")
-        for cand in cands:
-            if smiles:
-                info = mf.precursor_info(smiles, cand)
-                theo = None if info.get("error") else info["theo_mz"]
-            else:
-                theo = fr.theoretical_precursor_mz(q.lipid, cand)
-            if theo is None:
-                continue
-            tol = max(PRECURSOR_TOL_DA, theo * PRECURSOR_TOL_PPM * 1e-6)
-            if any(abs(mz - theo) <= tol for mz, _ in q.peaks):
-                return cand, None
-        return ("[M+HCOO]-" if base in ("PC", "SM") else "[M-H]-"), None
+        fallback = "[M+HCOO]-" if base in ("PC", "SM") else "[M-H]-"
+        return _scan_spectrum_adduct(q, smiles, cands, fallback)
+    if q.precursor_mz is None and q.positive and cf in _POS_AMMONIUM_CLASSES:
+        return _scan_spectrum_adduct(q, smiles, ("[M+NH4]+", "[M+Na]+", "[M+H]+"), "[M+H]+")
     if smiles:
         return pick_adduct(smiles, q.positive, q.precursor_mz)
     return pick_adduct_no_structure(q.lipid, q.positive, q.precursor_mz)
@@ -376,6 +400,19 @@ def _peak_kind_cell(a, anns, card):
     return {"kind_tags": tags, "text": " · ".join(t["label"] for t in tags), "modal": dict(card)}
 
 
+def _formula_counts(formula: str) -> dict[str, int]:
+    """Normalize an ion or neutral formula (stripping charge signs/radical dots) to {element: count}."""
+    if not formula:
+        return {}
+    cleaned = re.sub(r"[\s+\-·•.]+$", "", formula.strip())
+    counts: dict[str, int] = {}
+    for el, n in re.findall(r"([A-Z][a-z]?)(\d*)", cleaned):
+        val = int(n) if n else 1
+        if val:
+            counts[el] = counts.get(el, 0) + val
+    return counts
+
+
 def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
     """Merge MetFrag rows with LipidMatch rule annotations -> (cards, table_rows, stats)."""
     from mzdesk.api.common import fmt, signed
@@ -404,7 +441,21 @@ def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
     other_tail_only_count = 0
 
     for i, (a, anns) in enumerate(zip(rows, rule_anns)):
-        metfrag_explained = bool(a["annotated"])
+        row_a = a
+        metfrag_explained = bool(row_a["annotated"])
+        contradicted_rule = None
+        if metfrag_explained and row_a["kind"] == "fragment" and anns:
+            mf_counts = _formula_counts(row_a.get("ion_formula", ""))
+            rule_with_formula = [
+                (x, fc) for x in anns
+                if x["role"] in ("diagnostic", "tail_input") and (fc := _formula_counts(x.get("formula", "")))
+            ]
+            if mf_counts and rule_with_formula and not any(mf_counts == fc for _, fc in rule_with_formula):
+                contradicted_rule = rule_with_formula[0][0]
+                row_a = dict(row_a)
+                row_a.update(annotated=False, kind="", b64="", svg="", smiles="", metfrag_ion="")
+                metfrag_explained = False
+
         has_diag = any(x["role"] == "diagnostic" for x in anns)
         has_tail_input = any(x["role"] == "tail_input" for x in anns)
         has_tail_other = any(x["role"] == "tail_other" for x in anns)
@@ -412,7 +463,7 @@ def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
         other_tail_only = has_tail_other and not explained
 
         if explained:
-            explained_rows.append(a)
+            explained_rows.append(row_a)
         if has_diag:
             n_diag_peaks += 1
             for x in anns:
@@ -439,7 +490,7 @@ def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
                 if x["role"] == "tail_other" and ch not in other_tail_only_chains:
                     other_tail_only_chains.append(ch)
 
-        if a["kind"] == "precursor":
+        if row_a["kind"] == "precursor":
             role = "precursor"
         elif anns:
             role = anns[0]["role"]
@@ -448,17 +499,22 @@ def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
         else:
             role = ""
 
-        # Keep MetFrag formula/mass/structure when MetFrag explained it; fill from primary rule when rule-only
+        # Keep MetFrag formula/mass/structure when MetFrag agrees with matched rules; fall back to primary rule otherwise
         if metfrag_explained:
-            ion_formula = a["ion_formula"] or (anns[0].get("formula", "") if anns else "")
-            calc_mz = a["calc_mz"]
-            ppm = a["ppm"]
-            nl = a["nl"]
+            ion_formula = row_a["ion_formula"] or (anns[0].get("formula", "") if anns else "")
+            calc_mz = row_a["calc_mz"]
+            ppm = row_a["ppm"]
+            nl = row_a["nl"]
+        elif contradicted_rule is not None:
+            ion_formula = contradicted_rule["formula"]
+            calc_mz = contradicted_rule["theo_mz"]
+            ppm = contradicted_rule["err_ppm"]
+            nl = (prec_for_nl - row_a["mz"]) if prec_for_nl is not None else None
         elif anns:
             ion_formula = anns[0].get("formula", "")
             calc_mz = anns[0]["theo_mz"]
             ppm = anns[0]["err_ppm"]
-            nl = (prec_for_nl - a["mz"]) if prec_for_nl is not None else None
+            nl = (prec_for_nl - row_a["mz"]) if prec_for_nl is not None else None
         else:
             ion_formula, calc_mz, ppm, nl = "", None, None, None
 
@@ -471,9 +527,9 @@ def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
             card_rows.append(["Mass error", f"{signed(ppm, 1)} ppm"])
         if role != "precursor" and nl is not None:
             card_rows.append(["Neutral loss", fmt(nl, 4)])
-        card_rows.append(["Rel. intensity", f"{fmt(a['rel'], 1)} %"])
+        card_rows.append(["Rel. intensity", f"{fmt(row_a['rel'], 1)} %"])
 
-        mf_suffix = " · MetFrag" if (metfrag_explained and a["kind"] == "fragment") else ""
+        mf_suffix = " · MetFrag" if (metfrag_explained and row_a["kind"] == "fragment") else ""
         if role == "precursor":
             kind_str = f"Precursor ion · {adduct}"
         elif role == "diagnostic":
@@ -488,12 +544,12 @@ def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
         else:
             kind_str = "Not explained"
 
-        img = f"data:image/png;base64,{a['b64']}" if a.get("b64") else ""
-        svg = a.get("svg") or ""
-        smiles = a.get("smiles") or ""
+        img = f"data:image/png;base64,{row_a['b64']}" if row_a.get("b64") else ""
+        svg = row_a.get("svg") or ""
+        smiles = row_a.get("smiles") or ""
 
         card = {
-            "mz": a["mz"], "rel": a["rel"], "on": explained, "kind": kind_str,
+            "mz": row_a["mz"], "rel": row_a["rel"], "on": explained, "kind": kind_str,
             "role": role, "rows": card_rows, "img": img,
         }
         if svg:
@@ -505,31 +561,31 @@ def _enrich_peaks(rows, rule_anns, adduct, prec_for_nl):
         if role == "diagnostic":
             card["color"] = theme.LIPID_DIAGNOSTIC
             card["ink"] = theme.LIPID_DIAGNOSTIC_TEXT
-            card["label"] = f"{a['mz']:.4f}<br>{anns[0]['label']}"
+            card["label"] = f"{row_a['mz']:.4f}<br>{anns[0]['label']}"
             card["force_label"] = True
         elif role == "tail_input":
             card["color"] = theme.LIPID_TAIL_INPUT
             card["ink"] = theme.LIPID_TAIL_INPUT_TEXT
-            card["label"] = f"{a['mz']:.4f}<br>{anns[0]['label']}"
+            card["label"] = f"{row_a['mz']:.4f}<br>{anns[0]['label']}"
             card["force_label"] = True
         elif role == "tail_other":
             card["color"] = theme.LIPID_TAIL_OTHER
             card["ink"] = theme.LIPID_TAIL_OTHER_TEXT
-            card["label"] = f"{a['mz']:.4f}<br>{anns[0]['label']}"
+            card["label"] = f"{row_a['mz']:.4f}<br>{anns[0]['label']}"
             card["force_label"] = i in top_other_idx
         if svg or img or smiles or anns or explained:
             card["clickable"] = True
 
         cards.append(card)
         table_rows.append([
-            fmt(a["mz"], 4),
-            fmt(a["rel"], 1),
-            _peak_kind_cell(a, anns, card),
+            fmt(row_a["mz"], 4),
+            fmt(row_a["rel"], 1),
+            _peak_kind_cell(row_a, anns, card),
             ion_formula or common.MISSING,
             fmt(calc_mz, 4),
             signed(ppm, 1) if ppm is not None else common.MISSING,
             fmt(nl, 4) if (role != "precursor" and nl is not None) else common.MISSING,
-            ms2.fragment_structure_cell(a, card),
+            ms2.fragment_structure_cell(row_a, card),
         ])
 
     diag_labels = diag_head_labels + [x for x in diag_backbone_labels if x not in diag_head_labels]

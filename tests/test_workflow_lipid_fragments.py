@@ -296,3 +296,28 @@ def test_the_job_api_runs_the_workflow():
     assert result["pipeline"] == "lipid_fragments" and [s["status"] for s in result["steps"]] == ["done", "done", "done"]
     assert ("Tree depth", "2") in [tuple(f) for f in result["answer"]["facts"]]
     assert body["steps"][2]["blocks"][0]["id"] == "summary"                              # a step's blocks reach the job while it runs
+
+
+@needs_java
+def test_positive_tg_nh4_blank_precursor_and_pc_na_end_to_end():
+    # TG 16:0_18:1_18:2 with blank precursor: Positive Auto scan detects [M+NH4]+ and dual-pass annotates [M+H]+ (857.7593)
+    tg_ms2 = "239.2369 25\n313.2737 40\n337.2737 42\n339.2894 45\n575.5034 90\n577.5190 85\n601.5190 100\n857.7593 30\n874.7858 80"
+    r_tg = lf.run_query(lf.parse_inputs(form("TG 16:0_18:1_18:2", ion="Positive", mz="", ms2={"source": "Paste", "value": tg_ms2})))
+    assert [s["status"] for s in r_tg["steps"]] == ["done", "done", "done"]
+    assert dict(r_tg["answer"]["facts"])["Adduct"] == "[M+NH4]+ (Auto)"
+    tg_blocks = {b["id"]: b for b in r_tg["blocks"]}
+    assert tg_blocks["summary"]["data"]["values"]["Explained peaks"] == "9 / 9"
+    tg_rows = {row[0]: row for row in tg_blocks["peaks"]["data"]["rows"]}
+    assert "Diagnostic: -NH3" in tg_rows["857.7593"][2]["text"] and tg_rows["857.7593"][3] == "C55H101O6"
+    assert "<svg" in tg_rows["857.7593"][7]["svg"]
+
+    # PC 16:0_18:1 [M+Na]+: 184.0733 gets exact C5H15NO4P (NOT C9H12O4), and sodiated 146.9818 is preserved
+    pc_ms2 = "146.9818 60\n184.0733 40\n577.5191 55\n599.5011 75\n723.4936 100\n782.5670 80"
+    r_pc = lf.run_query(lf.parse_inputs(form("PC 16:0_18:1", ion="Positive", mz="782.5670", ms2={"source": "Paste", "value": pc_ms2})))
+    assert dict(r_pc["answer"]["facts"])["Adduct"] == "[M+Na]+ (Auto)"
+    pc_blocks = {b["id"]: b for b in r_pc["blocks"]}
+    assert pc_blocks["summary"]["data"]["values"]["Explained peaks"] == "6 / 6"
+    pc_rows = {row[0]: row for row in pc_blocks["peaks"]["data"]["rows"]}
+    assert "Diagnostic: PC head" in pc_rows["184.0733"][2]["text"] and pc_rows["184.0733"][3] == "C5H15NO4P"
+    assert "<svg" in pc_rows["184.0733"][7]["svg"]
+    assert "Diagnostic: PC+Na head" in pc_rows["146.9818"][2]["text"] and pc_rows["146.9818"][3] == "C2H5NaO4P"

@@ -13,6 +13,7 @@ import math
 import re
 import subprocess
 import tempfile
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -332,16 +333,133 @@ DEFAULT_SPECTRUM = """139.00977 3
 773.53589 416"""
 
 
+_DUAL_PASS_ADDUCTS = frozenset({"[M+NH4]+", "[M+Na]+"})
+_ADDUCT_TAG_RE = {
+    "[M+NH4]+": re.compile(r'\+\d*NH4(?=[+-]|$)'),
+    "[M+Na]+":  re.compile(r'\+\d*Na(?=[+-]|$)'),
+}
+
+
+def _retains_precursor_adduct(metfrag_ion, adduct):
+    """True when MetFrag's ion string retains the precursor's +NH4 or +Na adduct outside brackets."""
+    pat = _ADDUCT_TAG_RE.get(adduct)
+    if pat is None:
+        return False
+    m = re.match(r'\s*\[[^\]]+\](.*)$', metfrag_ion or "")
+    return bool(m and pat.search(m.group(1)))
+
+
+def _decode_metfrag_hit(mz, ion, frag_smiles, positive):
+    """Decode one MetFrag peak match into formula, theoretical m/z, ppm error, and H-shift."""
+    counts, hshift = decode_metfrag_ion(ion)
+    calc = ion_mz(counts, positive) if counts else None
+    ppm = ((mz - calc) / calc * 1e6) if calc else None
+    return {
+        "metfrag_ion": ion,
+        "ion_formula": formula_str(counts) if counts else ion,
+        "calc_mz": calc,
+        "ppm": ppm,
+        "hshift": hshift,
+        "smiles": frag_smiles,
+    }
+
+
+def _prefer_mh_hit(adduct, mz, primary_hit, mh_hit, tol_abs, tol_ppm):
+    """Decide whether a companion [M+H]+ (mode=1) hit should fill or override a primary [M+NH4]+/[M+Na]+ hit."""
+    if mh_hit is None:
+        return False
+    if primary_hit is None:
+        if adduct == "[M+NH4]+":
+            return True
+        if adduct == "[M+Na]+":
+            calc, ppm = mh_hit["calc_mz"], mh_hit["ppm"]
+            if calc is None or ppm is None:
+                return False
+            eff_ppm = min(tol_ppm, 5.0) if tol_ppm > 0 else 5.0
+            max_da = min(tol_abs + calc * min(tol_ppm, 5.0) / 1e6, 0.005)
+            return abs(ppm) <= eff_ppm and abs(mz - calc) <= max_da
+        return False
+    if _retains_precursor_adduct(primary_hit["metfrag_ion"], adduct):
+        return False
+    p_ppm, h_ppm = primary_hit["ppm"], mh_hit["ppm"]
+    if h_ppm is None:
+        return False
+    if p_ppm is None:
+        return True
+    if adduct == "[M+NH4]+":
+        if abs(h_ppm) + 0.5 < abs(p_ppm) or (abs(h_ppm) <= 0.5 and abs(p_ppm) > 1.0):
+            return True
+        return mh_hit["ion_formula"] == primary_hit["ion_formula"] and abs(mh_hit["hshift"]) < abs(primary_hit["hshift"])
+    if adduct == "[M+Na]+":
+        if abs(h_ppm) + 0.5 < abs(p_ppm) or (abs(h_ppm) <= 0.5 < abs(p_ppm)):
+            return True
+        return mh_hit["ion_formula"] == primary_hit["ion_formula"] and abs(mh_hit["hshift"]) < abs(primary_hit["hshift"])
+    return False
+
+
+def _exec_metfrag_pass(java, tmp, candidate_path, peaks_subset, metfrag_formula, mode, positive,
+                       tree_depth, tol_abs, tol_ppm, timeout_s, sample_name="sample"):
+    """Run one MetFrag CLI invocation inside ``tmp`` and return (n_rows, formulas, smiles_dict)."""
+    peaks_path = tmp / f"peaks_{sample_name}.txt"
+    with open(peaks_path, "w") as f:
+        for mz, inten in peaks_subset:
+            f.write(f"{mz:.5f} {inten:.10g}\n")
+    param_path = tmp / f"param_{sample_name}.txt"
+    params = [
+        f"PeakListPath = {peaks_path}",
+        "MetFragDatabaseType = LocalCSV",
+        f"LocalDatabasePath = {candidate_path}",
+        f"NeutralPrecursorMolecularFormula = {metfrag_formula}",
+        f"PrecursorIonMode = {mode}",
+        f"IsPositiveIonMode = {positive}",
+        "MetFragCandidateWriter = FragmentSmilesPSV",
+        f"SampleName = {sample_name}",
+        f"ResultsPath = {tmp / 'results'}",
+        f"MaximumTreeDepth = {tree_depth}",
+        f"FragmentPeakMatchAbsoluteMassDeviation = {tol_abs}",
+        f"FragmentPeakMatchRelativeMassDeviation = {tol_ppm}",
+        "DatabaseSearchRelativeMassDeviation = 10",
+        "MetFragPreProcessingCandidateFilter = UnconnectedCompoundFilter",
+    ]
+    with open(param_path, "w") as f:
+        f.write("\n".join(params))
+    try:
+        proc = subprocess.run(
+            [java, "-jar", str(JAR), str(param_path)],
+            capture_output=True, text=True, timeout=timeout_s)
+    except FileNotFoundError:
+        raise MetFragError("Java was not found on PATH — MetFrag needs a Java 8+ runtime.") from None
+    except subprocess.TimeoutExpired:
+        raise MetFragError(
+            f"MetFrag timed out after {timeout_s:g} s — try a lower tree depth.") from None
+    log = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    if proc.returncode != 0:
+        raise MetFragError(f"MetFrag failed (exit code {proc.returncode}).", log[-4000:])
+    psv_path = tmp / "results" / f"{sample_name}.psv"
+    if not psv_path.exists():
+        raise MetFragError("MetFrag finished without writing a result file.", log[-4000:])
+    n_rows = sum(1 for ln in psv_path.read_text(encoding="utf-8").splitlines() if ln.strip())
+    formulas, smiles_dict = parse_metfrag_psv(psv_path)
+    return n_rows, formulas, smiles_dict
+
+
 def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_ppm, *, timeout_s=METFRAG_TIMEOUT_S, progress=None):
     """Run MetFrag on one candidate and return per-peak annotations.
 
-    ``progress(fraction, text)``, if given, is called before MetFrag starts (0.06), when it has finished (0.60) and while the fragment
-    structures are drawn (0.60-0.80); the fragment view (fragment_view.py) takes the rest of the range.
+    ``progress(fraction, text)``, if given, is called before MetFrag starts (0.06), before an optional
+    protonated companion pass for [M+NH4]+/[M+Na]+ (0.35), when fragmentation finishes (0.60) and while
+    the fragment structures are drawn (0.60-0.80); the fragment view (fragment_view.py) takes the rest.
 
     ``precursor_mz`` is the measured precursor (None = use the theoretical m/z of the
     structure + adduct); it is used for neutral losses and a mismatch warning. MetFrag
     itself only receives the neutral formula and the ion mode. A peak is matched with
     MetFrag's own rule |Δm| <= tol_abs + tol_ppm·m/z·1e-6.
+
+    For [M+NH4]+ and [M+Na]+, MetFrag 2.5.2 tests only [+NH4/+Na] and adduct-free [Frag]+ (0-e,
+    not +H-e), which misses depth-0 [M+NH4 - NH3]+ ([M+H]+) and depth-1 [Frag+H]+H+ protonated ions
+    (or misassigns them to high-ppm adduct-free formulas). A sequential companion [M+H]+ (mode=1)
+    pass is therefore run ONLY on the subset of non-precursor peaks left unannotated or matched
+    adduct-free in pass 1 (zero extra peak JVM memory, skipped when no such peaks exist).
     """
     if adduct not in ADDUCTS:
         raise ValueError(f"Unsupported adduct {adduct!r}.")
@@ -379,6 +497,20 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
     tick = progress or (lambda fraction, text: None)
     if not JAR.exists():
         raise MetFragError(f"MetFrag JAR not found at {JAR}.")
+    java = paths.find_java()          # `java` on PATH, else the runtime of the jdk4py package
+    if java is None:
+        raise MetFragError("Java was not found on PATH (and the jdk4py package is not installed) — MetFrag needs a Java 8+ runtime.")
+
+    tol_prec = tol_abs + theo_mz * tol_ppm / 1e6        # MetFrag's peak window (absolute + relative)
+    dual_pass = adduct in _DUAL_PASS_ADDUCTS
+    mh_add = ADDUCTS["[M+H]+"] if dual_pass else None
+    theo_mh = (mono_mass + _adduct_shift(mh_add, mol)) if dual_pass else None
+    tol_mh = (tol_abs + theo_mh * tol_ppm / 1e6) if dual_pass else 0.0
+    mh_ion_formula = formula_str(_add_counts(_formula_counts(mol_formula), mh_add["delta"])) if dual_pass else ""
+    mh_metfrag_ion = f"[{metfrag_formula}]+H+" if dual_pass else ""
+
+    t0 = time.monotonic()
+    mh_formulas, mh_smiles_dict = {}, {}
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
         (tmp / "results").mkdir(exist_ok=True)
@@ -386,58 +518,40 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
         with open(candidate_path, "w") as f:
             f.write('"Identifier","InChI","MonoisotopicMass","MolecularFormula","SMILES","InChIKey","CompoundName"\n')
             f.write(f'"candidate","{inchi}","{mono_mass:.6f}","{metfrag_formula}","{neutral_smiles}","{inchikey}","candidate"\n')
-        peaks_path = tmp / "peaks.txt"
-        with open(peaks_path, "w") as f:
-            for mz, inten in peaks:
-                f.write(f"{mz:.5f} {inten:.10g}\n")
-        param_path = tmp / "param.txt"
-        params = [
-            f"PeakListPath = {peaks_path}",
-            "MetFragDatabaseType = LocalCSV",
-            f"LocalDatabasePath = {candidate_path}",
-            f"NeutralPrecursorMolecularFormula = {metfrag_formula}",
-            f"PrecursorIonMode = {add['mode']}",
-            f"IsPositiveIonMode = {positive}",
-            "MetFragCandidateWriter = FragmentSmilesPSV",
-            "SampleName = sample",
-            f"ResultsPath = {tmp / 'results'}",
-            f"MaximumTreeDepth = {tree_depth}",
-            f"FragmentPeakMatchAbsoluteMassDeviation = {tol_abs}",
-            f"FragmentPeakMatchRelativeMassDeviation = {tol_ppm}",
-            "DatabaseSearchRelativeMassDeviation = 10",
-            "MetFragPreProcessingCandidateFilter = UnconnectedCompoundFilter",
-        ]
-        with open(param_path, "w") as f:
-            f.write("\n".join(params))
         tick(0.06, "MetFrag is fragmenting the structure")
-        java = paths.find_java()          # `java` on PATH, else the runtime of the jdk4py package
-        if java is None:
-            raise MetFragError("Java was not found on PATH (and the jdk4py package is not installed) — MetFrag needs a Java 8+ runtime.")
-        try:
-            proc = subprocess.run(
-                [java, "-jar", str(JAR), str(param_path)],
-                capture_output=True, text=True, timeout=timeout_s)
-        except FileNotFoundError:
-            raise MetFragError("Java was not found on PATH — MetFrag needs a Java 8+ runtime.") from None
-        except subprocess.TimeoutExpired:
-            raise MetFragError(
-                f"MetFrag timed out after {timeout_s:g} s — try a lower tree depth.") from None
-        log = ((proc.stdout or "") + (proc.stderr or "")).strip()
-        if proc.returncode != 0:
-            raise MetFragError(f"MetFrag failed (exit code {proc.returncode}).", log[-4000:])
-        psv_path = tmp / "results" / "sample.psv"
-        if not psv_path.exists():
-            raise MetFragError("MetFrag finished without writing a result file.", log[-4000:])
-        n_rows = sum(1 for ln in psv_path.read_text(encoding="utf-8").splitlines() if ln.strip())
-        formulas, smiles_dict = parse_metfrag_psv(psv_path)
+        n_rows, formulas, smiles_dict = _exec_metfrag_pass(
+            java, tmp, candidate_path, peaks, metfrag_formula, add["mode"], positive,
+            tree_depth, tol_abs, tol_ppm, timeout_s, sample_name="sample")
+        keys = sorted(formulas)
+        if dual_pass and n_rows >= 2:
+            rescue_peaks = []
+            for mz, inten in peaks:
+                if abs(mz - theo_mz) <= tol_prec:
+                    continue
+                if mz >= theo_mh - tol_mh:
+                    # Intact [M+H]+ (for [M+NH4]+) is handled directly; peaks >= [M+H]+ cannot be protonated fragments.
+                    continue
+                key = _nearest_key(keys, mz)
+                if key is None or not _retains_precursor_adduct(formulas[key], adduct):
+                    rescue_peaks.append((mz, inten))
+            if rescue_peaks:
+                remaining_s = timeout_s - (time.monotonic() - t0)
+                if remaining_s > 1.0:
+                    tick(0.35, "Checking protonated fragments")
+                    try:
+                        _, mh_formulas, mh_smiles_dict = _exec_metfrag_pass(
+                            java, tmp, candidate_path, rescue_peaks, metfrag_formula,
+                            mh_add["mode"], True, tree_depth, tol_abs, tol_ppm,
+                            remaining_s, sample_name="sample_mh")
+                    except MetFragError:
+                        mh_formulas, mh_smiles_dict = {}, {}
     if n_rows < 2:
         warnings.append("MetFrag returned no result for this structure, so no fragment could be "
                         "annotated.")
 
     tick(0.60, "Matching peaks to fragments")
     max_inten = max(i for _, i in peaks)
-    tol_prec = tol_abs + theo_mz * tol_ppm / 1e6        # MetFrag's peak window (absolute + relative)
-    keys = sorted(formulas)
+    mh_keys = sorted(mh_formulas)
     precursor_png = None
     precursor_svg = None
     annotation = []
@@ -454,17 +568,28 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
             row.update(annotated=True, kind="precursor", ion_formula=ion_formula,
                        calc_mz=theo_mz, ppm=(mz - theo_mz) / theo_mz * 1e6, nl=0.0,
                        smiles=neutral_smiles, b64=precursor_png, svg=precursor_svg)
+        elif adduct == "[M+NH4]+" and abs(mz - theo_mh) <= tol_mh:
+            if precursor_png is None:
+                precursor_png = render_frag_png(neutral_smiles)
+                precursor_svg = render_frag_svg(neutral_smiles)
+            row.update(annotated=True, kind="fragment", metfrag_ion=mh_metfrag_ion,
+                       ion_formula=mh_ion_formula, calc_mz=theo_mh,
+                       ppm=(mz - theo_mh) / theo_mh * 1e6, nl=precursor_mz - mz,
+                       smiles=neutral_smiles, b64=precursor_png, svg=precursor_svg)
         else:
             key = _nearest_key(keys, mz)
-            if key is not None:
-                ion = formulas[key]
-                counts, _ = decode_metfrag_ion(ion)
-                calc = ion_mz(counts, positive) if counts else None
-                frag_smiles = smiles_dict.get(key, "")
-                row.update(annotated=True, kind="fragment", metfrag_ion=ion,
-                           ion_formula=formula_str(counts) if counts else ion,
-                           calc_mz=calc, ppm=((mz - calc) / calc * 1e6) if calc else None,
-                           nl=precursor_mz - mz, smiles=frag_smiles,
+            primary_hit = _decode_metfrag_hit(mz, formulas[key], smiles_dict.get(key, ""), positive) if key is not None else None
+            hit = primary_hit
+            if mh_keys and (primary_hit is None or not _retains_precursor_adduct(primary_hit["metfrag_ion"], adduct)):
+                mh_key = _nearest_key(mh_keys, mz)
+                mh_hit = _decode_metfrag_hit(mz, mh_formulas[mh_key], mh_smiles_dict.get(mh_key, ""), True) if mh_key is not None else None
+                if _prefer_mh_hit(adduct, mz, primary_hit, mh_hit, tol_abs, tol_ppm):
+                    hit = mh_hit
+            if hit is not None:
+                frag_smiles = hit["smiles"]
+                row.update(annotated=True, kind="fragment", metfrag_ion=hit["metfrag_ion"],
+                           ion_formula=hit["ion_formula"], calc_mz=hit["calc_mz"],
+                           ppm=hit["ppm"], nl=precursor_mz - mz, smiles=frag_smiles,
                            b64=render_frag_png(frag_smiles), svg=render_frag_svg(frag_smiles))
         annotation.append(row)
     return {
