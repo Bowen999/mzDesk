@@ -217,6 +217,11 @@ def _lipid_plus():
     return _entry(lipid_name_map.__version__, "engine", "lipid_name_map of the LIPID+ project, bundled with mzDesk")
 
 
+def _lipidmatch():
+    # exact-mass diagnostic and tail-chain rules derived from LipidMatch v3.0.0 and extended inside mzDesk (mzdesk/lipid/fragment_rules.py)
+    return _entry("3.0.0", "data", "exact-mass lipid fragment rules derived from LipidMatch v3.0.0 (GarrettLab-UF), extended and built into mzDesk")
+
+
 # ---------------------------------------------------------------- engines
 def _msfinder():
     from mzdesk.ms2 import msfinder_engine as me
@@ -419,6 +424,7 @@ RESOLVERS = {
     "MSRB": ("engine", _msrb),
     "MetFrag": ("engine", _metfrag),
     "LIPID+": ("engine", _lipid_plus),
+    "LipidMatch": ("data", _lipidmatch),
     "NEIMS": ("model", _neims),
     "MolGpKa": ("model", _molgpka),
     "MassBank": ("data", _massbank),

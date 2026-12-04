@@ -17,7 +17,7 @@
 1. 总量 ``C = ΣC, DB = ΣDB, O = Σ氧价(toks) + tail_o``（``chains is None`` 取 ``total``）。
 2. ``L1 = "<cf> C:DB" + ;O/;On``。
 3. ``chains is None``，或链数不在名义链数集合内（非空时） -> ``L2 = L3 = ""``。
-4. 排序：L2、L3 共用一次 ``nosn.order_chains``（键 ``(C, DB, token种类数, 首token首字母, 链全串)`` 全降序，``O-`` 不置首）。
+4. 排序：L2 按 ``(C, DB)`` 升序（L2 不断言醚与修饰）；L3 按 ``nosn.order_chains`` 升序（醚链置首，其余按 ``(C, DB, 氧价, token种类数, 首字母, 链全串)`` 升序，对齐 LIPID MAPS）。
 5. ``L2 = "<cf> C:DB_C:DB…" + ;(O)/;(On)``（至多一组尾括号，链上无 token、无 ``O-``）。
 6. ``L3`` 门槛：``tail_o == 0``；醚类（``class_full`` 含 ``ether`` 段）恰一条醚链、非醚类零条；否则 ``""``。
    通过则 ``L3 = "<cf> " + "_".join(render_chain)``。``Me``/``cPr`` 默认丢弃。
@@ -101,8 +101,9 @@ def chains_meta_l3(chains: tuple[Chain, ...] | list[Chain]) -> list[dict[str, An
 
 
 def chains_meta_l2(chains_meta: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """把某层 ``chains_meta`` 压成 level 2 的形态（只保留 C、DB；L2 不断言 token 与醚）。"""
-    return [{"C": m["C"], "DB": m["DB"], "toks": {}, "ether": ""} for m in chains_meta]
+    """把某层 ``chains_meta`` 压成 level 2 的形态（只保留 C、DB 并按 (C, DB) 升序；L2 不断言 token 与醚）。"""
+    return sorted(({"C": m["C"], "DB": m["DB"], "toks": {}, "ether": ""} for m in chains_meta),
+                  key=lambda m: (m["C"], m["DB"]))
 
 
 # ==========================================================================
@@ -114,7 +115,8 @@ class _Hyp:
     L2: str
     L3: str
     totals: tuple[int, int, int]
-    ordered: tuple[Chain, ...]          # 排好序的链（chains is None 时为空）
+    ordered_l2: tuple[Chain, ...]       # L2 排好序的链（(C, DB) 升序；chains is None 时为空）
+    ordered_l3: tuple[Chain, ...]       # L3 排好序的链（醚链置首 + sort_key 升序；无 L3 时为空）
 
 
 def _build_one(st: Struct, nominal: frozenset[int], mecpr: bool) -> _Hyp:
@@ -122,15 +124,16 @@ def _build_one(st: Struct, nominal: frozenset[int], mecpr: bool) -> _Hyp:
     C, DB, n_o = struct_totals(st)
     L1 = f"{cf} {C}:{DB}{fmt_l1_o(n_o)}"
     if st.chains is None:
-        return _Hyp(L1, "", "", (C, DB, n_o), ())
+        return _Hyp(L1, "", "", (C, DB, n_o), (), ())
     if nominal and len(st.chains) not in nominal:           # 链清单不全/过多 -> 只到 L1
-        return _Hyp(L1, "", "", (C, DB, n_o), ())
-    ordered = tuple(order_chains(st.chains, mecpr))
-    L2 = f"{cf} " + "_".join(f"{c.C}:{c.DB}" for c in ordered) + fmt_l2_tail(n_o)
-    n_eth = sum(1 for c in ordered if c.ether)
+        return _Hyp(L1, "", "", (C, DB, n_o), (), ())
+    ordered_l2 = tuple(sorted(st.chains, key=lambda c: (c.C, c.DB)))
+    L2 = f"{cf} " + "_".join(f"{c.C}:{c.DB}" for c in ordered_l2) + fmt_l2_tail(n_o)
+    n_eth = sum(1 for c in st.chains if c.ether)
     gate = st.tail_o == 0 and (n_eth == 1 if is_ether_class(cf) else n_eth == 0)
-    L3 = f"{cf} " + "_".join(render_chain(c, mecpr) for c in ordered) if gate else ""
-    return _Hyp(L1, L2, L3, (C, DB, n_o), ordered)
+    ordered_l3 = tuple(order_chains(st.chains, mecpr)) if gate else ()
+    L3 = f"{cf} " + "_".join(render_chain(c, mecpr) for c in ordered_l3) if gate else ""
+    return _Hyp(L1, L2, L3, (C, DB, n_o), ordered_l2, ordered_l3)
 
 
 # ==========================================================================
@@ -146,9 +149,9 @@ def _assemble(it: Interp, mecpr: bool) -> Labels:
     L3 = h0.L3 if L2 and h0.L3 and all(h.L3 == h0.L3 for h in hyps) else ""
     C, DB, n_o = h0.totals
     if L3:
-        meta = chains_meta_l3(h0.ordered)
+        meta = chains_meta_l3(h0.ordered_l3)
     elif L2:
-        meta = chains_meta_l2(chains_meta_l3(h0.ordered))
+        meta = chains_meta_l2(chains_meta_l3(h0.ordered_l2))
     else:
         meta = []
     return Labels(L1=h0.L1, L2=L2, L3=L3, level=3 if L3 else 2 if L2 else 1,

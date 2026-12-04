@@ -39,6 +39,7 @@ The foot of every page reads **Based on**, then the names of what the page relie
 | pyOpenMS | Fragment Pattern (reads mzML and mzXML) | BSD-3-Clause | [Project page](https://pyopenms.readthedocs.io) |
 | MassQL | Fragment Pattern | mzDesk runs its own code for the MS2 part of the query language. | |
 | LIPID+ | Lipid Short Name, Lipid Fragment Explanation | Ships inside mzDesk | |
+| LipidMatch | Lipid Fragment Explanation | Exact-mass rules derived from LipidMatch v3.0.0, built into mzDesk | [GitHub](https://github.com/GarrettLab-UF/LipidMatch) |
 
 - MetFrag ships inside mzDesk.
 - In the local version, MS-FINDER, FRIGID, NEIMS and MolGpKa are downloaded from their official sources the first time a page needs them. CFM-ID and MSRB come as a Docker image from their authors. See [First-use downloads](/docs/local-version#first-use-downloads).

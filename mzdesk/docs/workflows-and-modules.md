@@ -90,6 +90,6 @@ The library search comes first. MS-FINDER runs only if no library hit passes the
 ![The steps of Lipid Fragment Explanation](fig:workflow-lipid)
 
 - **You give**: a lipid short name, a SMILES or a drawing, and its MS2 spectrum. Optional: the precursor m/z and adduct, the tree depth.
-- **You get**: the LIPID+ and LIPID MAPS names (from a short name only), an illustrative structure and the peaks it explains.
+- **You get**: the LIPID+ and LIPID MAPS names (from a short name only), an illustrative structure and the peaks explained by MetFrag and LipidMatch rules.
 
 [Notes](/docs/lipid_fragments)

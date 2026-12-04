@@ -100,16 +100,17 @@ def test_every_reason_code_and_flag_has_a_sentence():
 
 
 @pytest.mark.parametrize("name, plus, maps", [
-    ("PC 16:0/18:1", {"L1": "PC 34:1", "L2": "PC 18:1_16:0", "L3": "PC 18:1_16:0"}, {"Species": "PC 34:1", "Molecular species": "PC 16:0_18:1", "Structural species": "PC 16:0/18:1"}),
+    ("PC 16:0/18:1", {"L1": "PC 34:1", "L2": "PC 16:0_18:1", "L3": "PC 16:0_18:1"}, {"Species": "PC 34:1", "Molecular species": "PC 16:0_18:1", "Structural species": "PC 16:0/18:1"}),
     ("PC 34:1", {"L1": "PC 34:1"}, {"Species": "PC 34:1"}),
     ("LPC 18:1", {"L1": "PC-lyso 18:1", "L2": "PC-lyso 18:1", "L3": "PC-lyso 18:1"}, {"Species": "LPC 18:1", "Molecular species": "LPC 18:1"}),
-    ("PE P-18:0/20:4", {"L1": "PE-ether 38:5", "L2": "PE-ether 20:4_18:1", "L3": "PE-ether 20:4_O-18:1;P"}, {"Species": "PE O-38:5", "Molecular species": "PE P-18:0_20:4", "Structural species": "PE P-18:0/20:4"}),
-    ("Cer(d18:1/24:0)", {"L1": "Cer 42:1;O2", "L2": "Cer 24:0_18:1;(O2)", "L3": "Cer 24:0_18:1;OH2"}, {"Species": "Cer 42:1;O2", "Molecular species": "Cer 18:1;O2/24:0"}),
-    ("Cer 24:0_18:1;OH2", {"L1": "Cer 42:1;O2", "L2": "Cer 24:0_18:1;(O2)", "L3": "Cer 24:0_18:1;OH2"}, {"Species": "Cer 42:1;O2", "Molecular species": "Cer 18:1;O2/24:0"}),
+    ("PE P-18:0/20:4", {"L1": "PE-ether 38:5", "L2": "PE-ether 18:1_20:4", "L3": "PE-ether O-18:1;P_20:4"}, {"Species": "PE O-38:5", "Molecular species": "PE P-18:0_20:4", "Structural species": "PE P-18:0/20:4"}),
+    ("PE O-18:0_16:1", {"L1": "PE-ether 34:1", "L2": "PE-ether 16:1_18:0", "L3": "PE-ether O-18:0_16:1"}, {"Species": "PE O-34:1", "Molecular species": "PE O-18:0_16:1"}),
+    ("Cer(d18:1/24:0)", {"L1": "Cer 42:1;O2", "L2": "Cer 18:1_24:0;(O2)", "L3": "Cer 18:1;OH2_24:0"}, {"Species": "Cer 42:1;O2", "Molecular species": "Cer 18:1;O2/24:0"}),
+    ("Cer 24:0_18:1;OH2", {"L1": "Cer 42:1;O2", "L2": "Cer 18:1_24:0;(O2)", "L3": "Cer 18:1;OH2_24:0"}, {"Species": "Cer 42:1;O2", "Molecular species": "Cer 18:1;O2/24:0"}),
     ("SM 34:1;O2", {"L1": "SM 34:1;O2"}, {"Species": "SM 34:1;O2"}),
     ("TG 52:3", {"L1": "TG 52:3"}, {"Species": "TG 52:3"}),
-    ("CE 18:1", {"L1": "ST-oacyl 45:2;O", "L2": "ST-oacyl 27:1_18:1;(O)", "L3": "ST-oacyl 27:1;OH_18:1"}, {"Species": "CE 18:1", "Molecular species": "CE 18:1"}),
-    ("SE 27:1/18:1", {"L1": "ST-oacyl 45:2;O", "L2": "ST-oacyl 27:1_18:1;(O)", "L3": "ST-oacyl 27:1;OH_18:1"}, {"Species": "SE 27:1/18:1", "Molecular species": "SE 27:1/18:1"}),
+    ("CE 18:1", {"L1": "ST-oacyl 45:2;O", "L2": "ST-oacyl 18:1_27:1;(O)", "L3": "ST-oacyl 18:1_27:1;OH"}, {"Species": "CE 18:1", "Molecular species": "CE 18:1"}),
+    ("SE 27:1/18:1", {"L1": "ST-oacyl 45:2;O", "L2": "ST-oacyl 18:1_27:1;(O)", "L3": "ST-oacyl 18:1_27:1;OH"}, {"Species": "SE 27:1/18:1", "Molecular species": "SE 27:1/18:1"}),
     ("FA 20:4;OH", {"L1": "FA 20:4;O", "L2": "FA 20:4;(O)", "L3": "FA 20:4;OH"}, {"Species": "FA 20:4;O", "Molecular species": "FA 20:4;O"}),
     ("ST 27:1;O", {"L1": "ST 27:1;O", "L2": "ST 27:1;(O)"}, {"Species": "ST 27:1;O"}),
 ])
@@ -121,6 +122,30 @@ def test_runner_names(name, plus, maps):
     for label in ("Species", "Molecular species"):          # a blank LIPID MAPS name says why in its "?"
         if label not in maps:
             assert o["lipid_maps"]["values"][label]["value"] == "—" and o["lipid_maps"]["values"][label]["help"]
+
+
+@pytest.mark.parametrize("name, want_l2, want_l3", [
+    ("PC 18:1_16:0", "PC 16:0_18:1", "PC 16:0_18:1"),
+    ("PC 18:2_18:0", "PC 18:0_18:2", "PC 18:0_18:2"),
+    ("TG 18:2_16:0_18:1", "TG 16:0_18:1_18:2", "TG 16:0_18:1_18:2"),
+    ("PC 18:1;OH_18:1", "PC 18:1_18:1;(O)", "PC 18:1_18:1;OH"),
+    ("PC 18:1;OH2_18:1;OH", "PC 18:1_18:1;(O3)", "PC 18:1;OH_18:1;OH2"),
+    ("PC 18:1;COOH_18:1;OH", "PC 18:1_18:1;(O3)", "PC 18:1;OH_18:1;COOH"),
+    ("PC 18:1;OH3_18:1;OH;oxo", "PC 18:1_18:1;(O5)", "PC 18:1;OH;oxo_18:1;OH3"),
+    ("PC 18:1;OH;oxo_18:1;OH2", "PC 18:1_18:1;(O4)", "PC 18:1;OH2_18:1;OH;oxo"),
+    ("PC O-18:1/18:1", "PC-ether 18:1_18:1", "PC-ether O-18:1_18:1"),
+    ("PE O-18:0_16:1", "PE-ether 16:1_18:0", "PE-ether O-18:0_16:1"),
+    ("PE-ether 18:0_16:1", "PE-ether 16:1_18:0", ""),
+    ("TG 16:0;5O(FA 16:0)/16:0/16:0", "TG-oacyl 16:0_16:0_16:0_16:0;(O)", "TG-oacyl 16:0_16:0_16:0_16:0;OH"),
+])
+def test_lipid_plus_chain_order_matches_lipid_maps_ascending_logic(name, want_l2, want_l3):
+    from mzdesk.lipid_name_map.nosn import to_nosn
+
+    r = normalize(name)
+    assert r["status"] == "ok" and r["L2"] == want_l2 and r["L3"] == want_l3
+    assert to_nosn(r["L2"]) == r["L2"]
+    if r["L3"]:
+        assert to_nosn(r["L3"]) == r["L3"]
 
 
 def test_runner_blocks_match_the_spec():
@@ -239,13 +264,14 @@ def test_example_through_the_api_gives_a_verdict_and_a_drawing():
     r = client.post("/api/modules/lipid_short_name/run", json=next(m for m in spec.MODULES if m["id"] == "lipid_short_name")["example"])
     body = r.json()
     assert r.status_code == 200 and body["status"] == "ok"
-    assert body["verdict"] == "<b>PC 18:1_16:0</b> in LIPID+, <b>PC 16:0_18:1</b> in LIPID MAPS."
+    assert body["verdict"] == "<b>PC 16:0_18:1</b> in LIPID+ and LIPID MAPS."
     assert body["outputs"]["structure"]["svg"].lstrip().startswith("<?xml") and "<svg" in body["outputs"]["structure"]["svg"]
 
 
 def test_verdict_wording():
     assert verdicts.build("lipid_short_name", {}, run("PC 34:1")) == "<b>PC 34:1</b> in LIPID+ and LIPID MAPS."
-    assert verdicts.build("lipid_short_name", {}, run("PC 16:0/18:1")) == "<b>PC 18:1_16:0</b> in LIPID+, <b>PC 16:0_18:1</b> in LIPID MAPS."
+    assert verdicts.build("lipid_short_name", {}, run("PC 16:0/18:1")) == "<b>PC 16:0_18:1</b> in LIPID+ and LIPID MAPS."
+    assert verdicts.build("lipid_short_name", {}, run("Cer(d18:1/24:0)")) == "<b>Cer 18:1;OH2_24:0</b> in LIPID+, <b>Cer 18:1;O2/24:0</b> in LIPID MAPS."
     assert verdicts.build("lipid_short_name", {}, {}) is None
 
 
@@ -413,7 +439,7 @@ def test_sterol_ester_with_two_sterol_like_chains_takes_the_one_with_the_oh():
     assert ill.smiles == cholesteryl.smiles
     assert ill.mol.HasSubstructMatch(Chem.MolFromSmarts("C(=O)O[C@H]1CC[C@@]2(C)C(=CC[C@H]3[C@@H]4CC[C@H]([C@H](C)CCCC(C)C)[C@@]4(C)CC[C@@H]32)C1"))
     r = normalize("CE 28:2")
-    assert [(c["C"], c["DB"], c["toks"]) for c in r["meta"]["chains"]] == [(28, 2, {}), (27, 1, {"OH": 1})]
+    assert [(c["C"], c["DB"], c["toks"]) for c in r["meta"]["chains"]] == [(27, 1, {"OH": 1}), (28, 2, {})]
     # both chains look like sterols: the OH marks the sterol; with no OH, 27:1 (cholesterol) wins over the others
     assert ls.illustrate("SE 28:2/28:2").formula == "C56H96O2"
     assert ls.illustrate("CE 29:1").formula == "C56H100O2" and ls.illustrate("CE 29:1").smiles == ls.illustrate("SE 27:1/29:1").smiles
@@ -551,7 +577,7 @@ def test_sn_note_only_when_the_chains_differ():
     ("TG 18:2_16:0_18:1", "sn positions assumed: sn-1 16:0, sn-2 18:1, sn-3 18:2"),
     ("DG 18:1_16:0", "sn positions assumed: sn-1 16:0, sn-2 18:1"),
     ("TG O-16:0_18:2_18:1", "sn positions assumed: sn-1 O-16:0, sn-2 18:1, sn-3 18:2"),
-    ("CL 16:0_18:1_18:1_18:1", "sn positions assumed: sn-1 18:1, sn-2 18:1, sn-1' 16:0, sn-2' 18:1"),
+    ("CL 16:0_18:1_18:1_18:1", "sn positions assumed: sn-1 16:0, sn-2 18:1, sn-1' 18:1, sn-2' 18:1"),
 ])
 def test_the_sn_assumption_says_which_chain_is_where(name, note):
     assert sn_notes(ls.illustrate(name).assumptions) == [note]
@@ -578,7 +604,7 @@ def test_the_sn_assumption_says_which_chain_is_where(name, note):
     ("PE P-18:0/20:4", None),
     ("PE 20:4/P-18:0", "sn order in the name is not used"),
     ("CL 18:2_18:2_18:2_18:2", None),
-    ("CL 16:0_18:1_18:1_18:1", "sn positions assumed: sn-1 18:1, sn-2 18:1, sn-1' 16:0, sn-2' 18:1"),
+    ("CL 16:0_18:1_18:1_18:1", "sn positions assumed: sn-1 16:0, sn-2 18:1, sn-1' 18:1, sn-2' 18:1"),
 ])
 def test_sn_order_given_by_a_slash_is_reported_as_used_or_not(name, note):
     notes = sn_notes(ls.illustrate(name).assumptions)

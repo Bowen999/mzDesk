@@ -1141,7 +1141,7 @@ PIPELINES = [
      "examples": [{"label": "Caffeine", "values": {"structure": _name("caffeine"), "additive": "Formic acid", "instrument": "Any"}}]},
     {"id": "lipid_fragments", "title": "Lipid Fragment Explanation",
      "one_liner": "Lipid name or structure + MS2 spectrum → names, illustrative structure, explained peaks",
-     "based_on": ["LIPID+", "MetFrag", "RDKit"],
+     "based_on": ["LIPID+", "MetFrag", "LipidMatch", "RDKit"],
      # modes: the structure field offers a lipid shorthand first (no Name / ID lookup, so nothing goes online); a SMILES or a drawing gives no names
      "inputs": (_section("Lipid",
                          {**structure("lipid", "Lipid"), "modes": [LIPID_NAME_MODE, "Draw", "SMILES / InChI"], "network_modes": [], "required": True,

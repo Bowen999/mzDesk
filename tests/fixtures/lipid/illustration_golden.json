@@ -1077,22 +1077,22 @@
   "split": 0
  },
  "MLCL 16:0_18:1_18:1": {
-  "smiles": "CCCCCCCC/C=C\\CCCCCCCC(=O)OC[C@H](COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O)COC(=O)CCCCCCCCCCCCCCC)OC(=O)CCCCCCC/C=C\\CCCCCCCC",
+  "smiles": "CCCCCCCC/C=C\\CCCCCCCC(=O)OC[C@@H](O)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@@H](COC(=O)CCCCCCCCCCCCCCC)OC(=O)CCCCCCC/C=C\\CCCCCCCC",
   "formula": "C61H116O16P2",
   "assumptions": [
    "Missing acyl position assumed at sn-2'",
-   "sn positions assumed: sn-1 18:1, sn-2 18:1, sn-1' 16:0"
+   "sn positions assumed: sn-1 16:0, sn-2 18:1, sn-1' 18:1"
   ],
   "db": 4,
   "fg": 0,
   "split": 0
  },
  "MLCL 18:2_18:2_16:0": {
-  "smiles": "CCCCC/C=C\\C/C=C\\CCCCCCCC(=O)OC[C@H](COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O)COC(=O)CCCCCCCCCCCCCCC)OC(=O)CCCCCCC/C=C\\C/C=C\\CCCCC",
+  "smiles": "CCCCC/C=C\\C/C=C\\CCCCCCCC(=O)OC[C@@H](O)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@@H](COC(=O)CCCCCCCCCCCCCCC)OC(=O)CCCCCCC/C=C\\C/C=C\\CCCCC",
   "formula": "C61H112O16P2",
   "assumptions": [
    "Missing acyl position assumed at sn-2'",
-   "sn positions assumed: sn-1 18:2, sn-2 18:2, sn-1' 16:0"
+   "sn positions assumed: sn-1 16:0, sn-2 18:2, sn-1' 18:2"
   ],
   "db": 8,
   "fg": 0,

@@ -1,22 +1,22 @@
-"""M7a：去 sn 写法的链排序、链渲染、``to_nosn``（SYNTHESIS §2.2 M7 / §4.1，依据 ``label_rules`` §2、§4）。
+"""M7a：去 sn 写法的链排序、链渲染、``to_nosn``（SYNTHESIS §2.2 M7 / §4.1，依据 ``label_rules`` §2、§4；2026-12-03 起对齐 LIPID MAPS 升序口径）。
 
 对外接口
 --------
 ``sort_key(chain, mecpr=False) -> tuple``
-    一条标签级链的排序键 ``(C, DB, token种类数, 首token首字母, 含前缀的链全串)``；**全降序**使用。
-    ``chain.ether == "P"`` 时 ``P`` 记作一个 token（算入种类数、可作首字母），``O-`` 前缀只出现在最后一项
-    （同 (C, DB)、同 token 时 ``O-18:1`` > ``18:1``，故醚链排在前；醚链不置首）。
+    一条标签级链的排序键 ``(醚链置首, C, DB, 氧价, token种类数, 首token首字母, 含前缀的链全串)``；**全升序**使用。
+    醚链（``chain.ether`` 非空）记 0、非醚链记 1，因此 L3 中 ``O-``/``P-`` 醚链固定排在最前（与 LIPID MAPS 一致）；
+    其余链按碳数 ``C``、双键数 ``DB``、氧价 ``chain_valence(chain)`` 从小到大，修饰从少到多。
+    ``chain.ether == "P"`` 时 ``P`` 记作一个 token（算入种类数、可作首字母）。
     ``mecpr=False``（默认）= benchmark 口径：``Me``/``cPr`` 不参与键，也不出现在链串里。
 ``render_chain(chain, mecpr=False) -> str``
     L3 链串：``[O-]C:DB[;tok…][;P]``。token 顺序 ``OH oxo Ep COOH OOH OO O [Me cPr] P``，计数 n>=2 紧跟数字
     （``OH2``，永不 ``OH1``）；``ether`` 非空 -> ``O-`` 前缀，``"P"`` -> 末尾 ``;P``。``Chain.DB`` 已是标签口径，
     本函数**不再** +1。
 ``order_chains(chains, mecpr=False) -> list[Chain]``
-    按 ``sort_key`` 全降序的稳定排序（L2、L3 共用同一次排序）。
+    按 ``sort_key`` 全升序的稳定排序（L3 使用；L2 无醚/修饰标记，按 ``(C, DB)`` 升序）。
 ``to_nosn(label) -> str``
-    sn 版（参考表写法）L2/L3 字符串 -> 去 sn 写法：链按同一排序键全降序、分隔符统一 ``_``、括号占位（``;(O2)``）
+    sn 版 L2/L3 字符串 -> 去 sn 写法：链按同一排序键全升序（带 ``O-``/``P-`` 前缀者置首）、分隔符统一 ``_``、括号占位（``;(O2)``）
     不参与排序并按原顺序挂回末尾。空串/None 原样返回；单链恒等。无法解析 -> ``ValueError``。
-    与 ``lipid_plus_v2/.../spectra_pipeline/nosn_labels.nosn_label`` 在参考表全部 793,906 个唯一 L2/L3 组合上逐字符一致。
 ``parse_label(label) -> (class_full, [ParsedChain], placeholders)``  ``to_nosn`` 的解析层
 ``is_ether_class(class_full) -> bool``  ``class_full`` 含 ``ether`` 段（``(?:^|-)ether(?:-|$)``）
 ``chain_valence(chain) -> int``         一条链上已分型 token 的氧价之和（COOH/OOH/OO=2，OH/oxo/Ep/O=1，Me/cPr=0）
@@ -105,27 +105,41 @@ def render_chain(chain: Chain, mecpr: bool = False) -> str:
     return _render(chain, chain_tokens(chain, mecpr))
 
 
-def sort_key(chain: Chain, mecpr: bool = False) -> tuple[int, int, int, str, str]:
-    """排序键 ``(C, DB, token种类数, 首token首字母, 含前缀的链全串)``，**全降序**使用（label_rules §2.1）。
+def sort_key(chain: Chain, mecpr: bool = False) -> tuple[int, int, int, int, int, str, str]:
+    """排序键 ``(醚链置首, C, DB, 氧价, token种类数, 首token首字母, 含前缀的链全串)``，**全升序**使用（对齐 LIPID MAPS 尾链排列）。
 
-    * ``len`` 是 token **种类**数（``OH2`` 算 1 种；``;P`` 算 1 种）；
-    * 首字母区分大小写，降序下 ``o``(oxo) > ``c``(cPr) > ``P`` > ``O`` > ``M``(Me) > ``E``(Ep) > ``C``(COOH)；
-    * 链全串含 ``O-`` 前缀：同 (C, DB)、同 token 时醚链在前；前三项按数值比（``9:0`` 在 ``18:0`` 之后）。
+    * 醚链（``chain.ether`` 非空）为 0、非醚链为 1：醚链排在最前（与 LIPID MAPS ``O-``/``P-`` 置首一致）；
+    * 其余链按碳数 ``C``、双键数 ``DB``、氧价 ``chain_valence(chain)`` 升序（与 LIPID MAPS ``(C, DB, O)`` 升序一致）；
+    * ``len`` 是 token **种类**数（``OH2`` 算 1 种；``;P`` 算 1 种），同 ``(C, DB, 氧价)`` 时修饰种类少的在前；
+    * 首字母区分大小写，最后按含前缀链全串升序保确定性。
     """
     toks = chain_tokens(chain, mecpr)
-    return (chain.C, chain.DB, len(toks), toks[0][0] if toks else "", _render(chain, toks))
+    return (0 if chain.ether else 1, chain.C, chain.DB, chain_valence(chain), len(toks),
+            toks[0][0] if toks else "", _render(chain, toks))
 
 
 def order_chains(chains: Iterable[Chain], mecpr: bool = False) -> list[Chain]:
-    """按 ``sort_key`` 全降序排列（稳定；键完全相同的链渲染相同，次序无所谓）。"""
+    """按 ``sort_key`` 全升序排列（醚链置首，其余从小到大、修饰从少到多；稳定）。"""
     keyed = [(sort_key(c, mecpr), c) for c in chains]
-    keyed.sort(key=lambda kc: kc[0], reverse=True)
+    keyed.sort(key=lambda kc: kc[0])
     return [c for _, c in keyed]
 
 
 def chain_valence(chain: Chain) -> int:
     """链上已分型 token 的氧价之和（不含 ``tail_o``）。"""
     return sum(TOKEN_VALENCE[name] * n for name, n in chain.toks)
+
+
+def _mods_valence(mods: tuple[str, ...]) -> int:
+    """``ParsedChain.mods`` 的氧价之和，与 ``chain_valence`` 同口径。"""
+    total = 0
+    for m in mods:
+        try:
+            name, n = tok_split(m)
+        except ValueError:
+            continue
+        total += TOKEN_VALENCE.get(name, 0) * n
+    return total
 
 
 # ==========================================================================
@@ -142,9 +156,10 @@ class ParsedChain:
     def render(self) -> str:
         return f"{self.prefix}{self.C}:{self.DB}" + "".join(";" + m for m in self.mods)
 
-    def key(self) -> tuple[int, int, int, str, str]:
-        """与 ``sort_key`` 同构的键（官方 ``nosn_label`` 的键）。"""
-        return (self.C, self.DB, len(self.mods), self.mods[0][0] if self.mods else "", self.render())
+    def key(self) -> tuple[int, int, int, int, int, str, str]:
+        """与 ``sort_key`` 同构的键（醚链置首，其余按 (C, DB, 氧价, 修饰种类数, 首字母, 链全串) 升序）。"""
+        return (0 if self.prefix else 1, self.C, self.DB, _mods_valence(self.mods), len(self.mods),
+                self.mods[0][0] if self.mods else "", self.render())
 
 
 def parse_label(label: str) -> tuple[str, list[ParsedChain], tuple[str, ...]]:
@@ -176,6 +191,6 @@ def to_nosn(label: str) -> str:
     if label is None or label == "":
         return label
     cf, chains, placeholders = parse_label(label)
-    chains.sort(key=ParsedChain.key, reverse=True)
+    chains.sort(key=ParsedChain.key)
     return (f"{cf} " + "_".join(c.render() for c in chains)
             + "".join(f";{ph}" for ph in placeholders))

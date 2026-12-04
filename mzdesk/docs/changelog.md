@@ -2,6 +2,12 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.12 (2026-12-03)
+
+- [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): LIPID+ tail chains now sort in ascending order (ether chain first at L3, then carbon count, double bonds, and modifications from fewest to most, e.g. `PC 16:0_18:1` and `PE-ether O-18:0_16:1`), aligned with LIPID MAPS molecular-species order.
+- [Lipid Fragment Explanation](/docs/lipid_fragments): added LipidMatch to the page's **Based on** line (`LIPID+, MetFrag, LipidMatch, RDKit`), session report versions, and documentation.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.11 (2026-12-03)
 
 - Every workflow, module, and documentation page now has its own page title, description, canonical link, and social preview card (`og-image.png`), while browser tab titles stay in sync as you navigate.

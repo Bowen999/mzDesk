@@ -6,7 +6,7 @@ Give a lipid shorthand name. Get its LIPID+ and LIPID MAPS names and an illustra
 
 ### LIPID+
 
-- Chains in descending carbon number, no sn positions. A level is — when the name does not give it.
+- Chains in ascending carbon number, double bonds and oxygen/modifications (ether chain first at L3), no sn positions. A level is — when the name does not give it.
 
 ### LIPID MAPS
 

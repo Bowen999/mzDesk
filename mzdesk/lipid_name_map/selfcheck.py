@@ -8,8 +8,8 @@
     格式：L1 ``^<cf> C:DB(;O(n>=2)?)?$``（无 ``;O1``/``;O0``）；L2 ``C:DB(_C:DB)*`` + 至多一组尾括号 ``;(O)``/``;(On)``，
     无 token、无 ``O-``；L3 每链 ``[O-]C:DB(;tok)*``，token 顺序 ``OH oxo Ep COOH OOH OO O P``、同族不重复、n>=2 带数字
     （无 ``OH1``）、无 Me/cPr、``;P`` 至多一个且在 ``O-`` 链上、无尾括号、分隔符只有 ``_``。
-    跨层：L1 的 (C,DB) = ΣL2 = ΣL3；L1 的 O = L2 括号氧 = ΣL3 氧价；L2/L3 链数与 (C,DB) 序列逐位相同；
-    ``to_nosn(L2/L3)`` 幂等且 (C,DB) 非增；醚类 L3 恰一条 ``O-``、非醚类零条。
+    跨层：L1 的 (C,DB) = ΣL2 = ΣL3；L1 的 O = L2 括号氧 = ΣL3 氧价；非醚类 L2/L3 链数与 (C,DB) 序列逐位相同、醚类多重集相同；
+    ``to_nosn(L2/L3)`` 幂等，L2 (C,DB) 非减、L3 醚链置首且其余链 (C,DB) 非减；醚类 L3 恰一条 ``O-``、非醚类零条。
     与 ``it`` 一致：L1 的类与 (C,DB,O) = 每个假设；L2/L3 的链多重集 = 每个假设的链多重集；链数在名义链数内；
     L3 非空时每个假设 ``tail_o == 0``。
     ``chains_meta/sum_meta`` 须与已输出层一致。
@@ -152,8 +152,8 @@ def _alt_totals(st: Struct) -> tuple[int, int, int]:
             sum(TOKEN_VALENCE[k] * n for c in st.chains for k, n in c.toks) + st.tail_o)
 
 
-def _non_increasing(pairs: list[tuple[int, int]]) -> bool:
-    return all(a >= b for a, b in zip(pairs, pairs[1:]))
+def _non_decreasing(pairs: list[tuple[int, int]]) -> bool:
+    return all(a <= b for a, b in zip(pairs, pairs[1:]))
 
 
 def _to_nosn_safe(label: str) -> str:
@@ -196,7 +196,7 @@ def check_labels(lb: Labels, it: Interp) -> list[str]:  # noqa: C901 - 一条条
             seq2 = list(ch2)
             if cf is not None and cf2 != cf:
                 errs.append("L2_class")
-            if not _non_increasing(seq2) or _to_nosn_safe(lb.L2) != lb.L2:
+            if not _non_decreasing(seq2) or _to_nosn_safe(lb.L2) != lb.L2:
                 errs.append("L2_order")
             if cf is not None:
                 if (sum(c for c, _ in seq2), sum(d for _, d in seq2)) != (C1, DB1):
@@ -226,7 +226,9 @@ def check_labels(lb: Labels, it: Interp) -> list[str]:  # noqa: C901 - 一条条
             seq3 = [(c, d) for _, c, d, _, _ in ch3]
             if cf is not None and cf3 != cf:
                 errs.append("L3_class")
-            if not _non_increasing(seq3) or _to_nosn_safe(lb.L3) != lb.L3:
+            n_eth_l3 = sum(1 for e, *_ in ch3 if e)
+            non_eth_seq3 = [(c, d) for e, c, d, _, _ in ch3 if not e]
+            if not all(e for e, *_ in ch3[:n_eth_l3]) or not _non_decreasing(non_eth_seq3) or _to_nosn_safe(lb.L3) != lb.L3:
                 errs.append("L3_order")
             if cf is not None:
                 if (sum(c for c, _ in seq3), sum(d for _, d in seq3)) != (C1, DB1):
@@ -234,8 +236,10 @@ def check_labels(lb: Labels, it: Interp) -> list[str]:  # noqa: C901 - 一条条
                 o3 = sum(TOKEN_VALENCE[k] * n for _, _, _, toks, _ in ch3 for k, n in toks.items())
                 if o3 != O1:
                     errs.append("X13_O")
-            if p2 is not None and [tuple(c) for c in p2[1]] != seq3:
-                errs.append("X23_seq")
+            if p2 is not None:
+                p2_seq = [tuple(c) for c in p2[1]]
+                if (sorted(seq3) if is_ether_class(cf3) else seq3) != p2_seq:
+                    errs.append("X23_seq")
             n_eth = sum(1 for e, *_ in ch3 if e)
             if n_eth != (1 if is_ether_class(cf3) else 0):
                 errs.append("L3_ether_count")
@@ -278,18 +282,16 @@ def _meta_ok(lb: Labels, p2: _L2Parsed | None) -> bool:
     if not isinstance(cm, list) or not all(isinstance(m, dict) for m in cm):
         return False
     seq = [(m.get("C"), m.get("DB")) for m in cm]
-    if p2 is None:
-        return True                                       # L2 本身已记 L2_format
-    if seq != [tuple(c) for c in p2[1]]:
-        return False
     if not lb.L3:
-        return all(m.get("toks") == {} and m.get("ether") == "" for m in cm)
+        if p2 is None:
+            return True                                       # L2 本身已记 L2_format
+        return seq == [tuple(c) for c in p2[1]] and all(m.get("toks") == {} and m.get("ether") == "" for m in cm)
     parsed: list[str] = []
     p3 = _parse_l3(lb.L3, parsed)
     if p3 is None or len(p3[1]) != len(cm):
         return True                                       # L3 文法问题已另记
     for (e, c, d, toks, p), m in zip(p3[1], cm):
-        if m.get("toks") != toks or m.get("ether") != ("P" if p else ("O" if e else "")):
+        if (m.get("C"), m.get("DB")) != (c, d) or m.get("toks") != toks or m.get("ether") != ("P" if p else ("O" if e else "")):
             return False
     return True
 

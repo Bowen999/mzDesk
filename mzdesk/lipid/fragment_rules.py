@@ -394,8 +394,9 @@ def _parse_input_context(lipid: dict) -> dict:
             if not toks and not (c == 27 and db == 1):
                 input_acyl.add((c, db, 0))
         if len(raw_chains) == 2 and not input_acyl:
-            # Edge case: e.g. CE 27:1
-            input_acyl.add((int(raw_chains[-1]["C"]), int(raw_chains[-1]["DB"]), 0))
+            # Edge case: e.g. CE 27:1 (pick the chain without sterol OH)
+            acyl_ch = next((ch for ch in raw_chains if not (ch.get("toks") or {})), raw_chains[0])
+            input_acyl.add((int(acyl_ch["C"]), int(acyl_ch["DB"]), 0))
     else:
         for ch in raw_chains:
             c, db = int(ch["C"]), int(ch["DB"])

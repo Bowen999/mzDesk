@@ -1,6 +1,6 @@
 # Lipid Fragment Explanation
 
-Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPID+ and LIPID MAPS names, an illustrative structure, and the peaks explained by MetFrag and exact-mass lipid fragment rules.
+Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPID+ and LIPID MAPS names, an illustrative structure, and the peaks explained by MetFrag and LipidMatch-based exact-mass lipid fragment rules.
 
 ## Inputs
 
@@ -23,7 +23,7 @@ Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPI
 
 ### Fragment explanation
 
-- Combines [Fragment Explanation](/docs/ms2_fragments) (MetFrag on the structure above) with exact-mass lipid fragment rules based on LipidMatch when a recognized lipid short name is given. For `[M+NH4]+` and `[M+Na]+` spectra, a sequential protonated (`[M+H]+`) companion MetFrag pass automatically checks peaks left unannotated or matched adduct-free so `-NH3` (`[M+H]+`), `[DAG+H]+` and protonated headgroup ions (such as PC `184.0733` and PE `142.0264`) are explained cleanly without overwriting sodiated or ammoniated fragments.
+- Combines [Fragment Explanation](/docs/ms2_fragments) (MetFrag on the structure above) with exact-mass lipid fragment rules derived from LipidMatch v3.0.0 (Koelmel et al., *BMC Bioinformatics* 2017, doi:10.1186/s12859-017-1744-3) when a recognized lipid short name is given. For `[M+NH4]+` and `[M+Na]+` spectra, a sequential protonated (`[M+H]+`) companion MetFrag pass automatically checks peaks left unannotated or matched adduct-free so `-NH3` (`[M+H]+`), `[DAG+H]+` and protonated headgroup ions (such as PC `184.0733` and PE `142.0264`) are explained cleanly without overwriting sodiated or ammoniated fragments.
 - **Diagnostic fragments** (green): class-specific headgroup ions and precursor headgroup neutral losses across `[M+H]+`, `[M+NH4]+`, `[M+Na]+` and negative adducts (including `-NH3` neutral losses and sodiated headgroup ions/losses), plus universal glycerophospholipid phosphate backbone ions (`PO3-`, `H2PO4-`, `G3P-H2O`, labelled as backbone).
 - **Tail chain fragments**: matched across all possible tail chains for that lipid class (the 206-chain C4–C36 catalog, not limited to the input lipid's chains), including `[M+NH4]+` and `[M+Na]+` acyl ions and neutral losses. Fragments matching the input lipid's own chains are highlighted as **Input tail** (amber); fragments matching other possible chains of the same class are highlighted separately as **Class tail (other)** (purple).
 - **Explained peaks and intensity**: counts MetFrag fragments, diagnostic ions and input-chain tail fragments. Non-input (**Other class tails**) matches are highlighted and summarized separately without inflating the input lipid's **Explained peaks** or **Explained intensity** (unless MetFrag also explains that peak).
