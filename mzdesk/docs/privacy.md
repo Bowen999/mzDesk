@@ -46,6 +46,7 @@ mzdesk.com has no switch. Your inputs reach the server anyway, so its lookups al
 | A spectrum from a **USI** | The USI | GNPS / MassIVE USI service |
 | Candidate names in **EI MS Annotation** | Each line that is not a SMILES | PubChem, UniChem |
 | [Identity](/docs/identity) | The compound's InChIKey, SMILES and IDs | PubChem, UniChem, LOTUS, NPClassifier, ClassyFire, LIPID MAPS, KEGG, Reactome |
+| [Availability & Prior](/docs/availability) | The compound's InChIKey and SMILES | PubChem, UniChem, LOTUS |
 | [Targeted Method](/docs/targeted_method) | The compound's InChIKey, or its SMILES | PubChem, UniChem |
 | [Mass Search](/docs/ms1_search) | The mass window | PubChem (NCBI E-utilities and PUG REST) |
 | [Alternative Explanations](/docs/exclusivity) | The formula and the mass | PubChem |

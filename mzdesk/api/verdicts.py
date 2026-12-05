@@ -51,6 +51,19 @@ def identity(i, o):
     return " · ".join(p for p in parts if p)
 
 
+def availability(i, o):
+    tier, tier_note = _card(o, "summary", "Priority tier"), _note(o, "summary", "Priority tier")
+    if not tier:
+        return None
+    comm = _card(o, "summary", "Commercial availability")
+    lit = _card(o, "summary", "Literature & patents")
+    synth, synth_note = _card(o, "summary", "Synthetic complexity"), _note(o, "summary", "Synthetic complexity")
+    label = (tier_note or "").split(" · ")[0]
+    head = f"{_b(tier)}" + (f" ({label})" if label else "")
+    parts = [comm, lit, synth_note or (f"synthesis {synth.lower()}" if synth else None)]
+    return head + ": " + " · ".join(p for p in parts if p) + "."
+
+
 def properties(i, o):
     formula, mass = _card(o, "summary", "Formula"), _card(o, "summary", "Monoisotopic mass")
     if not formula:
@@ -421,7 +434,7 @@ def ccs(i, o):
     return f"No reference CCS for {adduct} of this compound in the data." + (f" {_note(o, 'summary', 'Verdict')}" if _note(o, "summary", "Verdict") else "")
 
 
-BUILDERS = {f.__name__: f for f in (identity, properties, lipid_short_name, platform_fit, separation, ionization, adducts, non_ms, derivatization, known_methods,
+BUILDERS = {f.__name__: f for f in (identity, availability, properties, lipid_short_name, platform_fit, separation, ionization, adducts, non_ms, derivatization, known_methods,
                                     ms1_theory, ms1_formula, ms1_search, ms2_clean, ms2_ei, ms2_esi, ms2_library, ms2_reference, ms2_similarity, ms2_fragments,
                                     ms2_structure, ms2_denovo, nca, stability, mrm, ccs)}
 NO_VERDICT = {"structure_formats", "gnps_fastmasst", "gnps_redu", "gnps_massql"}    # tables / figures are the answer

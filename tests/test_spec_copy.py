@@ -122,6 +122,8 @@ def test_the_example_of_every_shown_page_runs_with_short_plain_text(module, monk
         from mzdesk.identity import enrich, resolve
         monkeypatch.setattr(resolve, "resolve", lambda q, kind="Auto", **kw: api._fake_resolved(query=q))
         monkeypatch.setattr(enrich, "enrich", lambda r: {"outputs": enrich.empty_outputs(), "warnings": []})
+    if module["id"] == "availability":
+        api._stub_availability_http(monkeypatch)
     if module["id"] == "exclusivity":
         from mzdesk.ms2 import msfinder_engine
         run = json.loads((Path(api.__file__).parent / "fixtures" / "isomers" / "caffeine_local.json").read_text())["explain_candidates"]

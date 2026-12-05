@@ -12,14 +12,14 @@ A **module** does one job. A **workflow** chains several modules to answer one q
 ![From input to answer](fig:overview-flow)
 *You give an input. A module or a workflow gives the answer.*
 
-mzDesk has 29 modules (six groups and the Calculator) and 4 workflows. Every page says in one line what it needs and what it returns.
+mzDesk has 30 modules (six groups and the Calculator) and 4 workflows. Every page says in one line what it needs and what it returns.
 
-![29 modules and 4 workflows](fig:catalog)
+![30 modules and 4 workflows](fig:catalog)
 *Each module group has its own colour. The workflows are solid blue.*
 
 | Group | For |
 |---|---|
-| Compound | names, IDs, structures, properties, lipid names |
+| Compound | names, IDs, structures, properties, lipid names, availability & prior |
 | Detectability | platform, separation, ionization, adducts, other detectors, derivatization, published methods |
 | MS1 | match a precursor m/z to compounds; theoretical m/z and isotopes |
 | Spectrum | clean, compare, search and annotate spectra; predict spectra |

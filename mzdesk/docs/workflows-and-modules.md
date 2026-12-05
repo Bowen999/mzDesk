@@ -10,6 +10,7 @@ A module does one job on one page. A workflow runs several steps in order and en
 - [Structure & Formats](/docs/structure_formats): up to 3 structures in 2D and 3D, as SMILES, InChI, InChIKey, MOL.
 - [Properties & Groups](/docs/properties): formula, masses, descriptors, functional groups.
 - [Lipid Short Name](/docs/lipid_short_name): lipid shorthand to LIPID+ and LIPID MAPS names, a structure and CXSMILES.
+- [Availability & Prior](/docs/availability): commercial availability, literature and natural-product prior, synthetic complexity and Tier 1–5.
 
 ### Detectability
 

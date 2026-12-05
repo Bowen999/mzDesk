@@ -316,6 +316,14 @@ def _molgpka():
     return _entry(commit, "model", f"weights of Xundrug/MolGpKa at that commit, converted to numpy ({weights.name}), file dated {_day(weights)}")
 
 
+def _scscore():
+    from mzdesk.availability import scscore as sc
+    weights = sc.weights_path()
+    if not weights.is_file():
+        return _absent("model")
+    return _entry(sc.CHECKPOINT, "model", f"Coley et al. 2018 1024bool weights converted to numpy ({weights.name}), bundled with mzDesk")
+
+
 # ---------------------------------------------------------------- data
 def _library(name):
     """Entry of one local spectral library, from the meta.json its index carries (the index itself is not opened)."""
@@ -427,6 +435,7 @@ RESOLVERS = {
     "LipidMatch": ("data", _lipidmatch),
     "NEIMS": ("model", _neims),
     "MolGpKa": ("model", _molgpka),
+    "SCScore": ("model", _scscore),
     "MassBank": ("data", _massbank),
     "GNPS": ("data", _gnps),
     "MassBank/GNPS": ("data", _libraries),

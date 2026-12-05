@@ -86,7 +86,8 @@ def test_a_page_reads_a_decimal_comma_table_like_the_dot_version():
 #   not worth a note    ccs, known_methods and ms2_reference show no calculated mass or m/z: they find the reference CCS / published methods / recorded
 #                       spectra of the unlabelled compound (the first InChIKey block), which is what a chemist wants
 LABELLED = {      # module -> (labelled structure, notes expected)
-    "identity": (GLUCOSE_13C6, 0), "structure_formats": (GLUCOSE_13C6, 0), "properties": (GLUCOSE_13C6, 0), "platform_fit": (GLUCOSE_13C6, 1),
+    "identity": (GLUCOSE_13C6, 0), "structure_formats": (GLUCOSE_13C6, 0), "properties": (GLUCOSE_13C6, 0), "availability": (CAFFEINE_D3, 0),
+    "platform_fit": (GLUCOSE_13C6, 1),
     "separation": (CAFFEINE_D3, 0), "ionization": (CAFFEINE_D3, 0), "adducts": (CAFFEINE_D3, 1), "non_ms": (CAFFEINE_D3, 0),
     "derivatization": (GLUCOSE_13C6, 1), "known_methods": (GLUCOSE_13C6, 0), "ms1_theory": (CAFFEINE_D3, 1), "ms2_ei": (CAFFEINE_D3, 0),
     "ms2_esi": (CAFFEINE_D3, 1), "ms2_fragments": (CAFFEINE_D3, 1), "exclusivity": (CAFFEINE_D3, 1), "ccs": (GLUCOSE_13C6, 0),
@@ -110,6 +111,9 @@ def run_page(module, smiles, monkeypatch):
         from test_api import _fake_resolved
         monkeypatch.setattr(resolve, "resolve", lambda q, kind="Auto", **kw: _fake_resolved(query=q))
         monkeypatch.setattr(enrich, "enrich", lambda r: {"outputs": enrich.empty_outputs(), "warnings": []})
+    if module == "availability":             # online lookups stubbed cleanly via resolve._http
+        from test_api import _stub_availability_http
+        _stub_availability_http(monkeypatch)
     if module == "ms2_esi":                  # CFM-ID runs in Docker: a recorded cfm-predict log; the precursor m/z and ion formula are still calculated
         monkeypatch.setattr(cf, "check_docker", lambda: None)
         monkeypatch.setattr(cf, "_msrb", lambda tmp, smi, adduct: ((Path(__file__).parent / "fixtures" / "cfmid_cfm_caffeine.log").read_text(encoding="utf-8"), ""))

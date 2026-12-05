@@ -116,7 +116,7 @@ def test_the_workflows():
 
 
 def test_molecular_and_detectability_subgroups():
-    assert [m["id"] for m in MODULES if m["subgroup"] == "molecular"] == ["identity", "structure_formats", "properties", "lipid_short_name"]
+    assert [m["id"] for m in MODULES if m["subgroup"] == "molecular"] == ["identity", "structure_formats", "properties", "lipid_short_name", "availability"]
     assert [m["id"] for m in MODULES if m["subgroup"] == "detectability"] == ["platform_fit", "separation", "ionization", "adducts", "non_ms", "derivatization", "known_methods"]
     assert [s["id"] for s in SUBGROUPS][:2] == ["molecular", "detectability"]
 
@@ -152,6 +152,8 @@ def test_example_runs_and_fills_every_block(mod, monkeypatch):
         from mzdesk.identity import enrich, resolve
         monkeypatch.setattr(resolve, "resolve", lambda q, kind="Auto", **kw: _fake_resolved(query=q))
         monkeypatch.setattr(enrich, "enrich", lambda r: {"outputs": enrich.empty_outputs(), "warnings": []})
+    if mod["id"] == "availability":
+        _stub_availability_http(monkeypatch)
     if mod["id"] == "exclusivity":          # recorded MS-FINDER answer; real runs: MZDESK_RUN_ISOMERS=1 tests/test_isomers.py
         run = json.loads((Path(__file__).parent / "fixtures" / "isomers" / "caffeine_local.json").read_text())["explain_candidates"]
         monkeypatch.setattr(msfinder_engine, "explain_candidates", lambda *a, **kw: run)
@@ -337,6 +339,50 @@ def _fake_resolved(**kw):
                        "HMDB": "https://hmdb.ca/metabolites/HMDB0001847", "CAS": "https://commonchemistry.cas.org/detail?cas_rn=58-08-2"})
     base.update(kw)
     return types.SimpleNamespace(**base)
+
+
+def _stub_availability_http(monkeypatch):
+    """Offline PubChem / UniChem / LOTUS responses for caffeine so availability tests stay fast and offline."""
+    from mzdesk.identity import resolve
+
+    def fake_http(url, data=None, timeout=15.0):
+        if "/compound/inchikey/RYYVLZVUVIJVGH-UHFFFAOYSA-N/cids/JSON" in url:
+            return json.dumps({"IdentifierList": {"CID": [2519]}})
+        if "/property/Title/JSON" in url:
+            return json.dumps({"PropertyTable": {"Properties": [{"CID": 2519, "Title": "Caffeine"}]}})
+        if "/synonyms/TXT" in url:
+            return "caffeine\n58-08-2\nHMDB0001847\nC07481\n"
+        if "/fastidentity/cid/2519/cids/JSON" in url:
+            return json.dumps({"IdentifierList": {"CID": [2519]}})
+        if "/pug_view/categories/compound/2519/JSON" in url:
+            return json.dumps({"SourceCategories": {"Categories": [
+                {"Category": "Chemical Vendors", "Sources": [
+                    {"SourceName": "Sigma-Aldrich"}, {"SourceName": "TCI"}, {"SourceName": "Cayman Chemical"},
+                    {"SourceName": "MolPort"},
+                ]},
+                {"Category": "Curation Efforts", "Sources": [
+                    {"SourceName": "Human Metabolome Database (HMDB)"}, {"SourceName": "DrugBank"},
+                ]},
+            ]}})
+        if "/xrefs/PubMedID/JSON" in url:
+            return json.dumps({"InformationList": {"Information": [{"CID": 2519, "PubMedID": list(range(1, 51))}]}})
+        if "/xrefs/PatentID/JSON" in url:
+            return json.dumps({"InformationList": {"Information": [{"CID": 2519, "PatentID": [f"US{i}" for i in range(1, 101)]}]}})
+        if "ebi.ac.uk/unichem/api/v1/compounds" in url:
+            return json.dumps({"compounds": [{"sources": [
+                {"shortName": "hmdb", "compoundId": "HMDB0001847"},
+                {"shortName": "kegg_ligand", "compoundId": "C07481"},
+                {"shortName": "drugbank", "compoundId": "DB00201"},
+                {"shortName": "pubchem", "compoundId": "2519"},
+            ]}]})
+        if "lotus.naturalproducts.net" in url:
+            return json.dumps({"naturalProducts": [{
+                "lotus_id": "LTS0075508",
+                "taxonomyReferenceObjects": {"1": [{"species": "Coffea arabica", "kingdom": "Plantae"}]},
+            }]})
+        raise resolve._NotFound(url)
+
+    monkeypatch.setattr(resolve, "_http", fake_http)
 
 
 def test_identity_runner_offline(monkeypatch):

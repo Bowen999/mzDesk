@@ -33,7 +33,8 @@ The foot of every page reads **Based on**, then the names of what the page relie
 | ms_entropy | Similarity, Library Search | Apache-2.0 | [GitHub](https://github.com/YuanyueLi/MSEntropy) |
 | MS2DeepScore | Similarity | Apache-2.0 | [GitHub](https://github.com/iomega/ms2deepscore) |
 | Spec2Vec | Similarity | | [GitHub](https://github.com/iomega/spec2vec) |
-| RDKit | Structure & Formats, Properties & Groups, Lipid Short Name, Platform, Separation, Non-MS Detection, Derivatization, Known Methods, EI MS Annotation | BSD-3-Clause | [GitHub](https://github.com/rdkit/rdkit) |
+| RDKit | Structure & Formats, Properties & Groups, Lipid Short Name, Availability & Prior, Platform, Separation, Non-MS Detection, Derivatization, Known Methods, EI MS Annotation | BSD-3-Clause | [GitHub](https://github.com/rdkit/rdkit) |
+| SCScore | Availability & Prior | MIT | [GitHub](https://github.com/connorcoley/scscore) |
 | scikit-fingerprints | Properties & Groups (fingerprints) | MIT | [GitHub](https://github.com/scikit-fingerprints/scikit-fingerprints) |
 | IsoSpecPy | Mass Search, Theoretical, Calculator | BSD-2-Clause | [GitHub](https://github.com/MatteoLacki/IsoSpec) |
 | pyOpenMS | Fragment Pattern (reads mzML and mzXML) | BSD-3-Clause | [Project page](https://pyopenms.readthedocs.io) |
@@ -42,6 +43,7 @@ The foot of every page reads **Based on**, then the names of what the page relie
 | LipidMatch | Lipid Fragment Explanation | Exact-mass rules derived from LipidMatch v3.0.0, built into mzDesk | [GitHub](https://github.com/GarrettLab-UF/LipidMatch) |
 
 - MetFrag ships inside mzDesk.
+- SCScore ships inside mzDesk as float16 NumPy weights converted from `full_reaxys_model_1024bool` (Coley et al., *J. Chem. Inf. Model.* 2018, 58, 252–261; MIT License).
 - The **From the name** CXSMILES of Lipid Short Name uses the `constrain(...)` and `swappable(...)` extensions of the [LipidOracle notation](https://zamboni-lab.github.io/lipidoracle/nomenclature.html). mzDesk writes them with its own code; it uses the published notation only, not LipidOracle's software.
 - In the local version, MS-FINDER, FRIGID, NEIMS and MolGpKa are downloaded from their official sources the first time a page needs them. CFM-ID and MSRB come as a Docker image from their authors. See [First-use downloads](/docs/local-version#first-use-downloads).
 
@@ -54,10 +56,10 @@ The foot of every page reads **Based on**, then the names of what the page relie
 | fastMASST, Pan-ReDU (GNPS2) | Spectrum in Which Set, Dataset Finder | | [Pan-ReDU](https://redu.gnps2.org) |
 | GNPS2 Explorer | Spectrum in Which Set (dataset titles and species) | | [Explorer](https://explorer.gnps2.org) |
 | Domain MASST file lists (microbe_masst) | Spectrum in Which Set | MIT | [GitHub](https://github.com/robinschmid/microbe_masst) |
-| PubChem | Identity, Mass Search, Alternative Explanations, Targeted Method, name and ID lookup | | [PubChem](https://pubchem.ncbi.nlm.nih.gov) |
-| UniChem | Identity, name and ID lookup | | [UniChem](https://www.ebi.ac.uk/unichem/) |
+| PubChem | Identity, Availability & Prior, Mass Search, Alternative Explanations, Targeted Method, name and ID lookup | | [PubChem](https://pubchem.ncbi.nlm.nih.gov) |
+| UniChem | Identity, Availability & Prior, name and ID lookup | | [UniChem](https://www.ebi.ac.uk/unichem/) |
 | ClassyFire | Identity | | |
-| LOTUS | Identity | | [LOTUS](https://lotus.naturalproducts.net) |
+| LOTUS | Identity, Availability & Prior | | [LOTUS](https://lotus.naturalproducts.net) |
 | CCSbase source data (c3sdb) | CCS; MS/MS Annotation with an observed CCS | MIT | [GitHub](https://github.com/dylanhross/c3sdb) |
 | RepoRT | Known Methods, Targeted Method | CC BY-SA 4.0 | [GitHub](https://github.com/michaelwitting/RepoRT) |
 | Japanese Pharmacopoeia, 18th edition | Known Methods | Not protected by copyright (Japanese Copyright Act, Article 13). | [MHLW](https://www.mhlw.go.jp) |

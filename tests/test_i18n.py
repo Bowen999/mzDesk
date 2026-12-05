@@ -159,7 +159,7 @@ def test_rules_are_read_the_same_way_as_in_the_browser():
 def test_every_shown_task_has_one_concise_localized_example_label():
     s = spec()
     listed = set(spec_i18n.translatable_strings(s))
-    assert len(s["pipelines"]) == 4 and len(s["modules"]) == 29
+    assert len(s["pipelines"]) == 4 and len(s["modules"]) == 30
     for pipe in s["pipelines"]:
         assert len(pipe["examples"]) == 1, pipe["id"]
         label = pipe["examples"][0]["label"]

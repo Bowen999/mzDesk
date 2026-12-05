@@ -2,6 +2,11 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.15 (2026-12-05)
+
+- New module: [Availability & Prior](/docs/availability), under Compound. Enter a compound and choose a sample context (General / Standard library, Plant / Natural product, Human / Clinical metabolome, or Environmental / Exposome) to assess four layers — commercial vendor availability (PubChem), natural-product and curated bio-database prior (LOTUS, UniChem, RDKit NP_Score), literature and patent existence (PubMed, patents, CAS), and local synthetic complexity (bundled SCScore and RDKit SA_Score) — summarized into a context-aware Tier 1–5.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.14 (2026-12-05)
 
 - [Fragment Explanation](/docs/ms2_fragments) and [Lipid Fragment Explanation](/docs/lipid_fragments): added six adducts — native `[M+Na-2H]-`, plus `[M+H-H2O]+`, `[M+H-2H2O]+`, `[M+C3H10N]+`, `[M+2Na-H]+` and `[M-CH3]-` in MetFrag proxy mode (filtering peaks above the active precursor and demethylating choline zwitterions in silico for `[M-CH3]-`) — and extended the sequential `[M+H]+` companion MetFrag pass to `[M+K]+` and `[M+2Na-H]+`.

@@ -28,11 +28,13 @@ MAX_ISOMERS = 5
 # Vendors that sell catalog products (standards houses included); case-insensitive substring of the PubChem source name.
 CATALOG_VENDORS = (
     "sigma-aldrich", "merck", "supelco", "tci", "thermo fisher", "alfa aesar", "acros", "cayman", "avanti", "larodan",
-    "lgc standards", "accustandard", "toronto research", "santa cruz", "matreya", "medchemexpress", "selleck", "biosynth",
-    "chem-impex", "spectrum chemical", "fujifilm", "wako", "combi-blocks", "ambeed", "bld pharm", "apollo scientific",
-    "oakwood", "fluorochem", "ak scientific", "abcam", "tocris", "glentham", "carbosynth", "hpc standards", "chiron",
-    "dr. ehrenstorfer", "cambridge isotope", "cdn isotopes", "clearsynth", "aablocks", "angene", "j&k", "aladdin",
-    "macklin", "nacalai", "kanto")
+    "lgc standards", "lgc", "accustandard", "toronto research", "trc-canada", "santa cruz", "matreya", "medchemexpress",
+    "selleck", "biosynth", "chem-impex", "spectrum chemical", "fujifilm", "wako", "combi-blocks", "ambeed", "bld pharm",
+    "bide pharm", "apollo scientific", "oakwood", "fluorochem", "ak scientific", "abcam", "tocris", "glentham",
+    "carbosynth", "hpc standards", "chiron", "dr. ehrenstorfer", "cambridge isotope", "cdn isotopes", "clearsynth",
+    "aablocks", "angene", "j&k", "aladdin", "macklin", "nacalai", "kanto", "biopurify", "biocrick", "targetmol",
+    "medkoo", "phytolab", "extrasynthese", "chromadex", "indofine", "cerilliant", "restek", "adooq", "apexbio",
+    "united states pharmacopeia", "u.s. pharmacopeia", "edqm")
 # Aggregators, screening libraries and make-on-demand sources: a listing is not stock.
 SCREENING_VENDORS = (
     "molport", "zinc", "mcule", "chemspace", "enamine", "aurora fine", "vitas-m", "chemdiv", "otava", "life chemicals",

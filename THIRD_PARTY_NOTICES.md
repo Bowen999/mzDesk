@@ -72,6 +72,12 @@ Structure Database (LMSD), https://www.lipidmaps.org, licensed under CC BY 4.0 (
 `mzdesk/data/known_methods/` holds chromatography conditions from the Japanese Pharmacopoeia, 18th edition (Ministry of Health, Labour and
 Welfare, Japan), which is not protected by copyright (Japanese Copyright Act, Article 13). Sources: `mzdesk/data/known_methods/README.md`.
 
+## SCScore
+
+`mzdesk/availability/data/scscore_1024bool.npz` holds the `full_reaxys_model_1024bool` (`model.ckpt-10654`) weights of **SCScore**
+(Connor W. Coley et al., *J. Chem. Inf. Model.* 2018, 58, 252–261; https://github.com/connorcoley/scscore), converted to float16 NumPy arrays.
+MIT licence (`third_party_licenses/MIT.txt`), Copyright (c) 2017 Connor Coley.
+
 ## Web interface
 
 The built interface (`mzdesk/static/`) contains, among others:

@@ -56,6 +56,13 @@ CCS_PLATFORMS = ["DTIMS (stepped field)", "DTIMS (single field)", "TIMS", "TWIMS
 CCS_GASES = ["N₂", "He"]
 CCS_TW_CALIBRATIONS = ["N₂ reference values", "He reference values (N₂→He)"]
 DATABASES = ["HMDB", "PubChem", "LIPID MAPS", "KEGG", "ChEBI", "DrugBank", "NORMAN SusDat"]
+# Sample contexts for Availability & Prior (matches mzdesk/availability/prior.py CONTEXT_OPTIONS; kept pure-stdlib here)
+AVAILABILITY_CONTEXTS = [
+    "General / Standard library",
+    "Plant / Natural product",
+    "Human / Clinical metabolome",
+    "Environmental / Exposome",
+]
 # The extra structure-field mode of Lipid Fragment Explanation: a lipid shorthand, read by mzdesk.lipid_name_map (local, no lookup)
 LIPID_NAME_MODE = "Lipid name"
 
@@ -433,6 +440,25 @@ MODULES = [
          notes("Assumptions", id="assumptions"),
          notes("Flags", id="flags", collapsed=True)],
         subgroup="molecular", live=True, example={"name": "PC 16:0/18:1"}, example_label="PC 16:0/18:1", based_on=["LIPID+", "RDKit"]),
+
+    module("availability", "Availability & Prior", "B", "Compound → commercial availability, literature/NP prior, synthesis score and Tier 1–5",
+        [structure(), select("context", "Sample context", AVAILABILITY_CONTEXTS, AVAILABILITY_CONTEXTS[0])],
+        [cards([("Priority tier", "", "Context-weighted Tier 1 (highest) to Tier 5 (lowest) from commercial, prior, existence and synthesis layers."),
+                ("Commercial availability", "", "Based on PubChem Chemical Vendors (catalog vs screening/make-on-demand)."),
+                ("Literature & patents", "", "PubChem PubMed and patent cross-references for this compound."),
+                ("Synthetic complexity", "", "SCScore (1–5) and RDKit SA_Score (1–10); lower means easier to synthesize.")],
+               "Summary", id="summary", style="metric"),
+         figure("2D depiction", id="depiction", span="half"),
+         figure("4-layer profile", id="profile", span="half",
+                help="Sub-scores (0–100) for each evidence layer; context weights are shown on each bar."),
+         table(["Layer", "Signal", "Score", "Weight", "Summary"], "Evidence breakdown", id="layers",
+               help="Raw evidence from all four layers is always shown; Sample context adjusts weights and Tier 1–2 criteria."),
+         table(["Category", "Source", "Details"], "Matched databases & vendors", id="sources", compact=True,
+               help="Public database records, natural-product taxonomy and commercial vendor listings matched for this structure."),
+         notes("Context & caveats", id="notes")],
+        subgroup="molecular", live=True, example={"structure": _name("caffeine"), "context": AVAILABILITY_CONTEXTS[0]}, example_label="Caffeine",
+        network="Availability & Prior looks the compound up in PubChem, UniChem and LOTUS to gather vendor, literature, database and natural-product records.",
+        based_on=["RDKit", "SCScore", "PubChem", "LOTUS"]),
 
     # ---- Detectability：7 页。只有 Platform 的脂质组 / 代谢组部分接了引擎，其余都是占位 ----
     module("platform_fit", "Platform", "A", "Compound → suitable platforms: lipidomics, metabolomics, CIL Metabolomics, GC-MS",
