@@ -52,8 +52,9 @@ def parse_request(body):
     if not isinstance(smiles, str) or not smiles.strip() or len(smiles) > MAX_SMILES:
         raise HTTPException(400, "smiles must be a structure of at most %d characters." % MAX_SMILES)
     adduct = body.get("adduct")
-    if adduct not in mf.ADDUCTS:
-        raise HTTPException(400, f"MetFrag cannot use the adduct {adduct!r}. Supported: {', '.join(mf.ADDUCTS)}.")
+    native_adducts = [k for k, v in mf.ADDUCTS.items() if v.get("native", True)]
+    if adduct not in native_adducts:
+        raise HTTPException(400, f"MetFrag cannot use the adduct {adduct!r}. Supported: {', '.join(native_adducts)}.")
     raw = body.get("peaks")
     if not isinstance(raw, list) or not raw or len(raw) > fragment_view.MAX_QUERY_PEAKS:
         raise HTTPException(400, f"peaks must be a list of 1 to {fragment_view.MAX_QUERY_PEAKS} [m/z, intensity] pairs.")

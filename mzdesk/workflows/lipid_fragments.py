@@ -9,8 +9,8 @@ The steps only chain two existing pages:
   3      Fragment Explanation (mzdesk/api/runners/ms2.py run_fragments, MetFrag) on that structure, tree depth 3 by default.
 A SMILES or a drawing gives no names (step 1 is skipped and the name cards show "—"); its structure is used as given.
 
-Auto adduct: with a precursor m/z (typed or read from the spectrum header), the MetFrag adduct of the chosen polarity whose theoretical m/z is
-closest within the precursor tolerance; without one, or when none is close, [M+H]+ / [M-H]-.
+Auto adduct: with a precursor m/z (typed or read from the spectrum header), the common MetFrag adduct (AUTO_ADDUCTS) of the chosen polarity whose
+theoretical m/z is closest within the precursor tolerance; without one, or when none is close, [M+H]+ / [M-H]-.
 
 Form field ids: lipid ({"mode": LIPID_MODE | "Draw" | "SMILES / InChI", "value"}), precursor, ms2, tree_depth, tol_abs, tol_ppm.
 """
@@ -35,6 +35,11 @@ DEFAULT_DEPTH = 3
 DEPTH_MIN, DEPTH_MAX = 1, 4
 DEFAULT_TOL_ABS, DEFAULT_TOL_PPM = 0.002, 10.0
 PRECURSOR_TOL_DA, PRECURSOR_TOL_PPM = 0.01, 10.0     # Auto adduct: the theoretical m/z must be this close to the precursor (the larger of the two)
+# Common adducts eligible for Auto precursor matching (uncommon/permanently-charged adducts must be chosen manually)
+AUTO_ADDUCTS = frozenset({
+    "[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M+H-H2O]+",
+    "[M-H]-", "[M+Cl]-", "[M+HCOO]-", "[M+CH3COO]-", "[M-CH3]-",
+})
 NO_NAME_HELP = "Names come only from a lipid short name."
 NO_STRUCTURE_HINT = "Enter the structure as SMILES or draw it to explain the fragments."
 
@@ -114,27 +119,31 @@ def _module_block(module_id, block_id, data, title=None, **extra):
 
 
 def pick_adduct(smiles, positive, precursor_mz):
-    """Auto adduct -> (adduct, note or None). The MetFrag adduct of this polarity whose theoretical m/z is closest to the precursor, when it is
-    within PRECURSOR_TOL_DA or PRECURSOR_TOL_PPM; else [M+H]+ / [M-H]- with a note. [M]+ is left out: it is for permanently charged structures."""
+    """Auto adduct -> (adduct, note or None). The common MetFrag adduct (AUTO_ADDUCTS) of this polarity whose theoretical m/z is closest to the
+    precursor, when it is within PRECURSOR_TOL_DA or PRECURSOR_TOL_PPM; else [M+H]+ / [M-H]- with a note. Permanently charged ([M]+) and uncommon
+    adducts ([M+H-2H2O]+, [M+C3H10N]+, [M+2Na-H]+, [M+Na-2H]-) are left out and must be chosen manually."""
     from mzdesk.ms2 import metfrag_engine as mf
 
     default = "[M+H]+" if positive else "[M-H]-"
     if precursor_mz is None:
         return default, None
+    default_info = mf.precursor_info(smiles, default)
+    if default_info.get("error"):
+        return default, None            # Fragment Explanation reports the structure problem itself
     tol = max(PRECURSOR_TOL_DA, precursor_mz * PRECURSOR_TOL_PPM * 1e-6)
     best = None
     for name, add in mf.ADDUCTS.items():
-        if add["positive"] != positive or name == "[M]+":
+        if add["positive"] != positive or name not in AUTO_ADDUCTS:
             continue
         info = mf.precursor_info(smiles, name)
         if info.get("error"):
-            return default, None            # Fragment Explanation reports the structure problem itself
+            continue
         diff = abs(info["theo_mz"] - precursor_mz)
         if best is None or diff < best[1]:
             best = (name, diff)
     if best and best[1] <= tol:
         return best[0], None
-    theo = mf.precursor_info(smiles, default)["theo_mz"]
+    theo = default_info["theo_mz"]
     return default, (f"Precursor m/z {precursor_mz:.4f} fits none of the {'positive' if positive else 'negative'} adducts of this structure "
                      f"({default} is {theo:.4f}); {default} was used. Choose the adduct, or check the precursor m/z and the lipid.")
 
@@ -148,21 +157,23 @@ def pick_adduct_no_structure(lipid, positive, precursor_mz):
     default = "[M+H]+" if positive else ("[M+HCOO]-" if base in ("PC", "SM") and precursor_mz is None else "[M-H]-")
     if precursor_mz is None:
         return default, None
+    if fr.theoretical_neutral_mass(lipid) is None:
+        return default, None
     tol = max(PRECURSOR_TOL_DA, precursor_mz * PRECURSOR_TOL_PPM * 1e-6)
     best = None
     for name, add in mf.ADDUCTS.items():
-        if add["positive"] != positive or name == "[M]+":
+        if add["positive"] != positive or name not in AUTO_ADDUCTS:
             continue
         theo = fr.theoretical_precursor_mz(lipid, name)
-        if theo is None:
-            return default, None
+        if theo is None or theo <= 0:
+            continue
         diff = abs(theo - precursor_mz)
         if best is None or diff < best[1]:
             best = (name, diff)
     if best and best[1] <= tol:
         return best[0], None
     theo = fr.theoretical_precursor_mz(lipid, default)
-    if theo is None:
+    if theo is None or theo <= 0:
         return default, None
     return default, (f"Precursor m/z {precursor_mz:.4f} fits none of the {'positive' if positive else 'negative'} adducts of this lipid "
                      f"({default} is {theo:.4f}); {default} was used. Choose the adduct, or check the precursor m/z and the lipid.")
@@ -193,7 +204,7 @@ def _scan_spectrum_adduct(q, smiles, candidates, fallback):
             theo = None if info.get("error") else info["theo_mz"]
         else:
             theo = fr.theoretical_precursor_mz(q.lipid, cand)
-        if theo is None:
+        if theo is None or theo <= 0:
             continue
         tol = max(PRECURSOR_TOL_DA, theo * PRECURSOR_TOL_PPM * 1e-6)
         if any(abs(mz - theo) <= tol for mz, _ in q.peaks):
@@ -212,7 +223,7 @@ def _resolve_adduct(q, smiles):
         fallback = "[M+HCOO]-" if base in ("PC", "SM") else "[M-H]-"
         return _scan_spectrum_adduct(q, smiles, cands, fallback)
     if q.precursor_mz is None and q.positive and cf in _POS_AMMONIUM_CLASSES:
-        return _scan_spectrum_adduct(q, smiles, ("[M+NH4]+", "[M+Na]+", "[M+H]+"), "[M+H]+")
+        return _scan_spectrum_adduct(q, smiles, ("[M+NH4]+", "[M+Na]+", "[M+K]+", "[M+H]+"), "[M+H]+")
     if smiles:
         return pick_adduct(smiles, q.positive, q.precursor_mz)
     return pick_adduct_no_structure(q.lipid, q.positive, q.precursor_mz)
@@ -635,6 +646,8 @@ def step_fragments(q, smiles):
         warnings += [w for w in mf_warnings if not (adduct_note and w.startswith("Precursor m/z") and "does not match" in w)]
     else:
         theo_mz = fr.theoretical_precursor_mz(q.lipid, adduct)
+        if theo_mz is not None and theo_mz <= 0:
+            theo_mz = None
         prec_for_nl = q.precursor_mz if q.precursor_mz is not None else theo_mz
         ion_formula_summary = common.MISSING
         if q.precursor_mz is not None and theo_mz is not None and abs(q.precursor_mz - theo_mz) > 0.5 and not adduct_note:

@@ -622,3 +622,412 @@ def test_positive_auto_adduct_spectrum_scan_for_neutral_and_ammonium_classes():
             "ms2": {"source": "Paste", "value": "239.2369 20\n313.2737 40"},
         })
         assert lf._resolve_adduct(q_none, smi) == ("[M+H]+", None), name
+
+
+# ---------------------------------------------------------------- [M+K]+ completion & 6 new adducts
+@pytest.mark.parametrize("name, adduct, expected_mz", [
+    ("PC 32:2", "[M+K]+", 768.49401),
+    ("PI 36:2", "[M+K]+", 901.52028),
+    ("ST 27:1;O", "[M+H-H2O]+", 369.35158),
+    ("Cer 17:1;O2/16:0", "[M+H-H2O]+", 506.49316),
+    ("HexCer 18:1;O2/16:0", "[M+H-H2O]+", 682.56163),
+    ("Cer 18:1;O2/22:0", "[M+H-2H2O]+", 586.59214),
+    ("TG 50:4", "[M+C3H10N]+", 886.78582),
+    ("LPC 16:0", "[M+2Na-H]+", 540.30365),
+    ("LPE 16:0", "[M+2Na-H]+", 498.25670),
+    ("SM 32:1;O2", "[M+2Na-H]+", 719.50744),
+    ("PC 14:0_16:0", "[M-CH3]-", 690.50793),
+    ("SM 34:1;O2", "[M-CH3]-", 687.54465),
+    ("FAHFA 36:4;O", "[M+Na-2H]-", 579.43948),
+    ("FAHFA 28:4;O", "[M+Na-2H]-", 467.31428),
+])
+def test_new_adducts_exact_theoretical_precursor_mz(name, adduct, expected_mz):
+    theo = fr.theoretical_precursor_mz(_norm(name), adduct)
+    assert theo is not None
+    assert abs(theo - expected_mz) < 2e-4
+
+
+def test_potassium_adduct_complete_diagnostics_and_tail_nls():
+    fa16 = fr.neutral_mass("C16H32O2")
+    fa16_k = fa16 - fr.ATOMIC["H"] + fr.ATOMIC["K"]
+    tma = fr.neutral_mass("C3H9N")
+
+    # 1. PC [M+K]+: PC+K head (162.95570), PC head, Choline, Choline-H2O, -TMA, -PC head, -KPC, -RCOOH, -RCOOH+TMA, -RCOOK
+    p_pc = fr.theoretical_precursor_mz(_norm("PC 16:0_18:1"), "[M+K]+")
+    pc_mzs = [
+        162.95570, 184.07332, 104.10699, 86.09643,
+        p_pc - tma, p_pc - fr.neutral_mass("C5H14NO4P"), p_pc - fr.neutral_mass("C5H13NO4PK"),
+        p_pc - fa16, p_pc - fa16 - tma, p_pc - fa16_k,
+    ]
+    pc = _ann_map("PC 16:0_18:1", pc_mzs, positive=True, adduct="[M+K]+")
+    assert [pc[m][0]["label"] for m in pc_mzs[:7]] == [
+        "PC+K head", "PC head", "Choline", "Choline-H2O", "-TMA", "-PC head", "-KPC",
+    ]
+    assert pc[162.95570][0]["formula"] == "C2H5KO4P+"
+    assert pc[pc_mzs[7]][0]["role"] == "tail_input" and pc[pc_mzs[7]][0]["ion_type"] == "NL RCOOH"
+    assert pc[pc_mzs[8]][0]["role"] == "tail_input" and pc[pc_mzs[8]][0]["ion_type"] == "NL RCOOH+TMA"
+    assert pc[pc_mzs[9]][0]["role"] == "tail_input" and pc[pc_mzs[9]][0]["ion_type"] == "NL RCOOK"
+    # Real human serum PC 32:2 [M+K]+ spectrum (review_table ID 38589)
+    pc_real = _ann_map("PC 32:2", [184.0731, 162.9555, 86.0963, 709.4209, 547.4720],
+                       positive=True, adduct="[M+K]+", precursor_mz=768.4943, tol_abs=0.005)
+    assert [pc_real[m][0]["label"] for m in (184.0731, 162.9555, 86.0963, 709.4209, 547.4720)] == [
+        "PC head", "PC+K head", "Choline-H2O", "-TMA", "-KPC",
+    ]
+
+    # 2. SM [M+K]+: headgroup diagnostics + ketene tail NL
+    p_sm = fr.theoretical_precursor_mz(_norm("SM d18:1/16:0"), "[M+K]+")
+    sm_mzs = [162.95570, 184.07332, 104.10699, 86.09643, p_sm - tma, p_sm - fr.neutral_mass("C5H13NO4PK"), p_sm - fr._ketene_mass(16, 0)]
+    sm = _ann_map("SM d18:1/16:0", sm_mzs, positive=True, adduct="[M+K]+")
+    assert [sm[m][0]["label"] for m in sm_mzs[:6]] == ["PC+K head", "PC head", "Choline", "Choline-H2O", "-TMA", "-KPC"]
+    assert sm[sm_mzs[6]][0]["role"] == "tail_input" and sm[sm_mzs[6]][0]["chain"] == "16:0"
+
+    # 3. PE & LPE [M+K]+: PE+K head, PE head, -C2H5N, -Ethanolamine, -PE head, -KPE, -RCOOH, -43+RCOOH, -RCOOK
+    p_pe = fr.theoretical_precursor_mz(_norm("PE 16:0_18:1"), "[M+K]+")
+    pe_mzs = [
+        179.98225, 142.02637, p_pe - fr.neutral_mass("C2H5N"), p_pe - fr.neutral_mass("C2H7NO"),
+        p_pe - fr.neutral_mass("C2H8NO4P"), p_pe - fr.neutral_mass("C2H7NO4PK"),
+        p_pe - fa16, p_pe - fr.neutral_mass("C2H5N") - fa16, p_pe - fa16_k,
+    ]
+    pe = _ann_map("PE 16:0_18:1", pe_mzs, positive=True, adduct="[M+K]+")
+    assert [pe[m][0]["label"] for m in pe_mzs[:6]] == ["PE+K head", "PE head", "-C2H5N", "-Ethanolamine", "-PE head", "-KPE"]
+    assert [pe[m][0]["ion_type"] for m in pe_mzs[6:]] == ["NL RCOOH", "NL 43+RCOOH", "NL RCOOK"]
+    # Real serum LPE 20:3 [M+K]+ (ID 16046) loses ethanolamine (61.0529 Da -> 481.2093)
+    lpe_real = _ann_map("LPE 20:3", [481.2093], positive=True, adduct="[M+K]+", precursor_mz=542.2623, tol_abs=0.005)
+    assert lpe_real[481.2093][0]["label"] == "-Ethanolamine"
+
+    # 4. PG [M+K]+
+    p_pg = fr.theoretical_precursor_mz(_norm("PG 16:0_18:1"), "[M+K]+")
+    pg_mzs = [210.97683, 192.96627, p_pg - fr.neutral_mass("C3H6O2"), p_pg - fr.neutral_mass("C3H9O6P"),
+              p_pg - fr.neutral_mass("C3H8O6PK"), p_pg - fa16, p_pg - fa16_k]
+    pg = _ann_map("PG 16:0_18:1", pg_mzs, positive=True, adduct="[M+K]+")
+    assert [pg[m][0]["label"] for m in pg_mzs[:5]] == ["G3P+K", "G3P-H2O+K", "-Glycerol", "-G3P", "-KG3P"]
+    assert [pg[m][0]["ion_type"] for m in pg_mzs[5:]] == ["NL RCOOH", "NL RCOOK"]
+
+    # 5. PI [M+K]+ (including real serum PI 36:2 [M+K]+ InsP+K 298.9932, ID 54317)
+    p_pi = fr.theoretical_precursor_mz(_norm("PI 16:0_18:1"), "[M+K]+")
+    pi_mzs = [298.99288, 280.98231, 219.02655, p_pi - fr.neutral_mass("C6H10O5"),
+              p_pi - fr.neutral_mass("C6H13O9P"), p_pi - fr.neutral_mass("C6H12O9PK"),
+              p_pi - fa16, p_pi - fr.neutral_mass("C6H10O5") - fa16]
+    pi = _ann_map("PI 16:0_18:1", pi_mzs, positive=True, adduct="[M+K]+")
+    assert [pi[m][0]["label"] for m in pi_mzs[:6]] == ["InsP+K", "InsP-H2O+K", "Ins+K", "-Inositol", "-InsP", "-KInsP"]
+    assert [pi[m][0]["ion_type"] for m in pi_mzs[6:]] == ["NL RCOOH", "NL Ins+RCOOH"]
+    pi_real = _ann_map("PI 36:2", [298.9932], positive=True, adduct="[M+K]+", precursor_mz=901.5223, tol_abs=0.005)
+    assert pi_real[298.9932][0]["label"] == "InsP+K"
+
+    # 6. PS [M+K]+
+    p_ps = fr.theoretical_precursor_mz(_norm("PS 16:0_18:1"), "[M+K]+")
+    ps_mzs = [223.97208, p_ps - fr.neutral_mass("C3H5NO2"), p_ps - fr.neutral_mass("C3H8NO6P"),
+              p_ps - fr.neutral_mass("C3H7NO6PK"), p_ps - fr.neutral_mass("C3H5NO2") - fa16]
+    ps = _ann_map("PS 16:0_18:1", ps_mzs, positive=True, adduct="[M+K]+")
+    assert [ps[m][0]["label"] for m in ps_mzs[:4]] == ["PS+K head", "-Serine", "-PS head", "-KPS"]
+    assert ps[ps_mzs[4]][0]["role"] == "tail_input" and ps[ps_mzs[4]][0]["ion_type"] == "NL Ser+RCOOH"
+
+    # 7. PA / PMeOH / PEtOH [M+K]+
+    p_pa = fr.theoretical_precursor_mz(_norm("PA 16:0_18:1"), "[M+K]+")
+    pa_mzs = [136.94006, 192.96627, p_pa - fr.neutral_mass("H3PO4"), p_pa - fr.neutral_mass("H2O4PK")]
+    pa = _ann_map("PA 16:0_18:1", pa_mzs, positive=True, adduct="[M+K]+")
+    assert [pa[m][0]["label"] for m in pa_mzs] == ["H3PO4+K", "G3P-H2O+K", "-H3PO4", "-KH2PO4"]
+    p_pme = fr.theoretical_precursor_mz(_norm("PMeOH 16:0_18:1"), "[M+K]+")
+    pme = _ann_map("PMeOH 16:0_18:1", [p_pme - fr.neutral_mass("CH5O4P"), p_pme - fr.neutral_mass("CH4O4PK")], positive=True, adduct="[M+K]+")
+    assert pme[p_pme - fr.neutral_mass("CH5O4P")][0]["label"] == "-PMeOH"
+    assert pme[p_pme - fr.neutral_mass("CH4O4PK")][0]["label"] == "-KPMeOH"
+    p_pet = fr.theoretical_precursor_mz(_norm("PEtOH 16:0_18:1"), "[M+K]+")
+    pet = _ann_map("PEtOH 16:0_18:1", [p_pet - fr.neutral_mass("C2H7O4P"), p_pet - fr.neutral_mass("C2H6O4PK")], positive=True, adduct="[M+K]+")
+    assert pet[p_pet - fr.neutral_mass("C2H7O4P")][0]["label"] == "-PEtOH"
+    assert pet[p_pet - fr.neutral_mass("C2H6O4PK")][0]["label"] == "-KPEtOH"
+
+    # 8. MGDG / DGDG [M+K]+
+    p_mgdg = fr.theoretical_precursor_mz(_norm("MGDG 16:0_18:1"), "[M+K]+")
+    mg = _ann_map("MGDG 16:0_18:1", [259.05785, 219.02655, p_mgdg - fr.neutral_mass("C6H11O6K")], positive=True, adduct="[M+K]+")
+    assert [mg[m][0]["label"] for m in (259.05785, 219.02655, p_mgdg - fr.neutral_mass("C6H11O6K"))] == ["Gly-Hex+K", "Hex+K", "-KHex"]
+    p_dgdg = fr.theoretical_precursor_mz(_norm("DGDG 16:0_18:1"), "[M+K]+")
+    dg_mzs = [381.07937, 363.06881, 437.10558, 419.09502, 219.02655,
+              p_dgdg - fr.neutral_mass("C6H10O5"), p_dgdg - fr.neutral_mass("C12H20O10"),
+              p_dgdg - fr.neutral_mass("C12H22O11"), p_dgdg - fr.neutral_mass("C12H21O11K"), p_dgdg - fa16_k]
+    dg = _ann_map("DGDG 16:0_18:1", dg_mzs, positive=True, adduct="[M+K]+")
+    assert [dg[m][0]["label"] for m in dg_mzs[:9]] == [
+        "Hex2+K", "Hex2-H2O+K", "Gly-Hex2-H2O+K", "Gly-Hex2-2H2O+K", "Hex+K",
+        "-Hex", "-Hex2", "-Hex2-H2O", "-KHex2",
+    ]
+    assert dg[dg_mzs[9]][0]["role"] == "tail_input" and dg[dg_mzs[9]][0]["ion_type"] == "NL RCOOK"
+
+    # 9. TG & DG [M+K]+: both -RCOOH and -RCOOK tail neutral losses
+    p_tg = fr.theoretical_precursor_mz(_norm("TG 16:0_18:1_18:2"), "[M+K]+")
+    tg = _ann_map("TG 16:0_18:1_18:2", [p_tg - fa16, p_tg - fa16_k], positive=True, adduct="[M+K]+")
+    assert tg[p_tg - fa16][0]["role"] == "tail_input" and tg[p_tg - fa16][0]["ion_type"] == "NL RCOOH"
+    assert tg[p_tg - fa16_k][0]["role"] == "tail_input" and tg[p_tg - fa16_k][0]["ion_type"] == "NL RCOOK"
+
+
+def test_dehydrated_adducts_h_minus_h2o_and_h_minus_2h2o():
+    # 1. Cer [M+H-H2O]+ (real serum ID 12473: Cer 17:1;O2/16:0, prec 506.4936)
+    cer1 = _ann_map("Cer 17:1;O2/16:0", [488.4827, 250.2528, 268.2632, 238.2527, 256.2635],
+                    positive=True, adduct="[M+H-H2O]+", precursor_mz=506.4936, tol_abs=0.005)
+    assert cer1[488.4827][0]["role"] == "diagnostic" and cer1[488.4827][0]["label"] == "-H2O"
+    assert cer1[488.4827][0]["name"] == "[M+H-H2O - H2O]+ ([M+H - 2H2O]+)"
+    assert cer1[250.2528][0]["role"] == "tail_input" and cer1[250.2528][0]["chain"] == "d17:1"
+    assert cer1[268.2632][0]["role"] == "tail_input" and cer1[268.2632][0]["chain"] == "d17:1"
+    assert cer1[256.2635][0]["role"] == "tail_input" and cer1[256.2635][0]["chain"] == "16:0"
+    # Dihydroxy Cer [M+H-H2O]+ MUST NOT emit -2H2O (which would be -3H2O)
+    cer1_rules = fr._diagnostic_rules(fr._parse_input_context(_norm("Cer 17:1;O2/16:0")), True, "[M+H-H2O]+")
+    assert [r["label"] for r in cer1_rules] == ["-H2O"]
+
+    # 2. HexCer & Hex2Cer [M+H-H2O]+ (real serum IDs 29404 & 47572)
+    hc = _ann_map("HexCer 18:1;O2/16:0", [520.5078, 502.4977, 264.2682, 282.2788, 256.2629],
+                  positive=True, adduct="[M+H-H2O]+", precursor_mz=682.5626, tol_abs=0.005)
+    assert hc[520.5078][0]["label"] == "-Hex" and hc[520.5078][0]["name"].startswith("[M+H-H2O")
+    assert hc[502.4977][0]["label"] == "-Hex-H2O" and hc[502.4977][0]["name"].startswith("[M+H-H2O")
+    assert hc[264.2682][0]["role"] == "tail_input" and hc[264.2682][0]["chain"] == "d18:1"
+    h2c = _ann_map("Hex2Cer 18:1;O2/16:0", [520.5089, 502.4985, 264.2686],
+                   positive=True, adduct="[M+H-H2O]+", precursor_mz=844.6147, tol_abs=0.005)
+    assert h2c[520.5089][0]["label"] == "-Hex2" and h2c[502.4985][0]["label"] == "-Hex2-H2O"
+
+    # 3. ST cholesterol [M+H-H2O]+ (real serum ID 3975: ST 27:1;O, prec 369.3512)
+    st_mzs = [369.3518, 161.1324, 147.1168, 135.1168, 109.1011, 95.0855, 81.0699]
+    st = _ann_map("ST 27:1;O", st_mzs, positive=True, adduct="[M+H-H2O]+", precursor_mz=369.3512, tol_abs=0.005)
+    assert st[369.3518] == []  # Precursor [C27H45]+ itself is never annotated as a fragment
+    assert [st[m][0]["label"] for m in st_mzs[1:]] == [
+        "Sterol C12H17+", "Sterol C11H15+", "Sterol C10H15+", "Sterol C8H13+", "Sterol C7H11+", "Sterol C6H9+",
+    ]
+    st_rules = fr._diagnostic_rules(fr._parse_input_context(_norm("ST 27:1;O")), True, "[M+H-H2O]+")
+    assert all(r["label"] != "-H2O" for r in st_rules)
+
+    # 4. LPC [M+H-H2O]+ (real serum ID 9579: LPC 15:0, prec 464.3133) -> NO -H2O self-NL!
+    lpc_mzs = [184.0732, 163.0154, 181.0261, 124.9998, 86.0964, 405.2400]
+    lpc = _ann_map("LPC 15:0", lpc_mzs, positive=True, adduct="[M+H-H2O]+", precursor_mz=464.3133, tol_abs=0.005)
+    assert [lpc[m][0]["label"] for m in lpc_mzs] == [
+        "PC head", "GPC-TMA-2H2O", "GPC-TMA-H2O", "C2H6O4P+", "Choline-H2O", "-TMA",
+    ]
+    lpc_rules = fr._diagnostic_rules(fr._parse_input_context(_norm("LPC 15:0")), True, "[M+H-H2O]+")
+    assert all(r["label"] != "-H2O" for r in lpc_rules)
+
+    # 5. DG & TG [M+H-H2O]+ -> tail -ketene, -RCOOH, [RCO]+, [RCOO+58]+, NO -H2O diagnostic
+    p_dg = fr.theoretical_precursor_mz(_norm("DG 16:0_18:3"), "[M+H-H2O]+")
+    dg_mzs = [313.27372, 261.22129, p_dg - fr._ketene_mass(18, 3), p_dg - fr._fa_mass(16, 0)]
+    dg = _ann_map("DG 16:0_18:3", dg_mzs, positive=True, adduct="[M+H-H2O]+")
+    assert dg[313.27372][0]["role"] == "tail_input" and dg[313.27372][0]["chain"] == "16:0"
+    assert dg[261.22129][0]["role"] == "tail_input" and dg[261.22129][0]["chain"] == "18:3"
+    # 2-chain duality: p_dg - FA(16:0) == [RCOO(18:3)+58-H2O]+ (chain-intrinsic first, complementary -RCOOH second)
+    assert {a["chain"] for a in dg[dg_mzs[3]][:2]} == {"18:3", "16:0"}
+    assert any(a["role"] == "tail_input" and a["chain"] == "16:0" and a["ion_type"] == "NL RCOOH" for a in dg[dg_mzs[3]])
+    assert fr._diagnostic_rules(fr._parse_input_context(_norm("DG 16:0_18:3")), True, "[M+H-H2O]+") == []
+    p_tg = fr.theoretical_precursor_mz(_norm("TG 16:0_18:1_18:2"), "[M+H-H2O]+")
+    tg = _ann_map("TG 16:0_18:1_18:2", [p_tg - fr._fa_mass(16, 0), p_tg - fr._ketene_mass(18, 1)], positive=True, adduct="[M+H-H2O]+")
+    assert tg[p_tg - fr._fa_mass(16, 0)][0]["role"] == "tail_input" and tg[p_tg - fr._fa_mass(16, 0)][0]["ion_type"] == "NL RCOOH"
+    assert tg[p_tg - fr._ketene_mass(18, 1)][0]["role"] == "tail_input" and tg[p_tg - fr._ketene_mass(18, 1)][0]["ion_type"] == "NL ketene"
+
+    # 6. CAR [M+H-H2O]+ (real serum ID 2561: CAR 12:0;O)
+    car = _ann_map("CAR 12:0;O", [85.0283, 60.0808], positive=True, adduct="[M+H-H2O]+", precursor_mz=342.2642, tol_abs=0.005)
+    assert car[85.0283][0]["label"] == "Carnitine core" and car[60.0808][0]["label"] == "TMA+H"
+
+    # 7. [M+H-2H2O]+ Cer (real serum ID 20442: Cer 18:1;O2/22:0, prec 586.5929) & CE (ID 28180)
+    cer2_rules = fr._diagnostic_rules(fr._parse_input_context(_norm("Cer 18:1;O2/22:0")), True, "[M+H-2H2O]+")
+    assert cer2_rules == []  # No spurious -H2O / -2H2O losses
+    cer2 = _ann_map("Cer 18:1;O2/22:0", [264.2685, 252.2686, 340.3574],
+                    positive=True, adduct="[M+H-2H2O]+", precursor_mz=586.5929, tol_abs=0.005)
+    assert cer2[264.2685][0]["role"] == "tail_input" and cer2[264.2685][0]["chain"] == "d18:1"
+    assert cer2[252.2686][0]["role"] == "tail_input" and cer2[252.2686][0]["chain"] == "d18:1"
+    assert cer2[340.3574][0]["role"] == "tail_input" and cer2[340.3574][0]["chain"] == "22:0"
+    ce2 = _ann_map("CE 20:4;O2", [369.3517, 161.1325, 147.1169],
+                   positive=True, adduct="[M+H-2H2O]+", precursor_mz=669.5610, tol_abs=0.005)
+    assert [ce2[m][0]["label"] for m in (369.3517, 161.1325, 147.1169)] == ["Cholestadiene", "Sterol C12H17+", "Sterol C11H15+"]
+
+
+def test_alkylammonium_c3h10n_adduct_tg_dg_ce():
+    tma = fr.neutral_mass("C3H9N")
+    # 1. TG [M+C3H10N]+: 60.08078 C3H10N+, -C3H9N ([M+H]+), -C3H9N-FA ([DAG-H2O+H]+), [RCO]+, [RCOO+58]+
+    p_tg = fr.theoretical_precursor_mz(_norm("TG 16:0_18:1_18:2"), "[M+C3H10N]+")
+    tg_mzs = [60.08078, p_tg - tma, p_tg - tma - fr._fa_mass(16, 0), 239.23694, 313.27372]
+    tg = _ann_map("TG 16:0_18:1_18:2", tg_mzs, positive=True, adduct="[M+C3H10N]+")
+    assert tg[60.08078][0]["role"] == "diagnostic" and tg[60.08078][0]["label"] == "C3H10N+"
+    assert tg[p_tg - tma][0]["role"] == "diagnostic" and tg[p_tg - tma][0]["label"] == "-C3H9N"
+    assert tg[tg_mzs[2]][0]["role"] == "tail_input" and tg[tg_mzs[2]][0]["chain"] == "16:0" and tg[tg_mzs[2]][0]["ion_type"] == "NL C3H9N+RCOOH"
+    assert tg[239.23694][0]["role"] == "tail_input" and tg[313.27372][0]["role"] == "tail_input"
+    # Real serum TG 16:0_18:1_18:2;O [M+C3H10N]+ (ID 57916): 60.0808 & 617.5146 (-C3H9N - FA 16:0)
+    tg_real = _ann_map("TG 16:0_18:1_18:2;O", [60.0808, 617.5146],
+                       positive=True, adduct="[M+C3H10N]+", precursor_mz=932.8284, tol_abs=0.005)
+    assert tg_real[60.0808][0]["label"] == "C3H10N+"
+    assert tg_real[617.5146][0]["role"] == "tail_input" and tg_real[617.5146][0]["chain"] == "16:0"
+
+    # 2. DG [M+C3H10N]+: C3H10N+, -C3H9N, -C3H9N-H2O, -C3H9N-FA
+    p_dg = fr.theoretical_precursor_mz(_norm("DG 18:1_18:2"), "[M+C3H10N]+")
+    dg_mzs = [60.08078, p_dg - tma, p_dg - tma - fr._H2O, p_dg - tma - fr._fa_mass(18, 2)]
+    dg = _ann_map("DG 18:1_18:2", dg_mzs, positive=True, adduct="[M+C3H10N]+")
+    assert [dg[m][0]["label"] for m in dg_mzs[:3]] == ["C3H10N+", "-C3H9N", "-C3H9N-H2O"]
+    assert any(a["role"] == "tail_input" and a["chain"] == "18:2" and a["ion_type"] == "NL C3H9N+RCOOH" for a in dg[dg_mzs[3]])
+
+    # 3. CE [M+C3H10N]+ (real serum ID 33927: CE 18:2;O, prec 724.6611)
+    ce_real = _ann_map("CE 18:2;O", [60.0808, 369.3514, 161.1324, 147.1167],
+                       positive=True, adduct="[M+C3H10N]+", precursor_mz=724.6611, tol_abs=0.005)
+    assert [ce_real[m][0]["label"] for m in (60.0808, 369.3514, 161.1324, 147.1167)] == [
+        "C3H10N+", "Cholestadiene", "Sterol C12H17+", "Sterol C11H15+",
+    ]
+
+
+def test_disodiated_2na_minus_h_adduct_pe_lpc_sm_and_acidic_pls():
+    fa16 = fr.neutral_mass("C16H32O2")
+    fa16_na = fa16 - fr.ATOMIC["H"] + fr.ATOMIC["Na"]
+
+    # 1. PE & LPE [M+2Na-H]+ (real serum IDs 39313 & 11791): 185.99026 & 167.97970, NEVER PC 184.0733!
+    pe_real = _ann_map("PE O-18:1_18:1", [185.9900, 167.9796, 184.0732],
+                       positive=True, adduct="[M+2Na-H]+", precursor_mz=774.5393, tol_abs=0.005)
+    assert pe_real[185.9900][0]["label"] == "PE+2Na-H head" and pe_real[185.9900][0]["formula"] == "C2H7NNa2O4P+"
+    assert pe_real[167.9796][0]["label"] == "PE-H2O+2Na-H" and pe_real[167.9796][0]["formula"] == "C2H5NNa2O3P+"
+    assert pe_real[184.0732] == []  # Choline 184 is NOT a PE ion
+    lpe_real = _ann_map("LPE 16:0", [185.9900, 167.9794, 437.2038],
+                        positive=True, adduct="[M+2Na-H]+", precursor_mz=498.2572, tol_abs=0.005)
+    assert [lpe_real[m][0]["label"] for m in (185.9900, 167.9794, 437.2038)] == [
+        "PE+2Na-H head", "PE-H2O+2Na-H", "-Ethanolamine",
+    ]
+    p_pe = fr.theoretical_precursor_mz(_norm("PE 16:0_18:1"), "[M+2Na-H]+")
+    pe_nls = _ann_map("PE 16:0_18:1", [p_pe - fr.neutral_mass("C2H6NO4PNa2"), p_pe - fa16, p_pe - fa16_na],
+                      positive=True, adduct="[M+2Na-H]+")
+    assert pe_nls[p_pe - fr.neutral_mass("C2H6NO4PNa2")][0]["label"] == "-Na2PE"
+    assert pe_nls[p_pe - fa16][0]["ion_type"] == "NL RCOOH" and pe_nls[p_pe - fa16_na][0]["ion_type"] == "NL RCOONa"
+
+    # 2. LPC [M+2Na-H]+ (real serum ID 15852: LPC 16:0, prec 540.3042)
+    lpc_mzs = [104.1069, 86.0964, 184.0731, 246.0480, 264.0586, 284.0640, 302.0745, 243.0005, 481.2323]
+    lpc = _ann_map("LPC 16:0", lpc_mzs, positive=True, adduct="[M+2Na-H]+", precursor_mz=540.3042, tol_abs=0.005)
+    assert [lpc[m][0]["label"] for m in lpc_mzs] == [
+        "Choline", "Choline-H2O", "PC head", "PC+H2O+2Na-H", "PC+2H2O+2Na-H",
+        "GPC-H2O+2Na-H", "GPC+2Na-H", "GPC-TMA+2Na-H", "-TMA",
+    ]
+
+    # 3. SM [M+2Na-H]+ (real serum ID 33358: SM 32:1;O2, prec 719.5077)
+    sm_mzs = [184.0731, 86.0963, 246.0479, 264.0587, 660.4342, 616.4073, 514.4595, 264.2684]
+    sm = _ann_map("SM 32:1;O2", sm_mzs, positive=True, adduct="[M+2Na-H]+", precursor_mz=719.5077, tol_abs=0.005)
+    assert [sm[m][0]["label"] for m in sm_mzs[:7]] == [
+        "PC head", "Choline-H2O", "PC+H2O+2Na-H", "PC+2H2O+2Na-H", "-TMA", "-Choline", "-NaPC",
+    ]
+    # 264.0587 (disodiated PC head) and 264.2684 (d18:1 LCB) are cleanly distinguished!
+    assert sm[264.2684][0]["role"] == "tail_other" and sm[264.2684][0]["chain"] == "d18:1"
+
+    # 4. Acidic PLs PS / PA / PG / PI [M+2Na-H]+
+    p_ps = fr.theoretical_precursor_mz(_norm("PS 16:0_18:1"), "[M+2Na-H]+")
+    ps = _ann_map("PS 16:0_18:1", [229.97994, p_ps - fr.neutral_mass("C3H4NO2Na"), p_ps - fr.neutral_mass("C3H6NO6PNa2"), p_ps - fa16_na],
+                  positive=True, adduct="[M+2Na-H]+")
+    assert [ps[m][0]["label"] for m in (229.97994, p_ps - fr.neutral_mass("C3H4NO2Na"), p_ps - fr.neutral_mass("C3H6NO6PNa2"))] == [
+        "PS+2Na-H head", "-NaSerine", "-Na2PS",
+    ]
+    assert ps[p_ps - fa16_na][0]["role"] == "tail_input" and ps[p_ps - fa16_na][0]["ion_type"] == "NL RCOONa"
+    p_pa = fr.theoretical_precursor_mz(_norm("PA 16:0_18:1"), "[M+2Na-H]+")
+    pa = _ann_map("PA 16:0_18:1", [142.94806, p_pa - fr.neutral_mass("HO4PNa2")], positive=True, adduct="[M+2Na-H]+")
+    assert pa[142.94806][0]["label"] == "H3PO4+2Na-H" and pa[p_pa - fr.neutral_mass("HO4PNa2")][0]["label"] == "-Na2HPO4"
+    p_pg = fr.theoretical_precursor_mz(_norm("PG 16:0_18:1"), "[M+2Na-H]+")
+    pg = _ann_map("PG 16:0_18:1", [216.98484, p_pg - fr.neutral_mass("C3H7O6PNa2")], positive=True, adduct="[M+2Na-H]+")
+    assert pg[216.98484][0]["label"] == "G3P+2Na-H" and pg[p_pg - fr.neutral_mass("C3H7O6PNa2")][0]["label"] == "-Na2G3P"
+    p_pi = fr.theoretical_precursor_mz(_norm("PI 16:0_18:1"), "[M+2Na-H]+")
+    pi = _ann_map("PI 16:0_18:1", [305.00089, p_pi - fr.neutral_mass("C6H11O9PNa2")], positive=True, adduct="[M+2Na-H]+")
+    assert pi[305.00089][0]["label"] == "InsP+2Na-H" and pi[p_pi - fr.neutral_mass("C6H11O9PNa2")][0]["label"] == "-Na2InsP"
+
+
+def test_demethylated_m_minus_ch3_adduct_pc_lpc_sm_no_self_nl():
+    # 1. Zero 0-Da [M-CH3]- self-NL rule on PC and SM
+    for name in ("PC 14:0_16:0", "LPC 18:2", "SM d18:1/16:0"):
+        rules = fr._diagnostic_rules(fr._parse_input_context(_norm(name)), False, "[M-CH3]-")
+        assert all(r["label"] != "[M-CH3]-" for r in rules), f"{name} emitted 0-Da [M-CH3]- self-NL"
+        assert all(r["nl_mass"] > 0 for r in rules if r["kind"] == "nl")
+
+    # 2. PC 14:0_16:0 [M-CH3]- (real serum ID 34759, prec 690.5078) + ketene/FA NLs + -Choline (C4H9N)
+    p_pc = fr.theoretical_precursor_mz(_norm("PC 14:0_16:0"), "[M-CH3]-")
+    pc_mzs = [
+        78.9589, 96.9696, 122.9854, 152.9958, 168.0433, 224.0693, 242.0799,
+        p_pc - fr.neutral_mass("C4H9N"),
+        227.2019, 255.2332,
+        p_pc - fr._ketene_mass(16, 0),   # [LPC(14:0)-CH3]- / [M-CH3 - 16:0 ketene]-
+        p_pc - fr._fa_mass(16, 0),       # [LPC(14:0)-CH3-H2O]- / [M-CH3 - 16:0 FA]-
+        p_pc,
+    ]
+    pc = _ann_map("PC 14:0_16:0", pc_mzs, positive=False, adduct="[M-CH3]-", precursor_mz=p_pc, tol_abs=0.005)
+    assert [pc[m][0]["label"] for m in pc_mzs[:8]] == [
+        "PO3-", "H2PO4-", "C2H4O4P-", "G3P-H2O", "PC-CH3", "GPC-CH3-H2O", "GPC-CH3", "-Choline",
+    ]
+    assert pc[227.2019][0]["role"] == "tail_input" and pc[227.2019][0]["chain"] == "14:0"
+    assert pc[255.2332][0]["role"] == "tail_input" and pc[255.2332][0]["chain"] == "16:0"
+    assert {a["chain"] for a in pc[pc_mzs[10]][:2]} == {"14:0", "16:0"}
+    assert {a["chain"] for a in pc[pc_mzs[11]][:2]} == {"14:0", "16:0"}
+    assert pc[p_pc] == []  # Precursor itself skipped
+
+    # 3. Plasmenyl PC P-16:0/18:1 [M-CH3]- retains [RO]- and [LPC(P-16:0)-CH3]-
+    p_eth = fr.theoretical_precursor_mz(_norm("PC P-16:0/18:1"), "[M-CH3]-")
+    eth = _ann_map("PC P-16:0/18:1", [239.23804, 281.24860, p_eth - fr._ketene_mass(18, 1)],
+                   positive=False, adduct="[M-CH3]-")
+    assert any(a["role"] == "tail_input" and a["chain"] == "P-16:0" for a in eth[239.23804])
+    assert eth[281.24860][0]["role"] == "tail_input" and eth[281.24860][0]["chain"] == "18:1"
+    assert {a["chain"] for a in eth[p_eth - fr._ketene_mass(18, 1)][:2]} == {"P-16:0", "18:1"}
+
+    # 4. SM d18:1/16:0 [M-CH3]- (including real serum 168.0433, 122.9852, 78.9589 + [LSM-CH3]- + -ketene NL)
+    p_sm = fr.theoretical_precursor_mz(_norm("SM d18:1/16:0"), "[M-CH3]-")
+    sm_ket = p_sm - fr._ketene_mass(16, 0)
+    sm = _ann_map("SM d18:1/16:0", [168.0433, 122.9852, 78.9589, sm_ket], positive=False, adduct="[M-CH3]-", tol_abs=0.005)
+    assert [sm[m][0]["label"] for m in (168.0433, 122.9852, 78.9589)] == ["PC-CH3", "C2H4O4P-", "PO3-"]
+    assert {a["chain"] for a in sm[sm_ket][:2]} == {"d18:1", "16:0"}
+
+    # 5. LPC 18:2 [M-CH3]- (real serum ID 19524, prec 504.3097)
+    lpc = _ann_map("LPC 18:2", [279.2333, 78.9589, 224.0695, 168.0433, 152.9959, 242.0800],
+                   positive=False, adduct="[M-CH3]-", precursor_mz=504.3097, tol_abs=0.005)
+    assert lpc[279.2333][0]["role"] == "tail_input" and lpc[279.2333][0]["chain"] == "18:2"
+    assert [lpc[m][0]["label"] for m in (78.9589, 224.0695, 168.0433, 152.9959, 242.0800)] == [
+        "PO3-", "GPC-CH3-H2O", "PC-CH3", "G3P-H2O", "GPC-CH3",
+    ]
+
+
+def test_sodiated_negative_na_minus_2h_adduct_fahfa_fa_and_acidic_pls():
+    # 1. FAHFA [M+Na-2H]- (real serum IDs 15946 & 26203): [FA-H]-, [HFA-H]-, -RCOOH, -RCOONa, -CO2
+    # At tight Orbitrap tolerance (<=2.2 mDa at m/z 243), 243.1367 resolves cleanly from the C2-HNa isobar FA 16:6 (243.1391)
+    fahfa_real = _ann_map("FAHFA 28:4;O", [223.1708, 243.1367],
+                          positive=False, adduct="[M+Na-2H]-", precursor_mz=467.3147, tol_abs=0.001, tol_ppm=5.0)
+    assert fahfa_real[223.1708][0]["chain"] == "14:2" and fahfa_real[223.1708][0]["ion_type"] == "[FA-H]-"
+    assert fahfa_real[243.1367][0]["chain"] == "14:2" and fahfa_real[243.1367][0]["ion_type"] == "NL RCOOH"
+    assert fahfa_real[243.1367][0]["name"] == "[M+Na-2H - 14:2 FA]-"
+
+    p_f36 = fr.theoretical_precursor_mz(_norm("FAHFA 18:2/18:2;O"), "[M+Na-2H]-")
+    fa18_2_na = fr._fa_mass(18, 2) - fr.ATOMIC["H"] + fr.ATOMIC["Na"]
+    f36 = _ann_map("FAHFA 18:2/18:2;O", [279.2333, 277.2176, p_f36 - fr._fa_mass(18, 2), p_f36 - fr.neutral_mass("CO2")],
+                   positive=False, adduct="[M+Na-2H]-", precursor_mz=p_f36, tol_abs=0.005)
+    assert f36[279.2333][0]["role"] == "tail_input" and f36[279.2333][0]["chain"] == "18:2"
+    assert any(a["role"] == "tail_input" and a["chain"] == "18:2" and a["ion_type"] == "NL RCOONa" for a in f36[277.2176])
+    assert abs((p_f36 - fa18_2_na) - 277.21730) < 1e-4
+    assert f36[p_f36 - fr._fa_mass(18, 2)][0]["role"] == "tail_input" and f36[p_f36 - fr._fa_mass(18, 2)][0]["ion_type"] == "NL RCOOH"
+    assert f36[p_f36 - fr.neutral_mass("CO2")][0]["label"] == "-CO2" and f36[p_f36 - fr.neutral_mass("CO2")][0]["name"] == "[M+Na-2H - CO2]-"
+
+    # 2. FA [M+Na-2H]-: -CO2 and -H2O labeled with [M+Na-2H], NOT [M-H]
+    p_fa = fr.theoretical_precursor_mz(_norm("FA 18:1"), "[M+Na-2H]-")
+    fa_res = _ann_map("FA 18:1", [p_fa - fr.neutral_mass("CO2"), 281.24860], positive=False, adduct="[M+Na-2H]-")
+    assert fa_res[p_fa - fr.neutral_mass("CO2")][0]["name"] == "[M+Na-2H - CO2]-"
+    assert fa_res[281.24860][0]["role"] == "tail_input" and fa_res[281.24860][0]["chain"] == "18:1"
+
+    # 3. Acidic PLs PS / PG / PI / PA / PE / CL [M+Na-2H]-: sodium losses, sodiated headgroup anions, & accurate labels
+    fa16 = fr.neutral_mass("C16H32O2")
+    fa16_na = fa16 - fr.ATOMIC["H"] + fr.ATOMIC["Na"]
+    p_ps = fr.theoretical_precursor_mz(_norm("PS 16:0_18:1"), "[M+Na-2H]-")
+    ps = _ann_map("PS 16:0_18:1", [118.95156, p_ps - fr.neutral_mass("C3H5NO2"), p_ps - fr.neutral_mass("C3H4NO2Na"), p_ps - fa16, p_ps - fa16_na],
+                  positive=False, adduct="[M+Na-2H]-")
+    assert ps[118.95156][0]["label"] == "NaHPO4-" and ps[118.95156][0]["generic_backbone"] is True
+    assert ps[p_ps - fr.neutral_mass("C3H5NO2")][0]["name"] == "[M+Na-2H - Serine]-"
+    assert ps[p_ps - fr.neutral_mass("C3H4NO2Na")][0]["label"] == "-NaSerine"
+    assert ps[p_ps - fa16][0]["name"] == "[M+Na-2H - 16:0 FA]-"
+    assert ps[p_ps - fa16_na][0]["name"] == "[M+Na-2H - 16:0 FA-Na]-"
+
+    p_pi = fr.theoretical_precursor_mz(_norm("PI 16:0_18:1"), "[M+Na-2H]-")
+    pi = _ann_map("PI 16:0_18:1", [262.99382, p_pi - fr.neutral_mass("C6H9O5Na"), p_pi - fa16_na], positive=False, adduct="[M+Na-2H]-")
+    assert pi[262.99382][0]["label"] == "InsP-2H+Na"
+    assert pi[p_pi - fr.neutral_mass("C6H9O5Na")][0]["label"] == "-NaInositol"
+    # 2-chain duality: [PI+Na-2H - 16:0 FA-Na]- == [LPI(18:1)-H-H2O]-
+    assert {a["chain"] for a in pi[p_pi - fa16_na][:2]} == {"18:1", "16:0"}
+    assert any(a["chain"] == "16:0" and a["ion_type"] == "NL RCOONa" for a in pi[p_pi - fa16_na])
+
+    p_pg = fr.theoretical_precursor_mz(_norm("PG 16:0_18:1"), "[M+Na-2H]-")
+    pg = _ann_map("PG 16:0_18:1", [267.02512, p_pg - fr.neutral_mass("C3H5O2Na"), p_pg - fa16_na], positive=False, adduct="[M+Na-2H]-")
+    assert pg[267.02512][0]["label"] == "GPG-2H+Na"
+    assert pg[p_pg - fr.neutral_mass("C3H5O2Na")][0]["label"] == "-NaGlycerol"
+    assert {a["chain"] for a in pg[p_pg - fa16_na][:2]} == {"18:1", "16:0"}
+    assert any(a["chain"] == "16:0" and a["ion_type"] == "NL RCOONa" for a in pg[p_pg - fa16_na])
+
+    # Guard: NO negative rule under [M+Na-2H]- prints a stale '[M-H -' prefix
+    for name in ("PS 16:0_18:1", "PG 16:0_18:1", "PI 16:0_18:1", "PA 16:0_18:1", "PE 16:0_18:1", "CL 72:4", "FA 18:1", "FAHFA 18:1/18:0"):
+        lip = _norm(name)
+        ctx = fr._parse_input_context(lip)
+        prec = fr.theoretical_precursor_mz(lip, "[M+Na-2H]-")
+        assert all("[M-H -" not in r["name"] for r in fr._diagnostic_rules(ctx, False, "[M+Na-2H]-"))
+        assert all("[M-H -" not in t["name"] for t in fr._precursor_nl_tail_ions(ctx, False, "[M+Na-2H]-", prec))
+

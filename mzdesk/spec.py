@@ -37,8 +37,10 @@ from mzdesk.inorganic.data import ELEMENT_SYMBOLS, MATRIX_ELEMENTS, PARTICLE_PRE
 ADDUCTS_POS = ["Auto", "[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M+H-H2O]+", "[2M+H]+"]
 ADDUCTS_NEG = ["Auto", "[M-H]-", "[M+Cl]-", "[M+HCOO]-", "[M+CH3COO]-", "[M-H-H2O]-", "[2M-H]-"]
 # 引擎各自支持的加合物（Auto = [M+H]+ / [M-H]-）
-METFRAG_ADDUCTS = {"Positive": ["Auto", "[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+"],
-                   "Negative": ["Auto", "[M-H]-", "[M+Cl]-", "[M+HCOO]-", "[M+CH3COO]-"]}
+METFRAG_ADDUCTS = {"Positive": ["Auto", "[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+",
+                                "[M+H-H2O]+", "[M+H-2H2O]+", "[M+C3H10N]+", "[M+2Na-H]+"],
+                   "Negative": ["Auto", "[M-H]-", "[M+Cl]-", "[M+HCOO]-", "[M+CH3COO]-",
+                                "[M-CH3]-", "[M+Na-2H]-"]}
 BUDDY_ADDUCTS = {"Positive": ["Auto", "[M+H]+", "[M+Na]+", "[M+NH4]+", "[M+K]+", "[M+H-H2O]+"],
                  "Negative": ["Auto", "[M-H]-", "[M+Cl]-", "[M+HCOO]-", "[M+CH3COO]-", "[M+Br]-"]}
 # MS-FINDER 用自己的加合物写法（FA = formate, Hac = acetate）；Auto = [M+H]+ / [M-H]-

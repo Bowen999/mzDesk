@@ -108,6 +108,120 @@ def test_auto_picks_the_adduct_that_fits_the_precursor():
     assert adduct == "[M+H]+" and "fits none of the positive adducts" in note and "760.5851" in note
 
 
+def test_auto_adduct_matches_common_adducts_and_excludes_uncommon_ones():
+    from mzdesk.api.runners import lipid as lipid_page
+    from mzdesk.lipid import fragment_rules as fr
+    from mzdesk.ms2 import metfrag_engine as mf
+
+    assert lf.AUTO_ADDUCTS == {
+        "[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M+H-H2O]+",
+        "[M-H]-", "[M+Cl]-", "[M+HCOO]-", "[M+CH3COO]-", "[M-CH3]-",
+    }
+    manual_only = ("[M]+", "[M+H-2H2O]+", "[M+C3H10N]+", "[M+2Na-H]+", "[M+Na-2H]-")
+    assert set(mf.ADDUCTS) - lf.AUTO_ADDUCTS == set(manual_only)
+
+    def _smi(name):
+        ill, *_ = lipid_page.illustrate(lipid_page.read_name(name), name)
+        return ill.smiles
+
+    # Common adducts [M+H-H2O]+, [M-CH3]-, and [M+K]+ are picked in Auto mode (both structure & no-structure)
+    for name in ("Cer 18:1;O2/16:0", "DG 18:1_18:2"):
+        lip, smi = lipid_page.read_name(name), _smi(name)
+        mz_h2o = mf.precursor_info(smi, "[M+H-H2O]+")["theo_mz"]
+        assert lf.pick_adduct(smi, True, mz_h2o) == ("[M+H-H2O]+", None)
+        assert lf.pick_adduct_no_structure(lip, True, mz_h2o) == ("[M+H-H2O]+", None)
+    assert lf.pick_adduct(spec.CHOLESTEROL, True, 369.3516) == ("[M+H-H2O]+", None)
+    assert lf.pick_adduct_no_structure(lipid_page.read_name("ST 27:1;O"), True, 369.3516) == ("[M+H-H2O]+", None)
+
+    for name in ("PC 16:0/18:1", "LPC 16:0", "SM d18:1/16:0"):
+        lip, smi = lipid_page.read_name(name), _smi(name)
+        mz_ch3 = mf.precursor_info(smi, "[M-CH3]-")["theo_mz"]
+        assert lf.pick_adduct(smi, False, mz_ch3) == ("[M-CH3]-", None)
+        assert lf.pick_adduct_no_structure(lip, False, mz_ch3) == ("[M-CH3]-", None)
+        mz_k = mf.precursor_info(smi, "[M+K]+")["theo_mz"]
+        assert lf.pick_adduct(smi, True, mz_k) == ("[M+K]+", None)
+        assert lf.pick_adduct_no_structure(lip, True, mz_k) == ("[M+K]+", None)
+
+    # Uncommon adducts & [M]+ are NEVER auto-picked: Auto falls back to [M+H]+ / [M-H]- with a manual-selection note
+    cer_lip, cer_smi = lipid_page.read_name("Cer 18:1;O2/16:0"), _smi("Cer 18:1;O2/16:0")
+    for add_name in manual_only:
+        pos = mf.ADDUCTS[add_name]["positive"]
+        expected_default = "[M+H]+" if pos else "[M-H]-"
+        theo = mf.precursor_info(cer_smi, add_name)["theo_mz"]
+        got_smi, note_smi = lf.pick_adduct(cer_smi, pos, theo)
+        assert got_smi == expected_default and note_smi and "Choose the adduct" in note_smi, add_name
+        got_ns, note_ns = lf.pick_adduct_no_structure(cer_lip, pos, fr.theoretical_precursor_mz(cer_lip, add_name))
+        assert got_ns == expected_default and note_ns and "Choose the adduct" in note_ns, add_name
+
+
+def test_pick_adduct_skips_impossible_subtractive_adduct_on_oxygen_free_structure():
+    from mzdesk.ms2 import metfrag_engine as mf
+
+    # Octane (C8H18) cannot form [M+H-H2O]+, so pick_adduct must skip it instead of bailing early
+    na_mz = mf.precursor_info("CCCCCCCC", "[M+Na]+")["theo_mz"]
+    k_mz = mf.precursor_info("CCCCCCCC", "[M+K]+")["theo_mz"]
+    assert lf.pick_adduct("CCCCCCCC", True, na_mz) == ("[M+Na]+", None)
+    assert lf.pick_adduct("CCCCCCCC", True, k_mz) == ("[M+K]+", None)
+    # Invalid / unneutralizable structure still returns default without note (Fragment Explanation reports it)
+    assert lf.pick_adduct("C[N+](C)(C)CCO", True, 104.1070) == ("[M+H]+", None)
+
+
+def test_blank_precursor_resolve_adduct_keeps_parent_adducts_and_scans_k():
+    from mzdesk.api.runners import lipid as lipid_page
+    from mzdesk.lipid import fragment_rules as fr
+
+    # PC [M+HCOO]- spectrum with absent parent peak and strong [M-CH3]- fragment must NOT misclassify as [M-CH3]-
+    pc_lip = lipid_page.read_name("PC 16:0/18:1")
+    pc_ill, *_ = lipid_page.illustrate(pc_lip, "PC 16:0/18:1")
+    m_ch3 = fr.theoretical_precursor_mz(pc_lip, "[M-CH3]-")
+    q_pc = lf.parse_inputs(form("PC 16:0/18:1", ion="Negative", mz="", ms2={"source": "Paste", "value": f"168.0431 30\n255.2330 90\n281.2486 100\n{m_ch3:.4f} 80"}))
+    assert lf._resolve_adduct(q_pc, pc_ill.smiles) == ("[M+HCOO]-", None)
+
+    # Positive TG blank precursor scans [M+K]+ when present
+    tg_lip = lipid_page.read_name("TG 16:0_18:1_18:2")
+    tg_ill, *_ = lipid_page.illustrate(tg_lip, "TG 16:0_18:1_18:2")
+    tg_k = fr.theoretical_precursor_mz(tg_lip, "[M+K]+")
+    q_tg_k = lf.parse_inputs(form("TG 16:0_18:1_18:2", ion="Positive", mz="", ms2={"source": "Paste", "value": f"577.5190 50\n{tg_k:.4f} 80"}))
+    assert lf._resolve_adduct(q_tg_k, tg_ill.smiles) == ("[M+K]+", None)
+
+    # Positive DG blank precursor with absent parent and strong [M+H-H2O]+ fragment must NOT misclassify as [M+H-H2O]+
+    dg_lip = lipid_page.read_name("DG 18:1_18:2")
+    dg_ill, *_ = lipid_page.illustrate(dg_lip, "DG 18:1_18:2")
+    dg_h2o = fr.theoretical_precursor_mz(dg_lip, "[M+H-H2O]+")
+    q_dg = lf.parse_inputs(form("DG 18:1_18:2", ion="Positive", mz="", ms2={"source": "Paste", "value": f"339.2894 50\n{dg_h2o:.4f} 100"}))
+    assert lf._resolve_adduct(q_dg, dg_ill.smiles) == ("[M+H]+", None)
+
+
+def test_parse_inputs_accepts_all_15_adducts_and_rule_only_runs_them():
+    from mzdesk.api.runners import lipid as lipid_page
+    from mzdesk.lipid import fragment_rules as fr
+    from mzdesk.ms2 import metfrag_engine as mf
+
+    assert len(mf.ADDUCTS) == 15
+    for adduct, add in mf.ADDUCTS.items():
+        ion = "Positive" if add["positive"] else "Negative"
+        q = lf.parse_inputs(form("PC 16:0/18:1", ion=ion, mz="", adduct=adduct))
+        assert q.adduct == adduct and q.positive is add["positive"]
+
+    # Rule-only (no 2D template) Auto [M+H-H2O]+ on cholesterol (ST 27:1;O)
+    st_ms2 = "147.1168 70\n161.1325 60\n369.3516 100"
+    r_st = lf.run_query(lf.parse_inputs(form("ST 27:1;O", ion="Positive", mz="369.3516", ms2={"source": "Paste", "value": st_ms2})))
+    assert [s["status"] for s in r_st["steps"]] == ["done", "skipped", "done"]
+    assert dict(r_st["answer"]["facts"])["Adduct"] == "[M+H-H2O]+ (Auto)"
+    st_blocks = {b["id"]: b for b in r_st["blocks"]}
+    assert st_blocks["summary"]["data"]["values"]["Explained peaks"] == "3 / 3" and r_st["warnings"] == []
+
+    # Rule-only SHexCer works cleanly with manual selection of [M+K]+ and all 6 new adducts
+    shex = lipid_page.read_name("SHexCer d18:1/24:1")
+    for adduct in ("[M+K]+", "[M+H-H2O]+", "[M+H-2H2O]+", "[M+C3H10N]+", "[M+2Na-H]+", "[M-CH3]-", "[M+Na-2H]-"):
+        pos = mf.ADDUCTS[adduct]["positive"]
+        prec = fr.theoretical_precursor_mz(shex, adduct)
+        peaks = f"96.9601 100\n{prec:.4f} 80" if not pos else f"{prec:.4f} 100"
+        r = lf.run_query(lf.parse_inputs(form("SHexCer d18:1/24:1", ion="Positive" if pos else "Negative", mz=f"{prec:.4f}", adduct=adduct, ms2={"source": "Paste", "value": peaks})))
+        assert [s["status"] for s in r["steps"]] == ["done", "skipped", "done"] and r["warnings"] == []
+        assert dict(r["answer"]["facts"])["Adduct"] == adduct
+
+
 # ---------------------------------------------------------------- steps
 def test_names_come_from_the_lipid_short_name_page():
     q = lf.parse_inputs(form())
@@ -356,3 +470,83 @@ def test_positive_tg_nh4_blank_precursor_and_pc_na_end_to_end():
     assert "Diagnostic: PC head" in pc_rows["184.0733"][2]["text"] and pc_rows["184.0733"][3] == "C5H15NO4P"
     assert "<svg" in pc_rows["184.0733"][7]["svg"]
     assert "Diagnostic: PC+Na head" in pc_rows["146.9818"][2]["text"] and pc_rows["146.9818"][3] == "C2H5NaO4P"
+
+
+@needs_java
+def test_expanded_adducts_end_to_end_rules_metfrag_and_warnings():
+    from mzdesk.api.runners import lipid as lipid_page
+    from mzdesk.lipid import fragment_rules as fr
+
+    def _run(name, ion, adduct, peaks):
+        prec = fr.theoretical_precursor_mz(lipid_page.read_name(name), adduct)
+        ms2_val = "\n".join(f"{mz:.4f} {i}" for mz, i in [*peaks, (prec, 80)])
+        r = lf.run_query(lf.parse_inputs(form(name, ion=ion, mz=f"{prec:.4f}", adduct=adduct, ms2={"source": "Paste", "value": ms2_val})))
+        assert [s["status"] for s in r["steps"]] == ["done", "done", "done"]
+        assert dict(r["answer"]["facts"])["Adduct"] == adduct
+        blocks = {b["id"]: b for b in r["blocks"]}
+        rows = {row[0]: row for row in blocks["peaks"]["data"]["rows"]}
+        return r, blocks["summary"]["data"]["values"], rows, prec
+
+    # 1. [M+K]+ (native dual-pass): PC 16:0_18:1 -> protonated 184 + potassiated 163 / -TMA / -FA, zero warnings
+    p_k = fr.theoretical_precursor_mz(lipid_page.read_name("PC 16:0_18:1"), "[M+K]+")
+    r_k, sum_k, rows_k, _ = _run("PC 16:0_18:1", "Positive", "[M+K]+", [
+        (162.9557, 70), (184.0733, 90), (p_k - 59.0735, 100), (p_k - 256.2402, 50),
+    ])
+    assert r_k["warnings"] == [] and sum_k["Explained peaks"] == "5 / 5"
+    assert "Diagnostic: PC+K head" in rows_k["162.9557"][2]["text"] and rows_k["162.9557"][3] == "C2H5KO4P" and "<svg" in rows_k["162.9557"][7]["svg"]
+    assert "Diagnostic: PC head" in rows_k["184.0733"][2]["text"] and rows_k["184.0733"][3] == "C5H15NO4P" and "<svg" in rows_k["184.0733"][7]["svg"]
+    assert "Tail 16:0" in rows_k[f"{p_k - 256.2402:.4f}"][2]["text"] and "<svg" in rows_k[f"{p_k - 256.2402:.4f}"][7]["svg"]
+
+    # 2. [M+H-H2O]+ (proxy): Cer 18:1;O2/16:0 -> -H2O diagnostic, d18:1 & 16:0 input tails, MetFrag SVGs + proxy warning
+    p_h2o = fr.theoretical_precursor_mz(lipid_page.read_name("Cer 18:1;O2/16:0"), "[M+H-H2O]+")
+    r_h2o, sum_h2o, rows_h2o, _ = _run("Cer 18:1;O2/16:0", "Positive", "[M+H-H2O]+", [
+        (256.2635, 40), (264.2686, 100), (p_h2o - 18.0106, 60),
+    ])
+    assert any("proxy mode" in w and "H2O" in w for w in r_h2o["warnings"]) and sum_h2o["Explained peaks"] == "4 / 4"
+    assert "Tail 16:0" in rows_h2o["256.2635"][2]["text"] and "<svg" in rows_h2o["256.2635"][7]["svg"]
+    assert "Tail d18:1" in rows_h2o["264.2686"][2]["text"] and "<svg" in rows_h2o["264.2686"][7]["svg"]
+    assert "Diagnostic: -H2O" in rows_h2o[f"{p_h2o - 18.0106:.4f}"][2]["text"] and "<svg" in rows_h2o[f"{p_h2o - 18.0106:.4f}"][7]["svg"]
+
+    # 3. [M-CH3]- (in-silico demethylated proxy): PC 16:0_18:1 -> PC-CH3, GPC-CH3-H2O, FA 16:0 & 18:1 + MetFrag SVGs
+    r_ch3, sum_ch3, rows_ch3, _ = _run("PC 16:0_18:1", "Negative", "[M-CH3]-", [
+        (168.0431, 60), (224.0693, 50), (255.2330, 95), (281.2486, 100),
+    ])
+    assert any("demethylated in silico" in w for w in r_ch3["warnings"]) and sum_ch3["Explained peaks"] == "5 / 5"
+    assert "Diagnostic: PC-CH3" in rows_ch3["168.0431"][2]["text"] and rows_ch3["168.0431"][3] == "C4H11NO4P" and "<svg" in rows_ch3["168.0431"][7]["svg"]
+    assert "Tail 16:0" in rows_ch3["255.2330"][2]["text"] and "Tail 18:1" in rows_ch3["281.2486"][2]["text"]
+
+    # 4. [M+C3H10N]+ (proxy): DG 18:1_18:2 -> rule C3H10N+ (60.0808), MetFrag+rule -C3H9N ([M+H]+), tails 18:1/18:2
+    mh_dg = fr.theoretical_precursor_mz(lipid_page.read_name("DG 18:1_18:2"), "[M+H]+")
+    r_c3, sum_c3, rows_c3, _ = _run("DG 18:1_18:2", "Positive", "[M+C3H10N]+", [
+        (60.0808, 30), (263.2369, 45), (339.2894, 65), (mh_dg, 50),
+    ])
+    assert any("C3H9N" in w and "proxy mode" in w for w in r_c3["warnings"]) and sum_c3["Explained peaks"] == "5 / 5"
+    assert "Diagnostic: C3H10N+" in rows_c3["60.0808"][2]["text"] and rows_c3["60.0808"][7] == ""
+    assert "Diagnostic: -C3H9N" in rows_c3[f"{mh_dg:.4f}"][2]["text"] and "<svg" in rows_c3[f"{mh_dg:.4f}"][7]["svg"]
+    assert "Tail 18:2" in rows_c3["263.2369"][2]["text"] and "<svg" in rows_c3["263.2369"][7]["svg"]
+
+    # 5. [M+2Na-H]+ (dual-pass proxy): LPC 16:0 -> rule disodiated 246.0480 + MetFrag+rule 146.9818 / 184.0733 / 104.1070
+    r_2na, sum_2na, rows_2na, _ = _run("LPC 16:0", "Positive", "[M+2Na-H]+", [
+        (104.1070, 50), (146.9818, 55), (184.0733, 90), (246.0480, 40),
+    ])
+    assert any("disodiated" in w and "proxy mode" in w for w in r_2na["warnings"]) and sum_2na["Explained peaks"] == "5 / 5"
+    assert "Diagnostic: PC+H2O+2Na-H" in rows_2na["246.0480"][2]["text"]
+    assert "Diagnostic: PC+Na head" in rows_2na["146.9818"][2]["text"] and rows_2na["146.9818"][3] == "C2H5NaO4P" and "<svg" in rows_2na["146.9818"][7]["svg"]
+    assert "Diagnostic: PC head" in rows_2na["184.0733"][2]["text"] and rows_2na["184.0733"][3] == "C5H15NO4P" and "<svg" in rows_2na["184.0733"][7]["svg"]
+
+    # 6. [M+H-2H2O]+ (proxy): Cer 18:1;O2/16:0 -> d18:1 LCB tails + MetFrag SVGs + proxy warning
+    r_2h2o, sum_2h2o, rows_2h2o, _ = _run("Cer 18:1;O2/16:0", "Positive", "[M+H-2H2O]+", [
+        (252.2686, 40), (264.2686, 100),
+    ])
+    assert any("2H2O" in w and "proxy mode" in w for w in r_2h2o["warnings"]) and sum_2h2o["Explained peaks"] == "3 / 3"
+    assert "Tail d18:1" in rows_2h2o["264.2686"][2]["text"] and "<svg" in rows_2h2o["264.2686"][7]["svg"]
+
+    # 7. [M+Na-2H]- (native): FAHFA 16:0/18:0;O -> zero warnings, input tails & sodiated MetFrag ions with SVGs
+    r_na2h, sum_na2h, rows_na2h, _ = _run("FAHFA 16:0/18:0;O", "Negative", "[M+Na-2H]-", [
+        (255.2330, 90), (277.2149, 25), (299.2592, 100), (321.2411, 35),
+    ])
+    assert r_na2h["warnings"] == [] and sum_na2h["Explained peaks"] == "5 / 5"
+    assert "Tail 16:0" in rows_na2h["255.2330"][2]["text"] and rows_na2h["255.2330"][3] == "C16H31O2" and "<svg" in rows_na2h["255.2330"][7]["svg"]
+    assert "Tail 18:0;O" in rows_na2h["299.2592"][2]["text"] and rows_na2h["299.2592"][3] == "C18H35O3" and "<svg" in rows_na2h["299.2592"][7]["svg"]
+    assert rows_na2h["277.2149"][3] == "C16H30NaO2" and "<svg" in rows_na2h["277.2149"][7]["svg"]
+    assert rows_na2h["321.2411"][3] == "C18H34NaO3" and "<svg" in rows_na2h["321.2411"][7]["svg"]

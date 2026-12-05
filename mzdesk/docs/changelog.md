@@ -2,6 +2,12 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.14 (2026-12-05)
+
+- [Fragment Explanation](/docs/ms2_fragments) and [Lipid Fragment Explanation](/docs/lipid_fragments): added six adducts — native `[M+Na-2H]-`, plus `[M+H-H2O]+`, `[M+H-2H2O]+`, `[M+C3H10N]+`, `[M+2Na-H]+` and `[M-CH3]-` in MetFrag proxy mode (filtering peaks above the active precursor and demethylating choline zwitterions in silico for `[M-CH3]-`) — and extended the sequential `[M+H]+` companion MetFrag pass to `[M+K]+` and `[M+2Na-H]+`.
+- [Lipid Fragment Explanation](/docs/lipid_fragments): completed `[M+K]+` and added diagnostic and tail-chain fragment rules for all six new adducts across glycerophospholipids, sphingolipids, glycerolipids, sterols, acylcarnitines and FAHFA. **Auto** adduct matching now covers the 10 common adducts (adding `[M+H-H2O]+` and `[M-CH3]-` while keeping uncommon adducts and `[M]+` manual-only), skips impossible subtractive adducts on oxygen-free structures, and adds `[M+K]+` to blank-precursor scanning for positive neutral and glycolipid/acidic classes.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.13 (2026-12-05)
 
 - [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): the illustrative structure now uses the C=C positions, C=C geometry and OH positions written in the name (e.g. `PC 18:1(11Z)/16:0` gets its C=C at C11, not the default C9). When a chain's positions cannot be used, that chain gets the defaults and **Assumptions** names it.

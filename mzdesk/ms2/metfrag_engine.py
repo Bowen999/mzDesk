@@ -46,20 +46,27 @@ ATOMIC = {'C': 12.0, 'H': 1.00782503, 'O': 15.99491462, 'P': 30.97376199, 'N': 1
 ELECTRON = 0.000548579909
 
 # PrecursorIonMode codes are MetFrag's adduct nominal masses (Constants.ADDUCT_NOMINAL_MASSES);
-# "shift" = m/z(ion) - M (electron mass included); "delta" = ion composition minus M.
+# "shift" = m/z(ion) - M (electron mass included); "delta" = ion composition minus M;
+# "native" = True for adducts directly supported by MetFrag 2.5.2, False for proxy-mode adducts.
 ADDUCTS = {
-    "[M-H]-":      {"mode": -1, "positive": False, "shift": -1.0072764, "delta": {"H": -1}},
-    "[M+Cl]-":     {"mode": 35, "positive": False, "shift": 34.9694011, "delta": {"Cl": 1}},
-    "[M+HCOO]-":   {"mode": 45, "positive": False, "shift": 44.9982010, "delta": {"C": 1, "H": 1, "O": 2}},
-    "[M+CH3COO]-": {"mode": 59, "positive": False, "shift": 59.0138510, "delta": {"C": 2, "H": 3, "O": 2}},
-    "[M+H]+":      {"mode":  1, "positive": True,  "shift":  1.0072764, "delta": {"H": 1}},
-    "[M+Na]+":     {"mode": 23, "positive": True,  "shift": 22.9892214, "delta": {"Na": 1}},
-    "[M+NH4]+":    {"mode": 18, "positive": True,  "shift": 18.0338254, "delta": {"N": 1, "H": 4}},
-    "[M+K]+":      {"mode": 39, "positive": True,  "shift": 38.9631578, "delta": {"K": 1}},
+    "[M-H]-":       {"mode": -1, "positive": False, "native": True,  "shift": -1.0072764,  "delta": {"H": -1}},
+    "[M+Cl]-":      {"mode": 35, "positive": False, "native": True,  "shift": 34.9694011,  "delta": {"Cl": 1}},
+    "[M+HCOO]-":    {"mode": 45, "positive": False, "native": True,  "shift": 44.9982010,  "delta": {"C": 1, "H": 1, "O": 2}},
+    "[M+CH3COO]-":  {"mode": 59, "positive": False, "native": True,  "shift": 59.0138510,  "delta": {"C": 2, "H": 3, "O": 2}},
+    "[M+Na-2H]-":   {"mode": 21, "positive": False, "native": True,  "shift": 20.9746678,  "delta": {"Na": 1, "H": -2}},
+    "[M-CH3]-":     {"mode": -1, "positive": False, "native": False, "shift": -15.0229265, "delta": {"C": -1, "H": -3}},
+    "[M+H]+":       {"mode":  1, "positive": True,  "native": True,  "shift":  1.0072764,  "delta": {"H": 1}},
+    "[M+Na]+":      {"mode": 23, "positive": True,  "native": True,  "shift": 22.9892214,  "delta": {"Na": 1}},
+    "[M+NH4]+":     {"mode": 18, "positive": True,  "native": True,  "shift": 18.0338254,  "delta": {"N": 1, "H": 4}},
+    "[M+K]+":       {"mode": 39, "positive": True,  "native": True,  "shift": 38.9631578,  "delta": {"K": 1}},
     # [M]+ : the drawn structure IS the observed ion (permanently charged cation, or a
     # radical cation from a neutral molecule). run_metfrag drops the electron shift when the
     # input already carries the charge, because RDKit's ExactMolWt accounts for it.
-    "[M]+":        {"mode":  0, "positive": True,  "shift": -ELECTRON,  "delta": {}},
+    "[M]+":         {"mode":  0, "positive": True,  "native": True,  "shift": -ELECTRON,   "delta": {}},
+    "[M+H-H2O]+":   {"mode":  1, "positive": True,  "native": False, "shift": -17.0032882, "delta": {"H": -1, "O": -1}},
+    "[M+H-2H2O]+":  {"mode":  1, "positive": True,  "native": False, "shift": -35.0138529, "delta": {"H": -3, "O": -2}},
+    "[M+C3H10N]+":  {"mode":  1, "positive": True,  "native": False, "shift":  60.0807757, "delta": {"C": 3, "H": 10, "N": 1}},
+    "[M+2Na-H]+":   {"mode": 23, "positive": True,  "native": False, "shift":  44.9711650, "delta": {"Na": 2, "H": -1}},
 }
 
 # Adduct groups MetFrag may append to a fragment ion (Constants.ADDUCT_NAMES) use plain
@@ -230,6 +237,14 @@ def _adduct_shift(add, mol):
     return add["shift"]
 
 
+def _ion_counts(formula, adduct):
+    """Ion element counts for ``formula`` + ``adduct``, or None when any count is negative (or all zero)."""
+    counts = _add_counts(_formula_counts(formula), ADDUCTS[adduct]["delta"])
+    if any(n < 0 for n in counts.values()) or not any(n > 0 for n in counts.values()):
+        return None
+    return counts
+
+
 def precursor_info(smiles, adduct):
     """Neutral formula / theoretical precursor m/z of a structure for an adduct (no MetFrag run).
 
@@ -240,15 +255,20 @@ def precursor_info(smiles, adduct):
 
 @lru_cache(maxsize=32)
 def _precursor_info(smiles, adduct):
+    if adduct not in ADDUCTS:
+        return {"error": f"Unsupported adduct {adduct!r}.", "dropped": []}
     mol, dropped, err = _prepare_molecule(smiles, allow_charge=(adduct == "[M]+"))
     if mol is None:
         return {"error": err, "dropped": dropped}
     formula = rdMolDescriptors.CalcMolFormula(mol)
+    ion_counts = _ion_counts(formula, adduct)
+    if ion_counts is None:
+        return {"error": f"Structure ({formula}) cannot form {adduct}.", "dropped": dropped}
     mono = Descriptors.ExactMolWt(mol)
     add = ADDUCTS[adduct]
     return {"error": None, "formula": formula, "mono_mass": mono, "dropped": dropped,
             "theo_mz": mono + _adduct_shift(add, mol),
-            "ion_formula": formula_str(_add_counts(_formula_counts(formula), add["delta"]))}
+            "ion_formula": formula_str(ion_counts)}
 
 
 # --------------------------------------------------------------------------
@@ -333,20 +353,102 @@ DEFAULT_SPECTRUM = """139.00977 3
 773.53589 416"""
 
 
-_DUAL_PASS_ADDUCTS = frozenset({"[M+NH4]+", "[M+Na]+"})
+_DUAL_PASS_ADDUCTS = frozenset({"[M+NH4]+", "[M+Na]+", "[M+K]+", "[M+2Na-H]+"})
+_INTACT_MH_ADDUCTS = frozenset({"[M+NH4]+", "[M+C3H10N]+"})
 _ADDUCT_TAG_RE = {
-    "[M+NH4]+": re.compile(r'\+\d*NH4(?=[+-]|$)'),
-    "[M+Na]+":  re.compile(r'\+\d*Na(?=[+-]|$)'),
+    "[M+NH4]+":   re.compile(r'\+\d*NH4(?=[+-]|$)'),
+    "[M+Na]+":    re.compile(r'\+\d*Na(?=[+-]|$)'),
+    "[M+K]+":     re.compile(r'\+\d*K(?=[+-]|$)'),
+    "[M+2Na-H]+": re.compile(r'\+\d*Na(?=[+-]|$)'),
 }
+_CHOLINE_QUAT = Chem.MolFromSmarts("[N+;X4]([CH3])([CH3])[CH3]")
+_ANIONIC_PO = Chem.MolFromSmarts("[O-;X1;H0]P")
+_ANIONIC_O = Chem.MolFromSmarts("[O-;X1;H0][P,C,S]")
+
+
+def _demethylate_choline_zwitterion(mol):
+    """In-silico N-demethylation + O-protonation (M -> M - CH2) for choline zwitterions (PC/LPC/SM/CAR).
+
+    Returns a neutral RDKit Mol whose [M'-H]- ion is exact [M-CH3]-, or None when the structure
+    is not a neutral trimethylammonium zwitterion.
+    """
+    work = Chem.RemoveHs(mol)
+    q_matches = work.GetSubstructMatches(_CHOLINE_QUAT)
+    if not q_matches:
+        return None
+    o_matches = work.GetSubstructMatches(_ANIONIC_PO) or work.GetSubstructMatches(_ANIONIC_O)
+    o_idx = next((o for o, nbr in o_matches if work.GetAtomWithIdx(nbr).GetFormalCharge() == 0), None)
+    if o_idx is None:
+        return None
+    n_idx, c1, _, _ = q_matches[0]
+    try:
+        rw = Chem.RWMol(work)
+        for idx in (n_idx, o_idx):
+            atom = rw.GetAtomWithIdx(idx)
+            atom.SetFormalCharge(0)
+            atom.SetNoImplicit(False)
+            atom.SetNumExplicitHs(0)
+        rw.RemoveAtom(c1)
+        out = rw.GetMol()
+        Chem.SanitizeMol(out)
+        if Chem.GetFormalCharge(out) != 0 or len(Chem.GetMolFrags(out)) != 1:
+            return None
+        if _formula_counts(rdMolDescriptors.CalcMolFormula(out)) != _add_counts(
+            _formula_counts(rdMolDescriptors.CalcMolFormula(mol)), {"C": -1, "H": -2}
+        ):
+            return None
+        return out
+    except Exception:
+        return None
+
+
+def _proxy_warning(adduct, *, demethylated=False):
+    """User-facing warning for non-native proxy adducts, or None for native MetFrag adducts."""
+    if adduct == "[M+H-H2O]+":
+        return (
+            "MetFrag does not natively support [M+H-H2O]+; peaks below the dehydrated precursor "
+            "were annotated in [M+H]+ proxy mode (fragment structures do not enforce the prior "
+            "in-source H2O loss).")
+    if adduct == "[M+H-2H2O]+":
+        return (
+            "MetFrag does not natively support [M+H-2H2O]+; peaks below the dehydrated precursor "
+            "were annotated in [M+H]+ proxy mode (fragment structures do not enforce the prior "
+            "in-source 2H2O loss).")
+    if adduct == "[M+C3H10N]+":
+        return (
+            "MetFrag does not natively support [M+C3H10N]+; peaks below [M+H]+ were annotated in "
+            "[M+H]+ proxy mode after neutral C3H9N loss (adduct-retaining ions and [C3H10N]+ at "
+            "m/z 60.0808 are not generated by MetFrag).")
+    if adduct == "[M+2Na-H]+":
+        return (
+            "MetFrag does not natively support [M+2Na-H]+; peaks below the precursor were "
+            "annotated in [M+Na]+ / [M+H]+ proxy mode (disodiated +2Na-H fragment ions are "
+            "outside MetFrag's native adduct set).")
+    if adduct == "[M-CH3]-":
+        if demethylated:
+            return (
+                "MetFrag does not natively support [M-CH3]-; the quaternary trimethylammonium "
+                "group was demethylated in silico and peaks below the precursor were annotated "
+                "in [M-H]- mode.")
+        return (
+            "MetFrag does not natively support [M-CH3]-; peaks below the precursor were annotated "
+            "in [M-H]- proxy mode (fragment structures do not enforce the prior methyl loss).")
+    return None
 
 
 def _retains_precursor_adduct(metfrag_ion, adduct):
-    """True when MetFrag's ion string retains the precursor's +NH4 or +Na adduct outside brackets."""
+    """True when MetFrag's ion string retains the precursor's +NH4, +Na or +K adduct outside brackets."""
     pat = _ADDUCT_TAG_RE.get(adduct)
     if pat is None:
         return False
     m = re.match(r'\s*\[[^\]]+\](.*)$', metfrag_ion or "")
     return bool(m and pat.search(m.group(1)))
+
+
+def _is_loose_adduct_hit(hit, tol_ppm):
+    """True when a primary adduct-retaining hit exceeds the relative ppm bar (low-m/z tol_abs bleed)."""
+    ppm = hit.get("ppm") if hit else None
+    return ppm is not None and abs(ppm) > max(tol_ppm, 8.0)
 
 
 def _decode_metfrag_hit(mz, ion, frag_smiles, positive):
@@ -365,13 +467,13 @@ def _decode_metfrag_hit(mz, ion, frag_smiles, positive):
 
 
 def _prefer_mh_hit(adduct, mz, primary_hit, mh_hit, tol_abs, tol_ppm):
-    """Decide whether a companion [M+H]+ (mode=1) hit should fill or override a primary [M+NH4]+/[M+Na]+ hit."""
+    """Decide whether a companion [M+H]+ (mode=1) hit should fill or override a primary [M+NH4]+/[M+Na]+/[M+K]+/[M+2Na-H]+ hit."""
     if mh_hit is None:
         return False
     if primary_hit is None:
         if adduct == "[M+NH4]+":
             return True
-        if adduct == "[M+Na]+":
+        if adduct in ("[M+Na]+", "[M+K]+", "[M+2Na-H]+"):
             calc, ppm = mh_hit["calc_mz"], mh_hit["ppm"]
             if calc is None or ppm is None:
                 return False
@@ -380,7 +482,14 @@ def _prefer_mh_hit(adduct, mz, primary_hit, mh_hit, tol_abs, tol_ppm):
             return abs(ppm) <= eff_ppm and abs(mz - calc) <= max_da
         return False
     if _retains_precursor_adduct(primary_hit["metfrag_ion"], adduct):
-        return False
+        if not _is_loose_adduct_hit(primary_hit, tol_ppm):
+            return False
+        calc, h_ppm = mh_hit["calc_mz"], mh_hit["ppm"]
+        if calc is None or h_ppm is None:
+            return False
+        eff_ppm = min(tol_ppm, 2.0) if tol_ppm > 0 else 2.0
+        max_da = min(tol_abs + calc * eff_ppm / 1e6, 0.002)
+        return abs(h_ppm) <= eff_ppm and abs(mz - calc) <= max_da
     p_ppm, h_ppm = primary_hit["ppm"], mh_hit["ppm"]
     if h_ppm is None:
         return False
@@ -390,8 +499,8 @@ def _prefer_mh_hit(adduct, mz, primary_hit, mh_hit, tol_abs, tol_ppm):
         if abs(h_ppm) + 0.5 < abs(p_ppm) or (abs(h_ppm) <= 0.5 and abs(p_ppm) > 1.0):
             return True
         return mh_hit["ion_formula"] == primary_hit["ion_formula"] and abs(mh_hit["hshift"]) < abs(primary_hit["hshift"])
-    if adduct == "[M+Na]+":
-        if abs(h_ppm) + 0.5 < abs(p_ppm) or (abs(h_ppm) <= 0.5 < abs(p_ppm)):
+    if adduct in ("[M+Na]+", "[M+K]+", "[M+2Na-H]+"):
+        if abs(h_ppm) + 0.25 < abs(p_ppm) or (abs(h_ppm) <= 1.0 and abs(h_ppm) < abs(p_ppm)):
             return True
         return mh_hit["ion_formula"] == primary_hit["ion_formula"] and abs(mh_hit["hshift"]) < abs(primary_hit["hshift"])
     return False
@@ -447,19 +556,27 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
     """Run MetFrag on one candidate and return per-peak annotations.
 
     ``progress(fraction, text)``, if given, is called before MetFrag starts (0.06), before an optional
-    protonated companion pass for [M+NH4]+/[M+Na]+ (0.35), when fragmentation finishes (0.60) and while
-    the fragment structures are drawn (0.60-0.80); the fragment view (fragment_view.py) takes the rest.
+    protonated companion pass for [M+NH4]+/[M+Na]+/[M+K]+/[M+2Na-H]+ (0.35), when fragmentation
+    finishes (0.60) and while the fragment structures are drawn (0.60-0.80); the fragment view
+    (fragment_view.py) takes the rest.
 
     ``precursor_mz`` is the measured precursor (None = use the theoretical m/z of the
     structure + adduct); it is used for neutral losses and a mismatch warning. MetFrag
     itself only receives the neutral formula and the ion mode. A peak is matched with
     MetFrag's own rule |Δm| <= tol_abs + tol_ppm·m/z·1e-6.
 
-    For [M+NH4]+ and [M+Na]+, MetFrag 2.5.2 tests only [+NH4/+Na] and adduct-free [Frag]+ (0-e,
-    not +H-e), which misses depth-0 [M+NH4 - NH3]+ ([M+H]+) and depth-1 [Frag+H]+H+ protonated ions
-    (or misassigns them to high-ppm adduct-free formulas). A sequential companion [M+H]+ (mode=1)
-    pass is therefore run ONLY on the subset of non-precursor peaks left unannotated or matched
-    adduct-free in pass 1 (zero extra peak JVM memory, skipped when no such peaks exist).
+    For [M+NH4]+, [M+Na]+, [M+K]+ and [M+2Na-H]+, MetFrag 2.5.2 tests only the primary adduct and
+    adduct-free [Frag]+ (0-e, not +H-e), which misses depth-0 [M+H]+ (for [M+NH4]+) and depth-1
+    [Frag+H]+H+ protonated ions (or misassigns them to loose/adduct-free formulas). A sequential
+    companion [M+H]+ (mode=1) pass is therefore run ONLY on the subset of non-precursor peaks below
+    [M+H]+ left unannotated, matched adduct-free, or matched only via low-m/z tol_abs bleed in pass 1
+    (zero extra peak JVM memory, skipped when no such peaks exist).
+
+    Non-native proxy adducts ([M+H-H2O]+, [M+H-2H2O]+, [M+C3H10N]+, [M+2Na-H]+, [M-CH3]-) restrict
+    the peaks passed to MetFrag to below the active precursor (or below [M+H]+ for [M+C3H10N]+) and
+    attach a proxy-mode warning. For [M-CH3]- on neutral choline zwitterions (PC/LPC/SM/CAR), one
+    N-methyl is removed and the anionic oxygen neutralized in silico so MetFrag's [M'-H]- ion matches
+    the exact [M-CH3]- precursor.
     """
     if adduct not in ADDUCTS:
         raise ValueError(f"Unsupported adduct {adduct!r}.")
@@ -471,15 +588,29 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
     if mol is None:
         raise ValueError(err)
     neutral_smiles = Chem.MolToSmiles(mol)
-    inchi = Chem.MolToInchi(mol)
-    inchikey = Chem.InchiToInchiKey(inchi) if inchi else ""
     mol_formula = rdMolDescriptors.CalcMolFormula(mol)
-    metfrag_formula = re.sub(r"[+-]\d*$", "", mol_formula)    # MetFrag rejects a formula with a charge sign ("C5H14NO+" of a permanent cation)
+    ion_counts = _ion_counts(mol_formula, adduct)
+    if ion_counts is None:
+        raise ValueError(f"Structure ({mol_formula}) cannot form {adduct}.")
     mono_mass = Descriptors.ExactMolWt(mol)
     add = ADDUCTS[adduct]
     positive = add["positive"]
     theo_mz = mono_mass + _adduct_shift(add, mol)
-    ion_formula = formula_str(_add_counts(_formula_counts(mol_formula), add["delta"]))
+    ion_formula = formula_str(ion_counts)
+
+    frag_mol = mol
+    demethylated = False
+    if adduct == "[M-CH3]-":
+        dm = _demethylate_choline_zwitterion(mol)
+        if dm is not None:
+            frag_mol = dm
+            demethylated = True
+    frag_smiles_cand = Chem.MolToSmiles(frag_mol)
+    frag_inchi = Chem.MolToInchi(frag_mol)
+    frag_inchikey = Chem.InchiToInchiKey(frag_inchi) if frag_inchi else ""
+    frag_formula = rdMolDescriptors.CalcMolFormula(frag_mol)
+    metfrag_formula = re.sub(r"[+-]\d*$", "", frag_formula)    # MetFrag rejects a formula with a charge sign ("C5H14NO+" of a permanent cation)
+    frag_mono_mass = Descriptors.ExactMolWt(frag_mol)
 
     precursor_given = precursor_mz is not None and precursor_mz != ""
     precursor_mz = float(precursor_mz) if precursor_given else theo_mz
@@ -493,6 +624,9 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
             f"Precursor m/z {precursor_mz:.4f} does not match the structure's {adduct} m/z "
             f"{theo_mz:.4f} (Δ {precursor_mz - theo_mz:+.3f} Da). "
             "Check the SMILES, adduct or precursor value.")
+    proxy_warn = _proxy_warning(adduct, demethylated=demethylated)
+    if proxy_warn:
+        warnings.append(proxy_warn)
 
     tick = progress or (lambda fraction, text: None)
     if not JAR.exists():
@@ -503,48 +637,62 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
 
     tol_prec = tol_abs + theo_mz * tol_ppm / 1e6        # MetFrag's peak window (absolute + relative)
     dual_pass = adduct in _DUAL_PASS_ADDUCTS
-    mh_add = ADDUCTS["[M+H]+"] if dual_pass else None
-    theo_mh = (mono_mass + _adduct_shift(mh_add, mol)) if dual_pass else None
-    tol_mh = (tol_abs + theo_mh * tol_ppm / 1e6) if dual_pass else 0.0
-    mh_ion_formula = formula_str(_add_counts(_formula_counts(mol_formula), mh_add["delta"])) if dual_pass else ""
-    mh_metfrag_ion = f"[{metfrag_formula}]+H+" if dual_pass else ""
+    need_mh = dual_pass or adduct in _INTACT_MH_ADDUCTS
+    mh_add = ADDUCTS["[M+H]+"] if need_mh else None
+    theo_mh = (mono_mass + _adduct_shift(mh_add, mol)) if need_mh else None
+    tol_mh = (tol_abs + theo_mh * tol_ppm / 1e6) if need_mh else 0.0
+    mh_ion_formula = formula_str(_add_counts(_formula_counts(mol_formula), mh_add["delta"])) if need_mh else ""
+    neutral_formula = re.sub(r"[+-]\d*$", "", mol_formula)
+    mh_metfrag_ion = f"[{neutral_formula}]+H+" if need_mh else ""
+
+    if not add["native"]:
+        cutoff = (theo_mh - tol_mh) if adduct == "[M+C3H10N]+" else (theo_mz - tol_prec)
+        pass1_peaks = [(mz, inten) for mz, inten in peaks if mz < cutoff]
+    else:
+        pass1_peaks = peaks
 
     t0 = time.monotonic()
     mh_formulas, mh_smiles_dict = {}, {}
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmp = Path(tmpdir)
-        (tmp / "results").mkdir(exist_ok=True)
-        candidate_path = tmp / "candidate.csv"
-        with open(candidate_path, "w") as f:
-            f.write('"Identifier","InChI","MonoisotopicMass","MolecularFormula","SMILES","InChIKey","CompoundName"\n')
-            f.write(f'"candidate","{inchi}","{mono_mass:.6f}","{metfrag_formula}","{neutral_smiles}","{inchikey}","candidate"\n')
-        tick(0.06, "MetFrag is fragmenting the structure")
-        n_rows, formulas, smiles_dict = _exec_metfrag_pass(
-            java, tmp, candidate_path, peaks, metfrag_formula, add["mode"], positive,
-            tree_depth, tol_abs, tol_ppm, timeout_s, sample_name="sample")
-        keys = sorted(formulas)
-        if dual_pass and n_rows >= 2:
-            rescue_peaks = []
-            for mz, inten in peaks:
-                if abs(mz - theo_mz) <= tol_prec:
-                    continue
-                if mz >= theo_mh - tol_mh:
-                    # Intact [M+H]+ (for [M+NH4]+) is handled directly; peaks >= [M+H]+ cannot be protonated fragments.
-                    continue
-                key = _nearest_key(keys, mz)
-                if key is None or not _retains_precursor_adduct(formulas[key], adduct):
-                    rescue_peaks.append((mz, inten))
-            if rescue_peaks:
-                remaining_s = timeout_s - (time.monotonic() - t0)
-                if remaining_s > 1.0:
-                    tick(0.35, "Checking protonated fragments")
-                    try:
-                        _, mh_formulas, mh_smiles_dict = _exec_metfrag_pass(
-                            java, tmp, candidate_path, rescue_peaks, metfrag_formula,
-                            mh_add["mode"], True, tree_depth, tol_abs, tol_ppm,
-                            remaining_s, sample_name="sample_mh")
-                    except MetFragError:
-                        mh_formulas, mh_smiles_dict = {}, {}
+    if not pass1_peaks:
+        n_rows, formulas, smiles_dict = 2, {}, {}
+        keys = []
+    else:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            (tmp / "results").mkdir(exist_ok=True)
+            candidate_path = tmp / "candidate.csv"
+            with open(candidate_path, "w") as f:
+                f.write('"Identifier","InChI","MonoisotopicMass","MolecularFormula","SMILES","InChIKey","CompoundName"\n')
+                f.write(f'"candidate","{frag_inchi}","{frag_mono_mass:.6f}","{metfrag_formula}","{frag_smiles_cand}","{frag_inchikey}","candidate"\n')
+            tick(0.06, "MetFrag is fragmenting the structure")
+            n_rows, formulas, smiles_dict = _exec_metfrag_pass(
+                java, tmp, candidate_path, pass1_peaks, metfrag_formula, add["mode"], positive,
+                tree_depth, tol_abs, tol_ppm, timeout_s, sample_name="sample")
+            keys = sorted(formulas)
+            if dual_pass and n_rows >= 2:
+                rescue_peaks = []
+                for mz, inten in pass1_peaks:
+                    if abs(mz - theo_mz) <= tol_prec:
+                        continue
+                    if mz >= theo_mh - tol_mh:
+                        # Intact [M+H]+ (for [M+NH4]+) is handled directly; peaks >= [M+H]+ cannot be protonated fragments.
+                        continue
+                    key = _nearest_key(keys, mz)
+                    if key is None or not _retains_precursor_adduct(formulas[key], adduct):
+                        rescue_peaks.append((mz, inten))
+                    elif _is_loose_adduct_hit(_decode_metfrag_hit(mz, formulas[key], "", positive), tol_ppm):
+                        rescue_peaks.append((mz, inten))
+                if rescue_peaks:
+                    remaining_s = timeout_s - (time.monotonic() - t0)
+                    if remaining_s > 1.0:
+                        tick(0.35, "Checking protonated fragments")
+                        try:
+                            _, mh_formulas, mh_smiles_dict = _exec_metfrag_pass(
+                                java, tmp, candidate_path, rescue_peaks, metfrag_formula,
+                                mh_add["mode"], True, tree_depth, tol_abs, tol_ppm,
+                                remaining_s, sample_name="sample_mh")
+                        except MetFragError:
+                            mh_formulas, mh_smiles_dict = {}, {}
     if n_rows < 2:
         warnings.append("MetFrag returned no result for this structure, so no fragment could be "
                         "annotated.")
@@ -568,7 +716,7 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
             row.update(annotated=True, kind="precursor", ion_formula=ion_formula,
                        calc_mz=theo_mz, ppm=(mz - theo_mz) / theo_mz * 1e6, nl=0.0,
                        smiles=neutral_smiles, b64=precursor_png, svg=precursor_svg)
-        elif adduct == "[M+NH4]+" and abs(mz - theo_mh) <= tol_mh:
+        elif adduct in _INTACT_MH_ADDUCTS and abs(mz - theo_mh) <= tol_mh:
             if precursor_png is None:
                 precursor_png = render_frag_png(neutral_smiles)
                 precursor_svg = render_frag_svg(neutral_smiles)
@@ -580,7 +728,11 @@ def run_metfrag(smiles, peaks, adduct, precursor_mz, tree_depth, tol_abs, tol_pp
             key = _nearest_key(keys, mz)
             primary_hit = _decode_metfrag_hit(mz, formulas[key], smiles_dict.get(key, ""), positive) if key is not None else None
             hit = primary_hit
-            if mh_keys and (primary_hit is None or not _retains_precursor_adduct(primary_hit["metfrag_ion"], adduct)):
+            if mh_keys and (
+                primary_hit is None
+                or not _retains_precursor_adduct(primary_hit["metfrag_ion"], adduct)
+                or _is_loose_adduct_hit(primary_hit, tol_ppm)
+            ):
                 mh_key = _nearest_key(mh_keys, mz)
                 mh_hit = _decode_metfrag_hit(mz, mh_formulas[mh_key], mh_smiles_dict.get(mh_key, ""), True) if mh_key is not None else None
                 if _prefer_mh_hit(adduct, mz, primary_hit, mh_hit, tol_abs, tol_ppm):

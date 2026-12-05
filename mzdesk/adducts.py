@@ -36,7 +36,7 @@ def _engine_names(engine):
         names = m.ADDUCTS["Positive"] + m.ADDUCTS["Negative"]
     elif engine == "metfrag":
         from mzdesk.ms2 import metfrag_engine as m
-        names = list(m.ADDUCTS)
+        names = [name for name, add in m.ADDUCTS.items() if add.get("native", True)]
     elif engine == "frigid":
         from mzdesk.ms2 import frigid_engine as m
         names = list(m.ADDUCTS)                     # 只有正离子
