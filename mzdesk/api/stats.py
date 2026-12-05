@@ -2,8 +2,8 @@
 
 What is stored per event: time, day, kind ("view" | "run" | "download" | "export"), page path, module / target id,
 HTTP status, run time (ms), daily visitor hash, browser family, external referrer host, two-letter country code,
-same-browser returning flag (0 | 1), and run input source ("example" | "own" | "").
-No IP address is stored: country is resolved in memory, and the visitor id is a hash of (secret, day, IP, user agent),
+region, city, same-browser returning flag (0 | 1), and run input source ("example" | "own" | "").
+No IP address is stored: country, region, and city are resolved in memory, and the visitor id is a hash of (secret, day, IP, user agent),
 so the same person counts once per day and cannot be followed across days on the server.
 
 Where: MZDESK_STATS_DB, default ~/.mzdesk/stats.sqlite. MZDESK_STATS=0 turns recording off.
@@ -40,6 +40,8 @@ _NEW_COLUMNS = (
     ("country", "TEXT NOT NULL DEFAULT ''"),
     ("returning", "INTEGER NOT NULL DEFAULT 0"),
     ("source", "TEXT NOT NULL DEFAULT ''"),
+    ("region", "TEXT NOT NULL DEFAULT ''"),
+    ("city", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -58,7 +60,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                ms INTEGER, visitor TEXT, browser TEXT, ref TEXT,
                country TEXT NOT NULL DEFAULT '',
                "returning" INTEGER NOT NULL DEFAULT 0,
-               source TEXT NOT NULL DEFAULT ''
+               source TEXT NOT NULL DEFAULT '',
+               region TEXT NOT NULL DEFAULT '',
+               city TEXT NOT NULL DEFAULT ''
            )"""
     )
     cols = {row[1] for row in con.execute("PRAGMA table_info(events)").fetchall()}
@@ -145,14 +149,43 @@ def _clean_source(kind: str, source: str) -> str:
     return ""
 
 
-def record(request, kind, *, path="", module="", status=0, ms=0, ref="", returning=False, source="", country=None):
+def _is_ignored_request(request) -> bool:
+    """Return True when the request opts out of telemetry via X-MzDesk-No-Stats."""
+    if request is None:
+        return False
+    try:
+        headers = getattr(request, "headers", None)
+        if headers is None:
+            return False
+        val = headers.get("x-mzdesk-no-stats")
+        if val is None and isinstance(headers, dict):
+            for k, v in headers.items():
+                if str(k).lower() == "x-mzdesk-no-stats":
+                    val = v
+                    break
+        return str(val or "").strip().lower() in ("1", "true", "yes")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def record(request, kind, *, path="", module="", status=0, ms=0, ref="", returning=False, source="", country=None, region=None, city=None):
     """Add one event. Never raises: statistics must not break a page or a run."""
-    if not enabled():
+    if not enabled() or _is_ignored_request(request):
         return
     try:
         ip = _client_ip(request)
         ua = request.headers.get("user-agent", "") if request and getattr(request, "headers", None) is not None else ""
-        cc = geoip.valid_country(country) if country is not None else geoip.resolve_request_country(request)
+        if country is None and region is None and city is None:
+            cc, reg, cty = geoip.resolve_request_location(request)
+        elif country is not None:
+            cc = geoip.valid_country(country)
+            reg = geoip.clean_place(region) if region is not None else ""
+            cty = geoip.clean_place(city) if city is not None else ""
+        else:
+            req_cc, req_reg, req_cty = geoip.resolve_request_location(request)
+            cc = req_cc
+            reg = geoip.clean_place(region) if region is not None else req_reg
+            cty = geoip.clean_place(city) if city is not None else req_cty
         browser = _download_browser(ua) if kind == "download" else _browser(ua)
         ret = 1 if returning else 0
         src = _clean_source(kind, source)
@@ -161,10 +194,10 @@ def record(request, kind, *, path="", module="", status=0, ms=0, ref="", returni
             con = _db()
             visitor = hashlib.sha256(f"{_secret}|{day}|{ip}|{ua}".encode()).hexdigest()[:16]
             con.execute(
-                'INSERT INTO events (t, day, kind, path, module, status, ms, visitor, browser, ref, country, "returning", source) '
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                'INSERT INTO events (t, day, kind, path, module, status, ms, visitor, browser, ref, country, "returning", source, region, city) '
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (time.time(), day, kind[:20], path[:200], module[:60], int(status), int(ms),
-                 visitor, browser, _ref_host(ref), cc, ret, src),
+                 visitor, browser, _ref_host(ref), cc, ret, src, reg, cty),
             )
             con.commit()
     except Exception:  # noqa: BLE001
@@ -202,9 +235,9 @@ def _delta_pct(cur: int | float, prev: int | float) -> float | None:
 
 
 def _window_analytics(con: sqlite3.Connection, d_start: str, d_end: str, workflow_ids: frozenset[str]) -> dict:
-    """Compute visitor funnel, growth KPIs, countries, channels, input intent, downloads and task adoption for [d_start, d_end]."""
+    """Compute visitor funnel, growth KPIs, countries, cities, channels, input intent, downloads and task adoption for [d_start, d_end]."""
     rows = con.execute(
-        """SELECT t, day, kind, path, module, status, ms, visitor, browser, ref, country, "returning", source
+        """SELECT t, day, kind, path, module, status, ms, visitor, browser, ref, country, "returning", source, region, city
            FROM events
            WHERE day >= ? AND day <= ? AND browser != 'bot'
            ORDER BY t ASC""",
@@ -215,6 +248,7 @@ def _window_analytics(con: sqlite3.Connection, d_start: str, d_end: str, workflo
     visitors: dict[str, dict] = {}
     downloads = {"total": 0, "install_sh": 0, "install_ps1": 0, "wheel": 0}
     download_by_country: dict[str, int] = defaultdict(int)
+    download_by_city: dict[tuple[str, str, str], int] = defaultdict(int)
     download_visitors: set[str] = set()
     exports = 0
     views = 0
@@ -225,7 +259,7 @@ def _window_analytics(con: sqlite3.Connection, d_start: str, d_end: str, workflo
     intent_users: dict[str, set[str]] = {"example": set(), "own": set(), "untracked": set()}
     task_stats: dict[str, dict] = {}
 
-    for _t, _day, kind, path, module, status, ms, visitor, _browser_name, ref, country, ret, source in rows:
+    for _t, _day, kind, path, module, status, ms, visitor, _browser_name, ref, country, ret, source, region, city in rows:
         if kind == "download":
             downloads["total"] += 1
             if module == "install.sh":
@@ -236,6 +270,8 @@ def _window_analytics(con: sqlite3.Connection, d_start: str, d_end: str, workflo
                 downloads["wheel"] += 1
             if country:
                 download_by_country[country] += 1
+            if city:
+                download_by_city[(country, region, city)] += 1
             download_visitors.add(visitor)
             continue
 
@@ -247,6 +283,8 @@ def _window_analytics(con: sqlite3.Connection, d_start: str, d_end: str, workflo
             v = {
                 "returning": 0,
                 "country": "",
+                "region": "",
+                "city": "",
                 "channel": "",
                 "opened_task": False,
                 "runs": 0,
@@ -260,6 +298,13 @@ def _window_analytics(con: sqlite3.Connection, d_start: str, d_end: str, workflo
             v["returning"] = 1
         if country and not v["country"]:
             v["country"] = country
+        if city and not v["city"]:
+            v["city"] = city
+            if region and (not v["region"] or not v["country"] or country == v["country"]):
+                v["region"] = region
+        elif region and not v["region"]:
+            if (not v["country"] or not country or country == v["country"]) and (not v["city"] or not city or city == v["city"]):
+                v["region"] = region
 
         if kind == "view":
             views += 1
@@ -339,6 +384,45 @@ def _window_analytics(con: sqlite3.Connection, d_start: str, d_end: str, workflo
             "downloads": download_by_country.get(cc, 0),
         }
         for cc, c in sorted(by_cc.items(), key=lambda kv: (-kv[1]["visitors"], -kv[1]["runs"], kv[0]))
+    ]
+
+    # City breakdown
+    by_city: dict[tuple[str, str, str], dict] = {}
+    unmapped_city_visitors = 0
+    for v in visitors.values():
+        cty = v["city"]
+        if not cty:
+            unmapped_city_visitors += 1
+            continue
+        key = (v["country"], v["region"], cty)
+        entry = by_city.get(key)
+        if entry is None:
+            entry = {"visitors": 0, "activated": 0, "runs": 0}
+            by_city[key] = entry
+        entry["visitors"] += 1
+        if v["runs"] > 0:
+            entry["activated"] += 1
+        entry["runs"] += v["runs"]
+    for key in download_by_city:
+        by_city.setdefault(key, {"visitors": 0, "activated": 0, "runs": 0})
+
+    mapped_city_visitors = n_visitors - unmapped_city_visitors
+    cities = [
+        {
+            "country": cc,
+            "region": reg,
+            "city": cty,
+            "visitors": entry["visitors"],
+            "share_pct": _pct(entry["visitors"], mapped_city_visitors),
+            "activated": entry["activated"],
+            "activation_pct": _pct(entry["activated"], entry["visitors"]),
+            "runs": entry["runs"],
+            "downloads": download_by_city.get((cc, reg, cty), 0),
+        }
+        for (cc, reg, cty), entry in sorted(
+            by_city.items(),
+            key=lambda kv: (-kv[1]["visitors"], -kv[1]["runs"], kv[0][2], kv[0][1], kv[0][0]),
+        )
     ]
 
     # Channel attribution (daily entry referrer -> visitor activation)
@@ -434,6 +518,9 @@ def _window_analytics(con: sqlite3.Connection, d_start: str, d_end: str, workflo
         "countries": countries,
         "mapped_visitors": mapped_visitors,
         "unmapped_visitors": unmapped_visitors,
+        "cities": cities,
+        "mapped_city_visitors": mapped_city_visitors,
+        "unmapped_city_visitors": unmapped_city_visitors,
         "channels": channels,
         "intent": intent,
         "tasks": tasks,
@@ -538,6 +625,9 @@ def summary(days=30):
                 "mapped_visitors": cur_win["mapped_visitors"],
                 "unmapped_visitors": cur_win["unmapped_visitors"],
                 "countries": cur_win["countries"],
+                "mapped_city_visitors": cur_win["mapped_city_visitors"],
+                "unmapped_city_visitors": cur_win["unmapped_city_visitors"],
+                "cities": cur_win["cities"],
             },
             "channels": cur_win["channels"],
             "intent": cur_win["intent"],

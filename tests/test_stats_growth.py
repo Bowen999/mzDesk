@@ -134,7 +134,7 @@ def test_real_home_stats_sqlite_copy_migrates_cleanly_if_present(tmp_path, monke
     after_total = check_con.execute("SELECT COUNT(*) FROM events").fetchone()[0]
     cols = [r[1] for r in check_con.execute("PRAGMA table_info(events)").fetchall()]
     assert after_total == expected_total
-    assert cols[-3:] == ["country", "returning", "source"]
+    assert cols[-5:] == ["country", "returning", "source", "region", "city"]
 
 
 # ---------------------------------------------------------------- 3. Growth, Funnel, Geo, Channels, Intent & Downloads
@@ -275,3 +275,267 @@ def test_workflow_async_run_records_example_source_and_workflow_kind(monkeypatch
     wf_task = next(item for item in s["tasks"] if item["module"] == "targeted_method")
     assert wf_task["kind"] == "workflow" and wf_task["runs"] == 1 and wf_task["users"] == 1
     assert s["growth"]["current"]["engaged_users"] == 1
+
+
+# ---------------------------------------------------------------- 4. City-level GeoIP (MMDB + fallback) & City Stats
+def test_geoip_city_mmdb_lookup_modes_fallback_and_sanitization(tmp_path, monkeypatch):
+    mmdb_path = tmp_path / "city.mmdb"
+    mmdb_path.write_bytes(b"stub-mmdb-v1")
+
+    records = {
+        "8.8.8.8": {
+            "country": {"iso_code": "US"},
+            "subdivisions": [{"iso_code": "CA", "names": {"en": "California"}}],
+            "city": {"names": {"en": "Mountain View"}},
+        },
+        "141.20.1.1": {
+            "country": {"iso_code": "DE"},
+            "subdivisions": [{"names": {"en": "  Berlin\n\tState  "}}],
+            "city": {"names": {"en": "X" * 120}},
+        },
+    }
+    opened_modes: list[int] = []
+    closed_count = 0
+
+    class FakeReader:
+        def __init__(self, data):
+            self.data = data
+
+        def get(self, ip):
+            return self.data.get(ip)
+
+        def close(self):
+            nonlocal closed_count
+            closed_count += 1
+
+    class FakeMaxMindDB:
+        MODE_MMAP = 1
+        MODE_FD = 16
+        MODE_AUTO = 0
+
+        @staticmethod
+        def open_database(path, mode=0):
+            opened_modes.append(mode)
+            if mode == FakeMaxMindDB.MODE_MMAP and len(opened_modes) == 1:
+                raise OSError("mmap unsupported in stub")
+            return FakeReader(records)
+
+    monkeypatch.setenv("MZDESK_GEOIP_CITY_DB", str(mmdb_path))
+    monkeypatch.setattr(geoip, "maxminddb", FakeMaxMindDB)
+    monkeypatch.setattr(geoip, "_city_reader", None)
+    monkeypatch.setattr(geoip, "_city_reader_sig", None)
+
+    # First open hits MODE_MMAP failure and falls back to MODE_FD
+    assert geoip.lookup_location("8.8.8.8") == ("US", "California", "Mountain View")
+    assert opened_modes == [FakeMaxMindDB.MODE_MMAP, FakeMaxMindDB.MODE_FD]
+    assert geoip.lookup_ip("8.8.8.8") == "US"
+
+    # Control characters & length > 80 are sanitized
+    cc, reg, cty = geoip.lookup_location("141.20.1.1")
+    assert cc == "DE" and reg == "Berlin State" and len(cty) == 80 and cty == "X" * 80
+
+    # IP missing from MMDB falls back to _geoip_data.bin for country with empty region/city
+    assert geoip.lookup_location("129.128.5.191") == ("CA", "", "")
+
+    # Private / invalid IPs return empty tuple
+    assert geoip.lookup_location("127.0.0.1") == ("", "", "")
+    assert geoip.lookup_location("not-an-ip") == ("", "", "")
+
+    # Atomic swap (new file / inode / mtime) closes old reader and opens updated data
+    records["8.8.8.8"] = {
+        "country": {"iso_code": "US"},
+        "subdivisions": [{"names": {"en": "Texas"}}],
+        "city": {"names": {"en": "Austin"}},
+    }
+    swap = tmp_path / "city.mmdb.new"
+    swap.write_bytes(b"stub-mmdb-v2")
+    swap.replace(mmdb_path)
+    assert geoip.lookup_location("8.8.8.8") == ("US", "Texas", "Austin")
+    assert closed_count >= 1
+
+    # Missing .mmdb file or missing maxminddb falls back seamlessly without raising
+    monkeypatch.setenv("MZDESK_GEOIP_CITY_DB", str(tmp_path / "missing.mmdb"))
+    assert geoip.lookup_location("8.8.8.8") == ("US", "", "")
+
+    monkeypatch.setenv("MZDESK_GEOIP_CITY_DB", str(mmdb_path))
+    monkeypatch.setattr(geoip, "maxminddb", None)
+    assert geoip.lookup_location("8.8.8.8") == ("US", "", "")
+
+
+def test_geoip_resolve_request_location_headers_and_corrupt_mmdb(tmp_path, monkeypatch):
+    class DummyReq:
+        def __init__(self, headers, host="127.0.0.1"):
+            self.headers = headers
+            self.client = type("C", (), {"host": host})()
+
+    mmdb_path = tmp_path / "city.mmdb"
+    mmdb_path.write_bytes(b"stub")
+
+    class FakeReader:
+        def get(self, ip):
+            if ip == "8.8.8.8":
+                return {
+                    "country": {"iso_code": "US"},
+                    "subdivisions": [{"names": {"en": "California"}}],
+                    "city": {"names": {"en": "Mountain View"}},
+                }
+            return None
+
+    class FakeMaxMindDB:
+        MODE_MMAP = 1
+        MODE_FD = 16
+        MODE_AUTO = 0
+
+        @staticmethod
+        def open_database(path, mode=0):
+            return FakeReader()
+
+    monkeypatch.setenv("MZDESK_GEOIP_CITY_DB", str(mmdb_path))
+    monkeypatch.setattr(geoip, "maxminddb", FakeMaxMindDB)
+    monkeypatch.setattr(geoip, "_city_reader", None)
+    monkeypatch.setattr(geoip, "_city_reader_sig", None)
+
+    # Full proxy headers win directly
+    assert geoip.resolve_request_location(
+        DummyReq({"cf-ipcountry": "gb", "cf-region": "England", "cf-ipcity": "Cambridge", "x-real-ip": "8.8.8.8"})
+    ) == ("GB", "England", "Cambridge")
+    assert geoip.resolve_request_location(
+        DummyReq({"x-country-code": "ca", "x-region": "Alberta", "x-city": "Edmonton"})
+    ) == ("CA", "Alberta", "Edmonton")
+
+    # Country header mismatch with IP does NOT pair FR with Mountain View
+    assert geoip.resolve_request_location(DummyReq({"cf-ipcountry": "fr", "x-real-ip": "8.8.8.8"})) == ("FR", "", "")
+
+    # Matching country header fills missing city/region from MMDB
+    assert geoip.resolve_request_location(DummyReq({"cf-ipcountry": "US", "x-real-ip": "8.8.8.8"})) == (
+        "US", "California", "Mountain View"
+    )
+
+    # Placeholder country code falls back to IP MMDB resolution
+    assert geoip.resolve_request_location(DummyReq({"cf-ipcountry": "XX", "x-forwarded-for": "8.8.8.8, 10.0.0.1"})) == (
+        "US", "California", "Mountain View"
+    )
+
+    # Corrupt MMDB open error never raises and falls back to _geoip_data.bin
+    class BrokenMaxMindDB:
+        MODE_MMAP = 1
+        MODE_FD = 16
+        MODE_AUTO = 0
+
+        @staticmethod
+        def open_database(path, mode=0):
+            raise ValueError("corrupt mmdb")
+
+    monkeypatch.setattr(geoip, "maxminddb", BrokenMaxMindDB)
+    monkeypatch.setattr(geoip, "_city_reader", None)
+    monkeypatch.setattr(geoip, "_city_reader_sig", None)
+    assert geoip.resolve_request_location(DummyReq({}, host="8.8.8.8")) == ("US", "", "")
+
+
+def test_stats_13col_migration_city_aggregation_and_privacy(tmp_path, monkeypatch):
+    monkeypatch.setattr(stats, "check_password", lambda pw: pw == "admin-ok")
+    db_file = tmp_path / "v13_stats.sqlite"
+    monkeypatch.setenv("MZDESK_STATS_DB", str(db_file))
+    monkeypatch.setattr(stats, "_con", None)
+
+    # Seed a legacy 13-column database (no region/city columns yet)
+    today = date.today().isoformat()
+    con = sqlite3.connect(db_file)
+    con.execute(
+        """CREATE TABLE events (t REAL, day TEXT, kind TEXT, path TEXT, module TEXT, status INTEGER,
+                                ms INTEGER, visitor TEXT, browser TEXT, ref TEXT,
+                                country TEXT NOT NULL DEFAULT '', "returning" INTEGER NOT NULL DEFAULT 0,
+                                source TEXT NOT NULL DEFAULT '')"""
+    )
+    con.execute("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)")
+    con.execute("INSERT INTO meta VALUES ('secret', '0123456789abcdef0123456789abcdef')")
+    con.execute(
+        "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (time.time() - 120, today, "view", "/modules/identity", "", 0, 0, "legacy_no_city", "Chrome", "", "US", 0, ""),
+    )
+    con.commit()
+    con.close()
+
+    class DummyReq:
+        def __init__(self, headers, ip="198.51.100.10", ua="Mozilla/5.0 Chrome/126.0"):
+            self.headers = {"user-agent": ua, **headers}
+            self.client = type("C", (), {"host": ip})()
+
+    # Visitor A: first event has country only, second event (run) supplies region + city
+    req_a1 = DummyReq({"cf-ipcountry": "US"}, ip="198.51.100.10")
+    req_a2 = DummyReq({"cf-ipcountry": "US", "cf-region": "Oregon", "cf-ipcity": "Portland"}, ip="198.51.100.10")
+    stats.record(req_a1, "view", path="/modules/properties")
+    stats.record(req_a2, "run", module="properties", status=200, ms=42, source="own")
+
+    # Visitor B: same city name in a different state (Portland, Maine) - must stay distinct
+    req_b = DummyReq({"cf-ipcountry": "US", "cf-region": "Maine", "cf-ipcity": "Portland"}, ip="198.51.100.11")
+    stats.record(req_b, "view", path="/docs/overview")
+
+    # Visitor C: Canada visitor via explicit kwargs (activated)
+    req_c = DummyReq({}, ip="198.51.100.12")
+    stats.record(req_c, "view", path="/modules/identity", country="CA", region="Alberta", city="Edmonton")
+    stats.record(req_c, "run", module="identity", status=200, ms=55, country="CA", region="Alberta", city="Edmonton")
+
+    # Download-only city (Germany / Berlin) and bot event (must be excluded)
+    stats.record(DummyReq({"cf-ipcountry": "DE", "cf-region": "Berlin", "cf-ipcity": "Berlin"}, ip="198.51.100.13", ua="curl/8.7"), "download", module="install.sh")
+    stats.record(DummyReq({"cf-ipcountry": "US", "cf-region": "California", "cf-ipcity": "Mountain View"}, ip="198.51.100.14", ua="Googlebot/2.1"), "view", path="/")
+
+    res = client.post("/api/stats", json={"password": "admin-ok", "days": 7})
+    assert res.status_code == 200
+    geo = res.json()["geography"]
+
+    assert geo["mapped_visitors"] == 4
+    assert geo["unmapped_visitors"] == 0
+    assert geo["mapped_city_visitors"] == 3
+    assert geo["unmapped_city_visitors"] == 1
+
+    cities = {(c["country"], c["region"], c["city"]): c for c in geo["cities"]}
+    assert set(cities) == {
+        ("US", "Oregon", "Portland"),
+        ("US", "Maine", "Portland"),
+        ("CA", "Alberta", "Edmonton"),
+        ("DE", "Berlin", "Berlin"),
+    }
+    assert cities[("US", "Oregon", "Portland")]["visitors"] == 1
+    assert cities[("US", "Oregon", "Portland")]["activated"] == 1
+    assert cities[("US", "Oregon", "Portland")]["activation_pct"] == 100.0
+    assert cities[("US", "Oregon", "Portland")]["runs"] == 1
+    assert cities[("US", "Maine", "Portland")]["visitors"] == 1
+    assert cities[("US", "Maine", "Portland")]["activated"] == 0
+    assert cities[("DE", "Berlin", "Berlin")]["downloads"] == 1
+    assert cities[("DE", "Berlin", "Berlin")]["visitors"] == 0
+
+    # Verify schema migrated and ZERO raw IPs exist anywhere on disk
+    cols = [r[1] for r in stats._db().execute("PRAGMA table_info(events)").fetchall()]
+    assert cols[-2:] == ["region", "city"]
+    raw_bytes = db_file.read_bytes()
+    for raw_ip in (b"198.51.100.10", b"198.51.100.11", b"198.51.100.12", b"198.51.100.13", b"198.51.100.14"):
+        assert raw_ip not in raw_bytes
+
+
+def test_stats_no_stats_header_skips_all_event_kinds(tmp_path, monkeypatch):
+    monkeypatch.setattr(release, "HOSTED", True)
+    db_file = tmp_path / "ignore_stats.sqlite"
+    monkeypatch.setenv("MZDESK_STATS_DB", str(db_file))
+    monkeypatch.setattr(stats, "_con", None)
+
+    ua = "Mozilla/5.0 Chrome/126.0"
+    for hdr_val in ("1", "true", "YES"):
+        h = {"X-Real-IP": "8.8.8.8", "User-Agent": ua, "X-MzDesk-No-Stats": hdr_val}
+        assert client.post("/api/track", json={"path": "/modules/properties"}, headers=h).status_code == 200
+        assert client.post(
+            "/api/modules/properties/run",
+            json={"structure": {"mode": "SMILES / InChI", "value": "CCO"}},
+            headers={**h, "X-MzDesk-Source": "own"},
+        ).status_code == 200
+        assert client.post("/api/track", json={"kind": "export", "module": "session_report", "path": "/modules/properties"}, headers=h).status_code == 200
+        assert client.get("/install.sh", headers={"X-Real-IP": "8.8.8.8", "User-Agent": "curl/8.7.1", "x-mzdesk-no-stats": hdr_val}).status_code == 200
+
+    # Normal request (no opt-out header) still records as expected
+    assert client.post("/api/track", json={"path": "/modules/identity"}, headers={"X-Real-IP": "129.128.5.191", "User-Agent": ua}).status_code == 200
+
+    out = stats.summary(7)
+    assert out["totals"]["today"] == {"views": 1, "runs": 0, "visitors": 1}
+    assert out["growth"]["current"]["downloads"]["total"] == 0
+    assert out["growth"]["current"]["exports"] == 0
+    assert [c["country"] for c in out["geography"]["countries"]] == ["CA"]

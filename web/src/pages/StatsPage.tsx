@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ApiError, getStats, type Stats, type StatsTask } from "../api";
+import { ApiError, getStats, isStatsIgnored, setStatsIgnored, type Stats, type StatsTask } from "../api";
 import { WorldMap, type MapMetric } from "../components/WorldMap";
 import { countryName } from "../components/worldMapPaths";
 import type { Spec } from "../types";
@@ -7,6 +7,7 @@ import "./stats.css";
 
 type ChartMode = "visitors" | "traffic";
 type TaskFilter = "all" | "workflow" | "module";
+type CityFilter = "all" | "activated";
 
 function DeltaBadge({ value, unit = "%" }: { value: number | null | undefined; unit?: "%" | " pp" }) {
   if (value === null || value === undefined) return <span className="stats-delta flat">prior 0</span>;
@@ -37,8 +38,16 @@ export function StatsPage({ spec }: { spec: Spec }) {
   const [hoverDay, setHoverDay] = useState<number | null>(null);
   const [mapMetric, setMapMetric] = useState<MapMetric>("visitors");
   const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
+  const [cityFilter, setCityFilter] = useState<CityFilter>("all");
   const [taskFilter, setTaskFilter] = useState<TaskFilter>("all");
+  const [ignoreBrowser, setIgnoreBrowser] = useState(() => isStatsIgnored());
   const request = useRef(0);
+
+  const toggleIgnoreBrowser = () => {
+    const next = !ignoreBrowser;
+    setStatsIgnored(next);
+    setIgnoreBrowser(next);
+  };
 
   const taskTitle = (id: string) =>
     spec.pipelines.find(p => p.id === id)?.title
@@ -98,7 +107,20 @@ export function StatsPage({ spec }: { spec: Spec }) {
   const k = g?.current;
   const deltas = g?.deltas;
   const funnel = data.funnel ?? [];
-  const geo = data.geography ?? { mapped_visitors: 0, unmapped_visitors: 0, countries: [] };
+  const geo = data.geography ?? {
+    mapped_visitors: 0,
+    unmapped_visitors: 0,
+    countries: [],
+    mapped_city_visitors: 0,
+    unmapped_city_visitors: 0,
+    cities: [],
+  };
+  const allCities = geo.cities ?? [];
+  const mappedCityVisitors = geo.mapped_city_visitors ?? 0;
+  const unmappedCityVisitors = geo.unmapped_city_visitors ?? 0;
+  const countryCities = selectedCountry ? allCities.filter(c => c.country === selectedCountry) : allCities;
+  const activatedCityCount = countryCities.filter(c => c.activated > 0).length;
+  const shownCities = cityFilter === "activated" ? countryCities.filter(c => c.activated > 0) : countryCities;
   const channels = data.channels ?? [];
   const intent = data.intent;
 
@@ -135,6 +157,16 @@ export function StatsPage({ spec }: { spec: Spec }) {
         <span className={"msg" + (err ? " stats-err" : "")}>
           {err || (busy ? "Loading…" : `Updated ${new Date(data.generated).toLocaleString()}`)}
         </span>
+        <button
+          type="button"
+          className={"chip stats-ignore-toggle" + (ignoreBrowser ? " on" : "")}
+          aria-pressed={ignoreBrowser}
+          onClick={toggleIgnoreBrowser}
+          title="Stored in this browser's localStorage: skips recording page views, runs, and exports from this browser to /stats"
+        >
+          <i className="stats-ignore-dot" aria-hidden="true" />
+          {ignoreBrowser ? "Excluding this browser" : "Exclude this browser"}
+        </button>
         <button type="button" className="btn secondary" onClick={() => void load()} disabled={busy}>Refresh</button>
       </div>
 
@@ -298,12 +330,12 @@ export function StatsPage({ spec }: { spec: Spec }) {
           </div>
         </div>
 
-        {/* 4. User Origin World Map + Ranked Country Conversion Table */}
+        {/* 4. User Origin World Map + Ranked Region Conversion Table */}
         <div className="block span-full tier-card">
           <div className="out">
             <h4 className="out-title">
-              User origin & country conversion
-              <span className="count-pill">{geo.countries.length} {geo.countries.length === 1 ? "country" : "countries"}</span>
+              User origin conversion
+              <span className="count-pill">{geo.countries.length} {geo.countries.length === 1 ? "region" : "regions"}</span>
             </h4>
             <div className="stats-geo-grid">
               <WorldMap
@@ -318,7 +350,7 @@ export function StatsPage({ spec }: { spec: Spec }) {
                   <table className="out-table">
                     <thead>
                       <tr>
-                        <th>Country</th>
+                        <th>Country / Region</th>
                         <th className="num">Visitors</th>
                         <th className="num">Share</th>
                         <th className="num">Activated</th>
@@ -344,7 +376,7 @@ export function StatsPage({ spec }: { spec: Spec }) {
                           </tr>
                         );
                       }) : (
-                        <tr><td colSpan={6} className="empty">No country-mapped visitors in this window yet</td></tr>
+                        <tr><td colSpan={6} className="empty">No region-mapped visitors in this window yet</td></tr>
                       )}
                     </tbody>
                   </table>
@@ -352,10 +384,114 @@ export function StatsPage({ spec }: { spec: Spec }) {
                 <p className="stats-geo-note">
                   <b>{geo.mapped_visitors.toLocaleString()}</b> mapped visitors
                   {geo.unmapped_visitors > 0 && (
-                    <> · <b>{geo.unmapped_visitors.toLocaleString()}</b> unmapped (historical events recorded prior to v1.2.6 before country lookup was enabled, or local/private addresses)</>
-                  )}. Click any country or row to cross-highlight.
+                    <> · <b>{geo.unmapped_visitors.toLocaleString()}</b> unmapped (historical events recorded prior to v1.2.6 before location lookup was enabled, or local/private addresses)</>
+                  )}. Click any region or row to cross-highlight.
+                </p>
+                <p className="stats-geo-note">
+                  Map geometry, region codes, and location labels are based on Natural Earth 110m, ISO 3166-1 alpha-2, and offline IP geolocation registries (DB-IP City Lite / RIR allocations) for technical traffic statistics only and do not reflect any political position.
                 </p>
               </div>
+            </div>
+
+            <div className="stats-city-section">
+              <div className="stats-chart-head">
+                <div className="stats-city-title-group">
+                  <h4 className="out-title">
+                    Cities
+                    <span className="count-pill">{shownCities.length}</span>
+                  </h4>
+                  {selectedCountry && (
+                    <button
+                      type="button"
+                      className="chip on stats-clear-country"
+                      onClick={() => setSelectedCountry(null)}
+                      title="Clear region filter"
+                    >
+                      Filtered: {selectedCountry} · {countryName(selectedCountry)} ×
+                    </button>
+                  )}
+                </div>
+                <div className="stats-seg" role="tablist" aria-label="Filter cities">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cityFilter === "all"}
+                    className={"stats-seg-btn" + (cityFilter === "all" ? " on" : "")}
+                    onClick={() => setCityFilter("all")}
+                  >
+                    All cities ({countryCities.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cityFilter === "activated"}
+                    className={"stats-seg-btn" + (cityFilter === "activated" ? " on" : "")}
+                    onClick={() => setCityFilter("activated")}
+                  >
+                    Activated only ({activatedCityCount})
+                  </button>
+                </div>
+              </div>
+
+              <div className="table-wrap stats-city-table-wrap">
+                <table className="out-table">
+                  <thead>
+                    <tr>
+                      <th>City</th>
+                      <th className="num">Visitors</th>
+                      <th className="num">Activated</th>
+                      <th className="num">Conv. %</th>
+                      <th className="num">Runs</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shownCities.length ? shownCities.map(c => (
+                      <tr key={`${c.country}|${c.region}|${c.city}`}>
+                        <td>
+                          <span className="stats-city-cell">
+                            {c.country && <span className="stats-iso-pill">{c.country}</span>}
+                            <span className="stats-city-name">{c.city}</span>
+                            {c.region && <span className="stats-city-region">{c.region}</span>}
+                          </span>
+                        </td>
+                        <td className="num">{c.visitors}</td>
+                        <td className="num">{c.activated}</td>
+                        <td className="num">{c.activation_pct.toFixed(1)}%</td>
+                        <td className="num">{c.runs}</td>
+                      </tr>
+                    )) : (
+                      <tr>
+                        <td colSpan={5} className="empty">
+                          {allCities.length === 0 ? (
+                            "No city-mapped visits in this window yet (historical pre-city visits, local/private addresses, or the server's optional offline city .mmdb database is not configured)."
+                          ) : selectedCountry && countryCities.length === 0 ? (
+                            <>
+                              No city-mapped visits in {countryName(selectedCountry)} ({selectedCountry}) in this window.{" "}
+                              <button type="button" className="stats-inline-reset" onClick={() => setSelectedCountry(null)}>
+                                Show all regions
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              No activated visitors with a mapped city{selectedCountry ? ` in ${countryName(selectedCountry)}` : ""} in this window.{" "}
+                              <button type="button" className="stats-inline-reset" onClick={() => setCityFilter("all")}>
+                                Show all cities
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <p className="stats-geo-note">
+                <b>{mappedCityVisitors.toLocaleString()}</b> city-mapped visitors
+                {unmappedCityVisitors > 0 && (
+                  <> · <b>{unmappedCityVisitors.toLocaleString()}</b> without city (pre-city history, local/private addresses, or no city .mmdb)</>
+                )}.
+              </p>
             </div>
           </div>
         </div>
@@ -494,7 +630,7 @@ export function StatsPage({ spec }: { spec: Spec }) {
       </div>
 
       <p className="stats-note">
-        Visitors are counted once per day per browser; no IP addresses are stored. Country/region is resolved in memory to a two-letter code only;
+        Visitors are counted once per day per browser; no IP addresses are stored. ISO 3166-1 country/region codes, subdivisions, and cities are resolved in memory from offline IP databases with no raw IP stored or logged;
         same-browser returning status is an anonymous boolean with no cross-day server ID. Bots are left out of totals.
       </p>
     </div>

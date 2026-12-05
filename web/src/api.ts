@@ -30,6 +30,30 @@ function consumeRunSource(): "example" | "own" {
   }
 }
 
+export const STATS_IGNORE_KEY = "mzdesk_stats_ignore";
+
+export function isStatsIgnored(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(STATS_IGNORE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setStatsIgnored(ignore: boolean): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (ignore) localStorage.setItem(STATS_IGNORE_KEY, "1");
+    else localStorage.removeItem(STATS_IGNORE_KEY);
+  } catch { /* ignore */ }
+}
+
+function runHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "X-MzDesk-Source": consumeRunSource() };
+  if (isStatsIgnored()) headers["X-MzDesk-No-Stats"] = "1";
+  return headers;
+}
+
 /** Where the app is served: "/" (mzdesk.com and the local version); a sub-path only when built with MZDESK_BASE=/sub/ npm run build. */
 export const BASE = import.meta.env.BASE_URL;
 export const getSpec = () => json<Spec>(`${BASE}api/spec`);
@@ -47,10 +71,10 @@ export const getVersions = (signal?: AbortSignal) => json<Versions>(`${BASE}api/
 /** The long notes of a page (Docs page): markdown text. */
 export const getDocs = (id: string) => json<{ id: string; markdown: string }>(`${BASE}api/docs/${id}`);
 export const runModule = (id: string, inputs: unknown) =>
-  post<RunResult>(`${BASE}api/modules/${id}/run`, inputs, { "X-MzDesk-Source": consumeRunSource() });
+  post<RunResult>(`${BASE}api/modules/${id}/run`, inputs, runHeaders());
 /** A workflow runs as a background job: start it, then poll getJob until its status is not "running". */
 export const startPipeline = (id: string, inputs: unknown) =>
-  post<{ job_id: string; status: string }>(`${BASE}api/pipelines/${id}/run`, inputs, { "X-MzDesk-Source": consumeRunSource() });
+  post<{ job_id: string; status: string }>(`${BASE}api/pipelines/${id}/run`, inputs, runHeaders());
 export const getJob = (jobId: string) => json<Job>(`${BASE}api/pipelines/jobs/${jobId}`);
 
 /** The fragment view ("View" button): computed when asked. Start the job, then poll it until its status is done or error. */
@@ -107,6 +131,7 @@ function checkReturningToday(): boolean {
 /** Page view beacon for the stats page (fire and forget; never shows an error). */
 export function trackView(path: string) {
   try {
+    if (isStatsIgnored()) return;
     const returning = checkReturningToday();
     void fetch(`${BASE}api/track`, { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
       body: JSON.stringify({ path, ref: document.referrer, returning }) }).catch(() => undefined);
@@ -116,6 +141,7 @@ export function trackView(path: string) {
 /** Client-side conversion event beacon (e.g. session report zip export). */
 export function trackEvent(kind: "export", module: string) {
   try {
+    if (isStatsIgnored()) return;
     const returning = checkReturningToday();
     const path = typeof window !== "undefined" ? window.location.pathname : "";
     void fetch(`${BASE}api/track`, { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
@@ -134,6 +160,11 @@ export type StatsKpis = {
 export type StatsFunnelStep = { id: string; label: string; users: number; step_pct: number; overall_pct: number; note: string };
 export type StatsCountry = {
   country: string; visitors: number; share_pct: number; activated: number;
+  activation_pct: number; runs: number; downloads: number;
+};
+export type StatsCity = {
+  country: string; region: string; city: string;
+  visitors: number; share_pct: number; activated: number;
   activation_pct: number; runs: number; downloads: number;
 };
 export type StatsChannel = { channel: string; visitors: number; activated: number; conversion_pct: number; runs: number };
@@ -164,7 +195,10 @@ export type Stats = {
     };
   };
   funnel?: StatsFunnelStep[];
-  geography?: { mapped_visitors: number; unmapped_visitors: number; countries: StatsCountry[] };
+  geography?: {
+    mapped_visitors: number; unmapped_visitors: number; countries: StatsCountry[];
+    mapped_city_visitors?: number; unmapped_city_visitors?: number; cities?: StatsCity[];
+  };
   channels?: StatsChannel[];
   intent?: StatsIntent;
   tasks?: StatsTask[];
