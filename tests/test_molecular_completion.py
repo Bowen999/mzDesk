@@ -82,8 +82,7 @@ def test_identity_annotations_from_all_sources(monkeypatch):
     def fake_http(url, data=None, timeout=15.0):
         calls.append((url, data))
         if "pug_view/categories" in url:
-            return as_json({"SourceCategories": {"Categories": [{"Category": "Chemical Vendors", "Sources": [
-                {"SourceName": "Sigma-Aldrich"}, {"SourceName": "MolPort"}, {"SourceName": "Some Shop"}]}]}})
+            raise AssertionError("Identity enrich should not query PubChem vendor categories")
         if "pug_view" in url:
             return as_json(pc_payload())
         if "lotus.naturalproducts.net" in url:
@@ -114,7 +113,8 @@ def test_identity_annotations_from_all_sources(monkeypatch):
     assert ("Purine metabolism", "HMDB / SMPDB") in pathways
     assert ("Metabolic pathways", "KEGG") in pathways
     assert ("Caffeine metabolism", "Reactome") in pathways
-    assert out["standards"]["rows"][0][1:] == ["A · catalog vendor lists this structure", "Catalog 1 · Screening 1 · Other 1"]
+    assert "standards" not in out
+    assert not any("pug_view/categories" in url for url, _ in calls)
     assert len(out["ghs"]["rows"]) == 2
     reporter_a = next(row for row in out["ghs"]["rows"] if row[0]["text"] == "Reporter A")
     assert reporter_a[1:] == ["Danger", "H301; H315"]

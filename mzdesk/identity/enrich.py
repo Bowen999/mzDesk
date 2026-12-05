@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 
 from mzdesk.identity import resolve as resolver
 
-OUTPUT_KEYS = ("classification", "origin", "pathways", "biofluids", "species", "standards", "ghs")
+OUTPUT_KEYS = ("classification", "origin", "pathways", "biofluids", "species", "ghs")
 MAX_SPECIES = 50
 MAX_IDS = 3
 PUBCHEM_VIEW = "https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/{}/JSON"
@@ -24,7 +24,6 @@ CLASSYFIRE = "https://api.naturalproducts.net/latest/chem/classyfire/classify?sm
 CLASSYFIRE_RESULT = "https://api.naturalproducts.net/latest/chem/classyfire/{}/result"
 PUBCHEM_CATEGORIES = "https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/categories/compound/{}/JSON"
 PUBCHEM_SAME_CONNECTIVITY = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/fastidentity/cid/{}/cids/JSON?identity_type=same_connectivity"
-MAX_ISOMERS = 5
 # Vendors that sell catalog products (standards houses included); case-insensitive substring of the PubChem source name.
 CATALOG_VENDORS = (
     "sigma-aldrich", "merck", "supelco", "tci", "thermo fisher", "alfa aesar", "acros", "cayman", "avanti", "larodan",
@@ -161,7 +160,7 @@ def _pubchem_annotations(res, timeout):
     payload = resolver._get_json(PUBCHEM_VIEW.format(cid), None, timeout)
     entries = list(_pc_entries(payload))
     compound_url = f"https://pubchem.ncbi.nlm.nih.gov/compound/{cid}"
-    origin, pathways, standards, ghs = [], [], [], []
+    origin, pathways, ghs = [], [], []
     sections = {heading for entry in entries for heading in entry["path"]}
 
     origin_specs = [
@@ -205,21 +204,10 @@ def _pubchem_annotations(res, timeout):
         hazards = "; ".join(report["hazards"])
         if signal != "—" or hazards:
             ghs.append([report["source"], signal, hazards or "—"])
-    return {"origin": origin, "pathways": pathways, "standards": standards, "ghs": ghs}
+    return {"origin": origin, "pathways": pathways, "ghs": ghs}
 
 
-# ---------------------------------------------------------------- commercial standards
-
-def _vendor_names(cid, timeout):
-    try:
-        payload = resolver._get_json(PUBCHEM_CATEGORIES.format(cid), None, timeout)
-    except resolver._NotFound:
-        return []
-    for category in (payload or {}).get("SourceCategories", {}).get("Categories", []):
-        if category.get("Category") == "Chemical Vendors":
-            return sorted({_clean(s.get("SourceName")) for s in category.get("Sources", []) if s.get("SourceName")})
-    return []
-
+# ---------------------------------------------------------------- commercial vendor helpers (shared with availability)
 
 def _split_vendors(names):
     catalog, screening, other = [], [], []
@@ -232,37 +220,6 @@ def _split_vendors(names):
         else:
             other.append(name)
     return catalog, screening, other
-
-
-def _standards_row(res, timeout):
-    """One row: PubChem vendor listings, a grade and the vendor counts.
-    A: a catalog vendor lists this structure. B: only screening / other vendors. B-iso: none for this structure, but a catalog
-    vendor lists a stereoisomer / isotopologue. C: no vendor listing. A listing is not a certified standard."""
-    catalog, screening, other = _split_vendors(_vendor_names(res.cid, timeout))
-    isomers = []
-    if not catalog:
-        try:
-            payload = resolver._get_json(PUBCHEM_SAME_CONNECTIVITY.format(res.cid), None, timeout)
-            cids = [c for c in (payload or {}).get("IdentifierList", {}).get("CID", []) if c and c != res.cid]
-        except resolver._NotFound:
-            cids = []
-        for cid in cids[:MAX_ISOMERS]:
-            hit, _, _ = _split_vendors(_vendor_names(cid, timeout))
-            if hit:
-                isomers.append(f"CID {cid}")
-    if catalog:
-        grade = "A · catalog vendor lists this structure"
-    elif screening or other:
-        grade = "B · screening or other vendors only"
-    elif isomers:
-        grade = "B-iso · catalog vendor lists an isomer"
-    else:
-        grade = "C · no vendor listing"
-    counts = f"Catalog {len(catalog)} · Screening {len(screening)} · Other {len(other)}"
-    if isomers:
-        counts += " · Isomer catalog hits: " + ", ".join(isomers)
-    url = f"https://pubchem.ncbi.nlm.nih.gov/compound/{res.cid}#section=Chemical-Vendors"
-    return [_link("PubChem vendor listings", url), grade, counts]
 
 
 # ---------------------------------------------------------------- LOTUS and structure classifiers
@@ -508,7 +465,7 @@ def _hmdb_concentrations(path, accessions, links):
 # ---------------------------------------------------------------- Top level
 
 def enrich(res, *, timeout=12.0):
-    """Return all seven annotation blocks plus non-fatal source warnings."""
+    """Return all six annotation blocks plus non-fatal source warnings."""
     outputs = empty_outputs()
     warnings = []
 
@@ -542,14 +499,9 @@ def enrich(res, *, timeout=12.0):
 
     if res.cid:
         annotations = _attempt("PubChem annotations", lambda: _pubchem_annotations(res, timeout), warnings, {}) or {}
-        for key in ("origin", "pathways", "standards", "ghs"):
+        for key in ("origin", "pathways", "ghs"):
             for row in annotations.get(key, []):
                 _add(outputs[key]["rows"], row)
-
-    if res.cid:
-        row = _attempt("PubChem vendors", lambda: _standards_row(res, timeout), warnings)
-        if row:
-            _add(outputs["standards"]["rows"], row)
 
     if res.ids.get("HMDB"):
         hmdb_id = res.ids["HMDB"][0]

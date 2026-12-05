@@ -395,7 +395,6 @@ MODULES = [
          table(["Pathway", "Database", "Link"], "Pathways", id="pathways"),
          table(["Biofluid", "Normal concentration", "Unit", "Source"], "Biofluid concentrations", id="biofluids"),
          table(["Species", "Source"], "Species", id="species"),
-         table(["Source", "Grade", "Vendors"], "Standards & availability", id="standards"),
          table(["Source", "Signal", "Hazard statements"], "GHS safety", id="ghs")],
         subgroup="molecular", live=True, example={"structure": _name("aspirin"), "kind": "Auto"}, example_label="Aspirin",
         network="Identity looks the compound up in PubChem and UniChem, then loads classification and background from public sources.",

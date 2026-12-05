@@ -4,6 +4,8 @@ Give a compound. Get its names, database IDs, synonyms, classification and backg
 
 ## Results
 
+For commercial vendor availability, natural-product and curated database prior, literature counts, and synthetic complexity, see [Availability & Prior](/docs/availability).
+
 ### Classification
 
 - ClassyFire and LOTUS records are source annotations; NPClassifier is a natural-product-oriented structure classifier.
@@ -25,20 +27,6 @@ Give a compound. Get its names, database IDs, synonyms, classification and backg
 ### Species
 
 - Reported species-level LOTUS occurrences, deduplicated across taxonomic providers. Absence of a row is not evidence of absence.
-
-### Standards & availability
-
-Is there a commercial standard for this compound? The grade comes from the vendors PubChem lists for the structure:
-
-| Grade | Meaning |
-|---|---|
-| A | A catalog vendor sells this exact structure. Best chance of a real standard. |
-| B | Only screening-library or other vendors list it. Often make-on-demand, not in stock. |
-| B-iso | No vendor for this structure, but a catalog vendor sells an isomer (stereoisomer or isotopologue; up to 5 checked). Check it is the one you need. |
-| C | No vendor listing. |
-
-- The counts show catalog, screening and other vendors. **PubChem vendor listings** opens the full list.
-- A listing is a link-out, not a certified-standard claim. Check grade, purity and stock with the vendor.
 
 ### GHS safety
 

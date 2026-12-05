@@ -2,6 +2,11 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.16 (2026-12-05)
+
+- [Identity](/docs/identity): removed the **Standards & availability** section (commercial vendor availability and context-aware prior tiers are now covered by [Availability & Prior](/docs/availability)).
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.15 (2026-12-05)
 
 - New module: [Availability & Prior](/docs/availability), under Compound. Enter a compound and choose a sample context (General / Standard library, Plant / Natural product, Human / Clinical metabolome, or Environmental / Exposome) to assess four layers — commercial vendor availability (PubChem), natural-product and curated bio-database prior (LOTUS, UniChem, RDKit NP_Score), literature and patent existence (PubMed, patents, CAS), and local synthetic complexity (bundled SCScore and RDKit SA_Score) — summarized into a context-aware Tier 1–5.
