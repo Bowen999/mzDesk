@@ -9,7 +9,7 @@ A module does one job on one page. A workflow runs several steps in order and en
 - [Identity](/docs/identity): names, IDs, classification.
 - [Structure & Formats](/docs/structure_formats): up to 3 structures in 2D and 3D, as SMILES, InChI, InChIKey, MOL.
 - [Properties & Groups](/docs/properties): formula, masses, descriptors, functional groups.
-- [Lipid Short Name](/docs/lipid_short_name): lipid shorthand to LIPID+ and LIPID MAPS names.
+- [Lipid Short Name](/docs/lipid_short_name): lipid shorthand to LIPID+ and LIPID MAPS names, a structure and CXSMILES.
 
 ### Detectability
 

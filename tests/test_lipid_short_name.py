@@ -151,13 +151,13 @@ def test_lipid_plus_chain_order_matches_lipid_maps_ascending_logic(name, want_l2
 def test_runner_blocks_match_the_spec():
     m = next(m for m in spec.MODULES if m["id"] == "lipid_short_name")
     ids = [b["id"] for b in m["outputs"]]
-    assert ids == ["lipid_plus", "lipid_maps", "structure", "no_structure", "assumptions", "flags"]
+    assert ids == ["lipid_plus", "lipid_maps", "structure", "cxsmiles", "no_structure", "assumptions", "flags"]
     assert m["live"] and m["subgroup"] == "molecular" and m["example"] == {"name": "PC 16:0/18:1"} and not m.get("network")
     assert [f["id"] for f in m["inputs"]] == ["name"] and m["inputs"][0]["type"] == "text" and m["inputs"][0]["required"]
     assert all(b.get("style") == "metric" for b in m["outputs"] if b["type"] == "cards")
     assert "lipid_short_name" in RUNNERS
-    for name in ("PC 16:0/18:1", "ST 27:1;O"):
-        assert set(run(name)) >= {b for b in ids if b != "structure"}
+    for name in ("PC 16:0/18:1", "ST 27:1;O"):                       # structure and cxsmiles are left out when there is nothing to show
+        assert set(run(name)) >= {b for b in ids if b not in ("structure", "cxsmiles")}
 
 
 def test_names_without_a_drawing_say_so_in_one_line():
@@ -605,6 +605,14 @@ def test_the_sn_assumption_says_which_chain_is_where(name, note):
     ("PE 20:4/P-18:0", "sn order in the name is not used"),
     ("CL 18:2_18:2_18:2_18:2", None),
     ("CL 16:0_18:1_18:1_18:1", "sn positions assumed: sn-1 16:0, sn-2 18:1, sn-1' 18:1, sn-2' 18:1"),
+    ("PC 18:0;12OH/18:0", None),                 # the same C:DB, one chain with an OH: the order is followed (the OH chain at sn-1)
+    ("PC 18:0/18:0;12OH", None),
+    ("TG 16:0/18:1(9Z);12OH/18:1(9Z)", None),
+    ("PC 16:0/O-16:0", "sn order in the name is not used"),       # the same C:DB, but the ether chain written at sn-2 is drawn at sn-1
+    ("DG 16:0/O-16:0", "sn order in the name is not used"),
+    ("CL 14:0/18:0/18:0/18:0", "sn positions assumed: sn-1 14:0, sn-2 18:0, sn-1' 18:0, sn-2' 18:0"),     # which chain of a glycerol is at sn-1
+    ("CL 16:0/16:0/18:0/18:0", None),
+    ("PC 16:0/18:1 | PC 18:1/16:0", "sn positions assumed: sn-1 16:0, sn-2 18:1"),         # the aliases give opposite orders: no order
 ])
 def test_sn_order_given_by_a_slash_is_reported_as_used_or_not(name, note):
     notes = sn_notes(ls.illustrate(name).assumptions)
@@ -651,6 +659,194 @@ def test_ether_name_with_a_slash_draws_the_ether_chain_at_sn1():
     ill = ls.illustrate("PC O-16:0/18:1")
     assert ill.mol.HasSubstructMatch(Chem.MolFromSmarts("[CH3]CCCCCCCCCCCCCC[CH2]O[CH2][CH](OC(=O)C)[CH2]OP"))         # O-C16 on sn-1, the acyl on sn-2, the head group on sn-3
     assert sn_notes(ill.assumptions) == []
+
+
+def chain_by_sn(ill):
+    """{"sn-1": (C, O, ether), ...}: carbons and oxygens of the chain on each labelled glycerol carbon (the ester C=O oxygen not counted)."""
+    mol, out = ill.mol, {}
+    for idx, label in ill.sn_atoms:
+        o = next(n for n in mol.GetAtomWithIdx(idx).GetNeighbors() if n.GetSymbol() == "O")
+        first = next(n for n in o.GetNeighbors() if n.GetIdx() != idx)
+        seen, todo = {first.GetIdx()}, [first.GetIdx()]
+        while todo:
+            for n in mol.GetAtomWithIdx(todo.pop()).GetNeighbors():
+                if n.GetIdx() not in seen and n.GetIdx() != o.GetIdx():
+                    seen.add(n.GetIdx())
+                    todo.append(n.GetIdx())
+        acyl = any(b.GetBondTypeAsDouble() == 2 and b.GetOtherAtom(first).GetSymbol() == "O" for b in first.GetBonds())
+        symbols = [mol.GetAtomWithIdx(i).GetSymbol() for i in seen]
+        out[label] = (symbols.count("C"), symbols.count("O") - acyl, not acyl)
+    return out
+
+
+def oh_chains(ill):
+    return sorted(label for label, (_, n_o, _) in chain_by_sn(ill).items() if n_o)
+
+
+@pytest.mark.parametrize("name, mirror, oh_at, mirror_oh_at", [
+    ("PC 18:0;12OH/18:0", "PC 18:0/18:0;12OH", "sn-1", "sn-2"),
+    ("PC 16:0;OH/16:0", "PC 16:0/16:0;OH", "sn-1", "sn-2"),
+    ("TG 16:0/18:1(9Z);12OH/18:1(9Z)", "TG 16:0/18:1(9Z)/18:1(9Z);12OH", "sn-2", "sn-3"),
+    ("DG 16:0;OH/16:0", "DG 16:0/16:0;OH", "sn-1", "sn-2"),
+    ("PC 18:0;O/18:0", "PC 18:0/18:0;O", "sn-1", "sn-2"),          # an untyped O is drawn as OH on the chain the name writes it on
+])
+def test_a_slash_order_is_followed_when_the_chains_differ_only_in_oxygens(name, mirror, oh_at, mirror_oh_at):
+    """C:DB alone does not tell the chains apart (PC 18:0;12OH/18:0 has 18:0 twice): the chain with the OH is drawn where the name writes it,
+    and the two spellings are two molecules. The name version follows the same order (no sn labels)."""
+    a, b = ls.illustrate(name), ls.illustrate(mirror)
+    assert a.smiles != b.smiles and a.formula == b.formula
+    assert oh_chains(a) == [oh_at] and oh_chains(b) == [mirror_oh_at]
+    assert not sn_notes(a.assumptions) and not sn_notes(b.assumptions) and not a.sn_assumed
+    fa, fb = (run(n)["cxsmiles"]["formats"].get("From the name") for n in (name, mirror))
+    assert (fa is None and fb is None) or (fa != fb and "$" not in fa + fb)
+    if a.assumptions == []:
+        assert fa == a.smiles                                     # fully given: the name version is the drawing
+
+
+@pytest.mark.parametrize("name", ["PC 16:0/O-16:0", "DG 16:0/O-16:0", "CL 18:0;OH/18:0/18:0;OH/18:0", "NAPE 16:0/16:0/O-16:0", "PC-P 16:0;OH/18:1"])
+def test_a_slash_order_the_drawing_cannot_follow_is_said(name):
+    """The drawn chains have the written C:DB in the written order, but not the written chains (the ether chain written at sn-2, the OH chains
+    written on two glycerols, an ether chain as the N-acyl, the OH on the other chain): the drawing says the order is not used."""
+    ill = ls.illustrate(name)
+    assert "sn order in the name is not used" in ill.assumptions and ill.sn_assumed
+    assert run(name)["cxsmiles"]["formats"].get("From the name") is None
+
+
+def test_the_n_acyl_chain_is_the_last_written_chain_even_when_only_oxygens_tell_it_apart():
+    n_acyl_oh = Chem.MolFromSmarts("[OX2H][CX4]C(=O)N")
+    a, b = ls.illustrate("NAPE 18:0;OH/18:0/18:0"), ls.illustrate("NAPE 18:0/18:0/18:0;OH")
+    assert not a.mol.HasSubstructMatch(n_acyl_oh) and oh_chains(a) == ["sn-1"] and not sn_notes(a.assumptions)
+    assert b.mol.HasSubstructMatch(n_acyl_oh) and oh_chains(b) == [] and not sn_notes(b.assumptions)
+
+
+N_ACYL_OH = Chem.MolFromSmarts("[OX2H][CX4]C(=O)N")
+
+
+@pytest.mark.parametrize("name", ["LNAPE 16:0;O_16:0", "LNAPE 16:0;O/16:0", "LNAPE 16:0;oxo_16:0", "NAPE 16:0;O/0:0/16:0",
+                                  "NAPE 16:0;O_P-18:0_16:0", "NAPE 16:0_16:0;O_16:0"])
+def test_an_untyped_o_written_on_an_o_acyl_chain_is_not_drawn_on_the_n_acyl_chain(name):
+    """The N-acyl chain is taken from the written chains only when the drawing follows the / order; otherwise (lyso, _, a 0:0 slot, an ether
+    chain) the N-acyl chain and the untyped O are placed as in 1.2.12, and the O written on an O-acyl chain stays on an O-acyl chain."""
+    ill = ls.illustrate(name)
+    assert not ill.mol.HasSubstructMatch(N_ACYL_OH) and oh_chains(ill), (ill.smiles, ill.assumptions)
+
+
+@pytest.mark.parametrize("name, n_acyl_oh, oh_at", [
+    ("NAPE 16:0;O/16:0/16:0", False, ["sn-1"]), ("NAPE 16:0/16:0;O/16:0", False, ["sn-2"]), ("NAPE 16:0/16:0/16:0;O", True, []),
+    ("LNAPE 18:1(9Z);O_18:1(11Z)", False, ["sn-1"]), ("LNAPE 18:1(11Z)_18:1(9Z);O", True, []),        # written positions tell the chains apart
+])
+def test_an_untyped_o_goes_with_its_written_chain_when_the_n_acyl_chain_is_taken_from_the_written_chains(name, n_acyl_oh, oh_at):
+    ill = ls.illustrate(name)
+    assert ill.mol.HasSubstructMatch(N_ACYL_OH) == n_acyl_oh and oh_chains(ill) == oh_at, (ill.smiles, ill.assumptions)
+    assert "sn order in the name is not used" not in ill.assumptions
+
+
+@pytest.mark.parametrize("name, note", [
+    ("DG 18:0;(OH)2_16:0", "sn positions assumed: sn-1 16:0, sn-2 18:0;(OH)2"),
+    ("DG 16:0;O_18:0;OH", "sn positions assumed: sn-1 16:0, sn-2 18:0;(OH)2"),
+    ("PC 16:0_18:2;oxo2", "sn positions assumed: sn-1 16:0, sn-2 18:2;(oxo)2"),
+    ("PC 16:0_18:0;OOH2", "sn positions assumed: sn-1 16:0, sn-2 18:0;(OOH)2"),
+    ("PC 16:0_18:0;OH", "sn positions assumed: sn-1 16:0, sn-2 18:0;OH"),
+])
+def test_a_group_count_in_the_sn_note_is_not_written_like_a_position(name, note):
+    """;2OH is an OH at C2; two OH without positions are ;(OH)2 (LIPID+)."""
+    assert sn_notes(ls.illustrate(name).assumptions) == [note]
+
+
+@pytest.mark.parametrize("name, note", [
+    ("DG 16:0_16:0", "sn positions assumed: sn-1 16:0, sn-2 16:0"),
+    ("DG 18:1(9Z)_18:1(9Z)", "sn positions assumed: sn-1 18:1(9Z), sn-2 18:1(9Z)"),
+    ("DG O-16:0_18:1", "sn positions assumed: sn-1 O-16:0, sn-2 18:1"),
+    ("DG-O 16:0_16:0", "sn positions assumed: sn-1 O-16:0, sn-2 16:0"),
+    ("DG 16:0_18:1", "sn positions assumed: sn-1 16:0, sn-2 18:1"),
+    ("MG 16:0", "sn positions assumed: sn-1 16:0"),
+    ("LPC 16:0", "sn positions assumed: sn-1 16:0"),
+    ("LPE 18:1(9Z)", "sn positions assumed: sn-1 18:1(9Z)"),
+])
+def test_a_free_oh_that_could_swap_with_an_acyl_chain_makes_the_sn_positions_assumed(name, note):
+    """DG / MG / lyso names with no / order: the free OH can be on any glycerol position an acyl chain is on (1,2- or 1,3-DG), even when the
+    acyl chains are the same. The drawing says so; the name version labels those positions as swappable."""
+    ill = ls.illustrate(name)
+    assert sn_notes(ill.assumptions) == [note] and ill.sn_assumed
+    cx = run(name)["cxsmiles"]["formats"]["From the name"]
+    assert "swappable(" in cx and "$" in cx
+
+
+def test_the_dg_free_oh_note_does_not_change_the_drawing():
+    for name, ordered in (("DG 16:0_16:0", "DG 16:0/16:0"), ("DG-O 16:0_16:0", "DG-O 16:0/16:0"), ("DG O-16:0_18:1", "DG O-16:0/18:1")):
+        a, b = ls.illustrate(name), ls.illustrate(ordered)
+        assert a.smiles == b.smiles and sn_notes(b.assumptions) == [] and not b.sn_assumed, name
+
+
+@pytest.mark.parametrize("name", ["DG 16:0/16:0", "DG O-16:0/18:1", "MGDG 16:0_16:0", "MG O-16:0", "LPC O-16:0", "TG 16:0_16:0_16:0", "PC 16:0_16:0",
+                                  "TG O-16:0_16:0_16:0"])
+def test_no_sn_note_where_the_name_leaves_nothing_to_swap(name):
+    """A / order, a sugar head on sn-3, the ether chain fixed at sn-1 with only free OH left, or the same chain everywhere: nothing is assumed."""
+    ill = ls.illustrate(name)
+    assert not sn_notes(ill.assumptions) and not ill.sn_assumed, name
+    cx = run(name)["cxsmiles"]["formats"].get("From the name")
+    assert cx is None or "$" not in cx, name
+
+
+@pytest.mark.parametrize("name, note", [
+    ("CL 14:0/18:0/18:0/18:0", "sn positions assumed: sn-1 14:0, sn-2 18:0, sn-1' 18:0, sn-2' 18:0"),
+    ("CL 16:0/18:1/18:2/18:2", "sn positions assumed: sn-1 16:0, sn-2 18:1, sn-1' 18:2, sn-2' 18:2"),
+    ("CL 16:0/16:0/18:0/18:0", None),           # each glycerol carries two equal chains: the / order gives the molecule
+    ("CL 16:0/16:0/18:1(11Z)/18:1(11Z)", None),
+])
+def test_cl_with_slashes_says_when_the_two_chains_of_one_glycerol_differ(name, note):
+    """CL with /: chains 1, 2 on one glycerol and 3, 4 on the other; which of a glycerol's two chains is at sn-1 is a convention the name does
+    not settle. When they differ the drawing says which chain it put where, and the name version gives no string (sn_positions)."""
+    ill = ls.illustrate(name)
+    assert sn_notes(ill.assumptions) == ([note] if note else []) and ill.sn_assumed == bool(note)
+    out = run(name)["cxsmiles"]
+    if note:
+        assert out["formats"].get("From the name") is None and out["reasons"]["From the name"] == texts.CX_REASON_TEXT["sn_positions"]
+    else:
+        assert out["formats"]["From the name"] == ill.smiles
+
+
+P_SPLIT = "Ether chain assumed: chains split from the total by the default rule"
+
+
+@pytest.mark.parametrize("name, total", [("PE-P 18:0_20:4", "PE-P 38:4"), ("PC-P 20:0_14:1", "PC-P 34:1"), ("PC-P 20:0/16:0", "PC-P 36:0")])
+def test_a_p_ether_given_only_in_the_class_with_two_named_chains_says_the_chains_come_from_the_total(name, total):
+    """PE-P 18:0_20:4: normalize cannot tell which chain carries the vinyl C=C and keeps only the total, so the drawing splits the total by
+    the default rule (the P- chain one of the usual ether chains, shaded as split). The note says so; the name version says the P- chain is not given."""
+    ill = ls.illustrate(name)
+    assert P_SPLIT in ill.assumptions and ill.split_atoms
+    assert ill.smiles == ls.illustrate(total).smiles and P_SPLIT not in ls.illustrate(total).assumptions      # a total only: the shading says it
+    assert run(name)["cxsmiles"]["reasons"]["From the name"] == texts.CX_REASON_TEXT["chain_role"]
+    assert ls.illustrate("PE-O 18:0_20:4").assumptions == ["Ether chain assumed to be the most saturated one, drawn as O-alkyl"]
+
+
+def test_aliases_that_give_opposite_slash_orders_give_no_order():
+    """PC 16:0/18:1(9Z) | PC 18:1(9Z)/16:0: the name gives both orders, so neither is drawn as given: it is drawn and labelled like
+    PC 16:0_18:1(9Z). Aliases that agree on the order (or give it only once) keep it."""
+    from mzdesk.lipid import positions
+
+    plain = ls.illustrate("PC 16:0_18:1(9Z)")
+    for name in ("PC 16:0/18:1(9Z) | PC 18:1(9Z)/16:0", "PC 18:1(9Z)/16:0 | PC 16:0/18:1(9Z)"):
+        ill = ls.illustrate(name)
+        assert positions.order_conflict(name) and ls.name_sn_order(name) is None
+        assert (ill.smiles, ill.assumptions, ill.sn_assumed) == (plain.smiles, plain.assumptions, True) == (plain.smiles, ["sn positions assumed: sn-1 16:0, sn-2 18:1(9Z)"], True)
+        assert "swappable(sn1,sn2)" in run(name)["cxsmiles"]["formats"]["From the name"]
+    assert positions.order_conflict("PC 18:0;OH/18:0 | PC 18:0/18:0;OH")                 # the same C:DB, the OH chain at the other position
+    assert positions.order_conflict("LPC 18:1/0:0 | LPC 0:0/18:1") and not positions.order_conflict("LPC 18:1/0:0 | LPC 18:1/0:0")
+    for name, alone in (("PC 18:1(9Z)/16:0 | PC 18:1(9Z)/16:0", "PC 18:1(9Z)/16:0"), ("PC 18:1(9Z)/16:0 | PC 18:1/16:0", "PC 18:1(9Z)/16:0"),
+                        ("PC 18:1(9Z)/16:0 | PC 16:0_18:1(9Z)", "PC 18:1(9Z)/16:0"), ("PC 18:1/16:0 | PC 34:1", "PC 18:1/16:0")):
+        assert not positions.order_conflict(name) and ls.name_sn_order(name) == [(18, 1), (16, 0)], name
+        a, b = ls.illustrate(name), ls.illustrate(alone)
+        assert (a.smiles, a.assumptions) == (b.smiles, b.assumptions), name
+
+
+def test_written_chains_compare_with_their_positions_and_oxygens():
+    from mzdesk.lipid import positions
+
+    cps = positions.parse("TG 18:1(9Z);12OH/18:1(9Z)/18:1(9Z);(12OH)")
+    assert cps[0].ident == cps[2].ident != cps[1].ident                               # ;12OH and ;(12OH) are the same chain
+    assert positions.parse("PC 18:2(9Z,12Z)/18:2(12Z,9Z)")[0].ident == positions.parse("PC 18:2(9Z,12Z)/18:2(12Z,9Z)")[1].ident
+    assert len({cp.ident for cp in positions.parse("TG 18:1(9)/18:1(9Z)/18:1")}) == 3        # no geometry, Z, no positions: three chains
 
 
 # ---------------------------------------------------------------- the LIPID MAPS "Structural species" (the name's sn order, kept)
@@ -700,12 +896,426 @@ def test_pg_head_group_glycerol_has_no_stereochemistry():
     assert "Head-group glycerol drawn without stereochemistry" not in ls.illustrate("PC 16:0_18:1").assumptions
 
 
-def test_positions_given_in_the_name_are_reported_as_not_used():
-    assert ls.positions_in_name("FA 18:1(11Z)") and ls.positions_in_name("FA 18:1(9Z);12OH") and ls.positions_in_name("FA 20:4;5Ep")
-    assert not ls.positions_in_name("PC 16:0/18:1") and not ls.positions_in_name("FA 18:2;(2OH)") and not ls.positions_in_name("TG 52:3")
-    items = run("FA 18:1(11Z)")["assumptions"]["items"]
-    assert items[0] == "Positions given in the name are not used"
-    assert "Positions given in the name are not used" not in run("FA 18:1")["assumptions"]["items"]
+# ---------------------------------------------------------------- C=C and group positions written in the name
+def test_positions_in_name_detects_written_positions():
+    for name in ("FA 18:1(11Z)", "FA 18:1(9Z);12OH", "FA 18:2;(2OH)", "FA 18:1(9Z)(12OH)", "Cer d18:1/16:0(2OH)", "PE P-18:0/20:4(5Z,8Z,11Z,14Z)", "FA 20:4;5Ep"):
+        assert ls.positions_in_name(name), name                    # ;(2OH) is position 2 (one OH), as the vendored lexer reads it
+    for name in ("PC 16:0/18:1", "TG 52:3", "FA 18:1;OH", "FA 18:1;(OH)2", "SPB 18:1;O2", "Cer d18:1/24:0", "PE P-18:0/20:4"):
+        assert not ls.positions_in_name(name), name
+
+
+@pytest.mark.parametrize("name, chains", [
+    ("PC 18:1(11Z)/16:0", [("18:1(11Z)", "", 18, 1, 1, ((11, "Z"),), ()), ("16:0", "", 16, 0, 0, (), ())]),
+    ("FA 18:1(9Z);12OH", [("18:1(9Z);12OH", "", 18, 1, 1, ((9, "Z"),), ((12, "OH"),))]),
+    ("FA 18:2(9Z,12)", [("18:2(9Z,12)", "", 18, 2, 2, ((9, "Z"), (12, None)), ())]),
+    ("FA 18:2(9,12)", [("18:2(9,12)", "", 18, 2, 2, ((9, None), (12, None)), ())]),
+    ("FA 18:1(9E)", [("18:1(9E)", "", 18, 1, 1, ((9, "E"),), ())]),
+    ("FA 18:1(9Z);(12OH)", [("18:1(9Z);(12OH)", "", 18, 1, 1, ((9, "Z"),), ((12, "OH"),))]),
+    ("FA 18:1(10E)(9OH,13OH)", [("18:1(10E)(9OH,13OH)", "", 18, 1, 1, ((10, "E"),), ((9, "OH"), (13, "OH")))]),
+    ("PE P-18:1(9Z)/20:4", [("P-18:1(9Z)", "P", 18, 1, 2, ((9, "Z"),), ()), ("20:4", "", 20, 4, 4, (), ())]),    # the label DB of a P- chain has the vinyl C=C
+    ("PC O-18:1(1Z)/20:4", [("O-18:1(1Z)", "O", 18, 1, 1, ((1, "Z"),), ()), ("20:4", "", 20, 4, 4, (), ())]),
+    ("PE 18:1e/20:4", [("18:1e", "O", 18, 1, 1, (), ()), ("20:4", "", 20, 4, 4, (), ())]),
+    ("Cer d18:1(4E)/16:0;(2OH)", [("d18:1(4E)", "", 18, 1, 1, ((4, "E"),), ()), ("16:0;(2OH)", "", 16, 0, 0, (), ((2, "OH"),))]),
+    ("Cer d18:1/16:0-2OH", [("d18:1", "", 18, 1, 1, (), ()), ("16:0-2OH", "", 16, 0, 0, (), ((2, "OH"),))]),
+    ("LPC 0:0/18:1(9Z)", [("18:1(9Z)", "", 18, 1, 1, ((9, "Z"),), ())]),                     # a 0:0 placeholder is not a chain
+    ("PC(16:0/18:1(9Z))+H", [("16:0", "", 16, 0, 0, (), ()), ("18:1(9Z)", "", 18, 1, 1, ((9, "Z"),), ())]),    # adduct stripped as normalize does
+    ("PC 16:0/18:1(9Z) | PC 34:1", [("16:0", "", 16, 0, 0, (), ()), ("18:1(9Z)", "", 18, 1, 1, ((9, "Z"),), ())]),    # alias: the deepest segment
+])
+def test_the_position_parser_reads_each_written_chain(name, chains):
+    from mzdesk.lipid import positions
+
+    got = positions.parse(name)
+    assert [(c.text, c.ether, c.C, c.DB, c.db_label, c.db, c.groups) for c in got] == chains
+    assert [c.index for c in got] == list(range(len(chains)))
+
+
+def test_the_position_parser_agrees_with_the_vendored_lexer_on_oh_counts():
+    """Every OH position the parser reads is an OH_pos atom of the vendored lexer (the same chain, the same count)."""
+    from mzdesk.lipid import positions
+    from mzdesk.lipid_name_map.lexer import lex
+
+    for name in ("FA 18:1(9Z);12OH", "FA 18:1(9Z);(12OH)", "FA 18:1(9Z)(12OH)", "FA 18:1(10E);(9OH,13OH)", "Cer d18:1(4E)/16:0;(2OH)",
+                 "Cer 18:1(4E);(1OH,3OH)/16:0", "Cer d18:1/16:0-2OH", "FAHFA 16:0/18:0;9OH", "PC 16:0/18:1;(2OH)"):
+        lexed = [c for c in lex(name).chains if not c.placeholder]
+        parsed = positions.parse(name)
+        assert [sum(a.n for a in c.atoms if a.kind == "OH_pos") for c in lexed] == [len(c.groups) for c in parsed], name
+    assert positions.parse("Phosphatidylcholine") is None and positions.parse("FA 18:1;(12oxo)") is None      # names normalize does not read
+
+
+def test_written_chains_are_matched_to_the_sorted_chains_of_normalize():
+    from mzdesk.lipid import positions
+
+    def matched(name):
+        return [cp.text if cp else None for cp in positions.match(normalize(name), positions.parse(name))]
+    assert matched("PC 18:1(11Z)/16:0") == ["16:0", "18:1(11Z)"]                       # normalize sorts the chains ascending
+    assert matched("TG 18:1(9Z)/18:1(11Z)/16:0") == ["16:0", "18:1(9Z)", "18:1(11Z)"]   # equal chains: in written order
+    assert matched("PE 18:1(9Z)/P-18:0") == ["P-18:0", "18:1(9Z)"]                      # same C:DB label, the ether mark decides
+    assert matched("Cer d18:1(4E)/18:1(9Z)") == ["18:1(9Z)", "d18:1(4E)"]               # same C:DB, the base's two OH decide
+    assert matched("PC 18:1(9Z);12OH/18:1(9Z)") == ["18:1(9Z)", "18:1(9Z);12OH"]
+    assert matched("LPE-P 18:0") == ["18:0"]                                            # the ether only in the class name
+
+    def ordered(name, sn_order):
+        return [cp.text if cp else None for cp in positions.match(normalize(name), positions.parse(name), sn_order=sn_order)]
+    # the ether only in the class name, two 18:1 with different positions: with '/', the first chain written (sn-1) is the ether chain
+    assert ordered("PE-O 18:1(11Z)/18:1(9Z)", True) == ["18:1(11Z)", "18:1(9Z)"]       # normalize: [O-18:1, 18:1]
+    assert ordered("PE-P 18:1(11Z)/18:1(9Z)", True) == ["18:1(11Z)", "18:1(9Z)"]
+    assert ordered("PE-O 18:1(11Z)_18:1(9Z)", False) == [None, None]                    # '_': which one is the ether is not given
+    assert ordered("PE-O 18:1(9Z)/18:1(9Z)", False) == ["18:1(9Z)", "18:1(9Z)"]         # the same positions: either way is one molecule
+    assert ordered("PE O-18:1(11Z)/18:1(9Z)", False) == ["O-18:1(11Z)", "18:1(9Z)"]     # the ether mark on the chain decides
+
+
+def chain_cc(mol, start, block):
+    """C=C positions of the chain that starts at atom `start` (its C1) and does not pass through atom `block`: [(position, CIP)]."""
+    m = Chem.Mol(mol)
+    rdCIPLabeler.AssignCIPLabels(m)
+    order, prev, cur = {start: 1}, block, start
+    while True:
+        nxt = [n.GetIdx() for n in m.GetAtomWithIdx(cur).GetNeighbors() if n.GetSymbol() == "C" and n.GetIdx() != prev and n.GetIdx() not in order]
+        if not nxt:
+            break
+        prev, cur = cur, nxt[0]
+        order[cur] = len(order) + 1
+    out = []
+    for b in m.GetBonds():
+        i, j = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+        if b.GetBondType() == Chem.BondType.DOUBLE and i in order and j in order:
+            out.append((min(order[i], order[j]), b.GetProp("_CIPCode") if b.HasProp("_CIPCode") else None))
+    return sorted(out)
+
+
+def acyl_cc_by_sn(ill):
+    """{"sn-1": [(Δ, Z/E)], ...}: the C=C of the acyl chain on each labelled glycerol carbon."""
+    out = {}
+    for idx, label in ill.sn_atoms:
+        o = next(n for n in ill.mol.GetAtomWithIdx(idx).GetNeighbors() if n.GetSymbol() == "O")
+        carbonyl = next((n for n in o.GetNeighbors() if n.GetIdx() != idx and n.GetSymbol() == "C"), None)
+        out[label] = chain_cc(ill.mol, carbonyl.GetIdx(), o.GetIdx()) if carbonyl is not None else None
+    return out
+
+
+def test_cc_positions_written_in_the_name_are_drawn():
+    """PC 18:1(11Z)/16:0 used to be drawn with the C=C at Δ9 and a note that the positions were not used."""
+    ill = ls.illustrate("PC 18:1(11Z)/16:0")
+    assert acyl_cc_by_sn(ill) == {"sn-1": [(11, "Z")], "sn-2": []}
+    assert ill.db_atoms == [] and ill.fg_atoms == [] and ill.assumptions == []          # given: nothing shaded, nothing said
+    assert ill.formula == "C42H82NO8P"
+    o = run("PC 18:1(11Z)/16:0")
+    assert o["assumptions"]["items"] == [] and "legend" not in o["structure"]
+    assert acyl_cc_by_sn(ls.illustrate("PC 18:1(9Z)/16:0")) == {"sn-1": [(9, "Z")], "sn-2": []}
+    assert ls.illustrate("PC 16:0/18:1(9Z)").smiles == ls.illustrate("PC 16:0/18:1").smiles == canon(spec.EXAMPLE_STRUCTURES["POPC"])
+    assert ls.illustrate("PC 16:0/18:1(9Z)").db_atoms == [] and len(ls.illustrate("PC 16:0/18:1").db_atoms) == 2
+
+
+RICINOLEIC = "CCCCCCC(O)C/C=C\\CCCCCCCC(=O)O"          # (9Z)-12-hydroxyoctadec-9-enoic acid; the name gives no 12R, so no centre is drawn
+ELAIDIC, OLEIC = "CCCCCCCC/C=C/CCCCCCCC(=O)O", "CCCCCCCC/C=C\\CCCCCCCC(=O)O"
+
+
+def test_ricinoleic_acid_and_elaidic_acid_from_their_positions():
+    ric = ls.illustrate("FA 18:1(9Z);12OH")
+    assert ric.smiles == canon(RICINOLEIC) and ric.formula == "C18H34O3"
+    assert ric.db_atoms == [] and ric.fg_atoms == [] and ric.assumptions == []
+    for spelling in ("FA 18:1(9Z);(12OH)", "FA 18:1(9Z)(12OH)"):
+        assert ls.illustrate(spelling).smiles == ric.smiles, spelling
+    assert ls.illustrate("FA 18:1(9E)").smiles == canon(ELAIDIC) and cip(ls.illustrate("FA 18:1(9E)").mol)[1] == ["E"]
+    assert ls.illustrate("FA 18:1(9Z)").smiles == canon(OLEIC) == ls.illustrate("FA 18:1").smiles
+    assert ls.illustrate("FA 18:1(11Z)").smiles == canon("CCCCCC/C=C\\CCCCCCCCCC(=O)O")        # cis-vaccenic acid
+
+
+def test_given_positions_equal_to_the_defaults_draw_the_same_molecule_without_shading():
+    for given, plain in (("PE 16:0_20:4(5Z,8Z,11Z,14Z)", "PE 16:0_20:4"), ("PC P-18:0/20:4(5Z,8Z,11Z,14Z)", "PC P-18:0/20:4"),
+                         ("Cer 18:1(4E);O2/16:0", "Cer d18:1/16:0"), ("SM 18:1(4E);O2/16:0", "SM d18:1/16:0"), ("Cer d18:1(4E)/16:0", "Cer d18:1/16:0")):
+        a, b = ls.illustrate(given), ls.illustrate(plain)
+        assert a.smiles == b.smiles and a.formula == b.formula, given
+        assert a.db_atoms == [] and b.db_atoms, given
+    pe = ls.illustrate("PE 16:0_20:4(5Z,8Z,11Z,14Z)")
+    assert sn_notes(pe.assumptions) == ["sn positions assumed: sn-1 16:0, sn-2 20:4(5Z,8Z,11Z,14Z)"]
+    assert cip(ls.illustrate("PC P-18:0/20:4(5Z,8Z,11Z,14Z)").mol)[1] == ["Z"] * 5                   # the vinyl ether and four cis C=C
+    centres, bonds = cip(ls.illustrate("Cer 18:1(4E);O2/16:0").mol)
+    assert sorted(centres) == ["R", "S"] and bonds == ["E"]
+
+
+def test_a_given_1z_on_an_o_chain_is_the_vinyl_ether():
+    """PC O-18:1(1Z)/20:4 is the plasmalogen PC P-18:0/20:4: the C=C written at C1 is the O-CH=CH- of the vinyl ether."""
+    ill = ls.illustrate("PC O-18:1(1Z)/20:4")
+    assert ill.smiles == ls.illustrate("PC P-18:0/20:4").smiles
+    assert ill.mol.HasSubstructMatch(Chem.MolFromSmarts("[CH2]O[CH]=[CH][CH2]"))
+    assert len(ill.db_atoms) == 8 and not ill.assumptions                   # the 20:4 has no positions: its four C=C are shaded
+    assert ls.illustrate("PE P-18:1(9Z)/20:4").smiles == ls.illustrate("PE P-18:1(1Z,9Z)/20:4").smiles == ls.illustrate("PE O-18:2(1Z,9Z)/20:4").smiles
+
+
+@pytest.mark.parametrize("name, note", [
+    ("FA 18:2(9Z,12)", ls.GEOMETRY_Z),
+    ("FA 18:2(9,12)", ls.GEOMETRY_Z),
+    ("FA 18:1(9);12OH", ls.GEOMETRY_Z),
+    ("SPB 18:1(4);O2", ls.GEOMETRY_ANY),          # the sphingoid base C4=C5 without geometry is drawn E, as in nature
+])
+def test_a_position_without_geometry_is_drawn_and_said(name, note):
+    ill = ls.illustrate(name)
+    assert ill.assumptions[0] == note and ill.db_atoms == []
+    assert run(name)["assumptions"]["items"][0] == note
+    assert cip(ls.illustrate("FA 18:2(9,12)").mol)[1] == ["Z", "Z"] and cip(ls.illustrate("SPB 18:1(4);O2").mol)[1] == ["E"]
+    assert ls.illustrate("FA 18:2(9Z,12)").smiles == ls.illustrate("FA 18:2(9Z,12Z)").smiles and not ls.illustrate("FA 18:2(9Z,12Z)").assumptions
+
+
+def acid_cc(name):
+    """[(Δ, Z/E)] of a fatty acid drawing, counted from the carboxyl carbon."""
+    mol = ls.illustrate(name).mol
+    return chain_cc(mol, mol.GetSubstructMatch(Chem.MolFromSmarts("[CX3](=O)[OH]"))[0], -1)
+
+
+def test_conjugated_cc_keep_their_geometry():
+    """Two C=C that share a single bond (9Z,11E): each keeps the geometry the name gives."""
+    assert acid_cc("FA 18:2(9Z,11E)") == [(9, "Z"), (11, "E")]
+    assert acid_cc("FA 18:2(10E,12Z)") == [(10, "E"), (12, "Z")]
+    assert acid_cc("FA 18:3(9Z,11E,13E)") == [(9, "Z"), (11, "E"), (13, "E")]
+    assert acid_cc("FA 20:4(5Z,8Z,10E,14Z)") == [(5, "Z"), (8, "Z"), (10, "E"), (14, "Z")]
+    assert acid_cc("FA 18:2(9Z,12Z)") == [(9, "Z"), (12, "Z")]
+
+
+def test_two_chains_with_the_same_composition_keep_their_own_positions():
+    ill = ls.illustrate("TG 18:1(9Z)/18:1(11Z)/16:0")
+    assert acyl_cc_by_sn(ill) == {"sn-1": [(9, "Z")], "sn-2": [(11, "Z")], "sn-3": []}
+    assert ill.assumptions == [] and ill.db_atoms == []
+    assert acyl_cc_by_sn(ls.illustrate("TG 18:1(11Z)/18:1(9Z)/16:0")) == {"sn-1": [(11, "Z")], "sn-2": [(9, "Z")], "sn-3": []}
+    assert acyl_cc_by_sn(ls.illustrate("TG 18:1(11Z)/16:0/18:1(9Z)")) == {"sn-1": [(11, "Z")], "sn-2": [], "sn-3": [(9, "Z")]}
+    loose = ls.illustrate("TG 18:1(11Z)_18:1(9Z)_16:0")                            # no sn order: which one is where is said
+    assert sn_notes(loose.assumptions) == ["sn positions assumed: sn-1 16:0, sn-2 18:1(11Z), sn-3 18:1(9Z)"]
+    assert acyl_cc_by_sn(loose) == {"sn-1": [], "sn-2": [(11, "Z")], "sn-3": [(9, "Z")]} and loose.sn_assumed
+    assert sn_notes(ls.illustrate("PC 18:1(9Z)_18:1(11Z)").assumptions) == ["sn positions assumed: sn-1 18:1(9Z), sn-2 18:1(11Z)"]
+    assert not sn_notes(ls.illustrate("PC 18:1(9Z)_18:1(9Z)").assumptions)       # the same chain twice: one molecule either way
+    nape = ls.illustrate("NAPE 16:0/18:1(9Z)/18:1(11Z)")                          # the N-acyl chain is the last one written
+    assert chain_cc(nape.mol, *nape.mol.GetSubstructMatch(Chem.MolFromSmarts("[CX3](=O)[NH]"))[:2]) == [(11, "Z")]
+
+
+@pytest.mark.parametrize("name, plain, unused", [
+    ("FA 18:1(20Z)", "FA 18:1", "18:1(20Z)"),                   # past the end of the chain
+    ("PC 18:1(20Z)/16:0", "PC 18:1/16:0", "18:1(20Z)"),
+    ("FA 18:2(9Z,10Z)", "FA 18:2", "18:2(9Z,10Z)"),             # cumulated
+    ("FA 18:2(9Z)", "FA 18:2", "18:2(9Z)"),                     # one position for two C=C
+    ("FA 18:1(9Z);oxo", "FA 18:1;oxo", "18:1(9Z);oxo"),         # LIPID+ counts the oxo in the DB: 18:1;oxo has no C=C left
+    ("FA 18:1(9Z);1OH", "FA 18:1;OH", "18:1(9Z);1OH"),          # C1 is the carboxyl carbon
+    ("FA 18:1(9Z);9OH", "FA 18:1;OH", "18:1(9Z);9OH"),          # an OH on a C=C carbon
+    ("PC 34:1(9Z)", "PC 34:1", "34:1(9Z)"),                     # a sum: the chains are a default split
+])
+def test_positions_that_cannot_be_used_fall_back_to_the_defaults_and_say_so(name, plain, unused):
+    ill, base = ls.illustrate(name), ls.illustrate(plain)
+    assert ill.smiles == base.smiles and len(ill.db_atoms) == len(base.db_atoms) and len(ill.fg_atoms) == len(base.fg_atoms)
+    assert ill.assumptions[0] == "Positions in the name not used for " + unused
+    assert ill.assumptions[1:] == base.assumptions
+    assert run(name)["assumptions"]["items"][0] == "Positions in the name not used for " + unused
+
+
+def test_only_the_chain_whose_positions_cannot_be_used_falls_back():
+    ill = ls.illustrate("PC 18:1(20Z)/20:4(5Z,8Z,11Z,14Z)")
+    assert ill.assumptions == ["Positions in the name not used for 18:1(20Z)"]
+    assert acyl_cc_by_sn(ill) == {"sn-1": [(9, "Z")], "sn-2": [(5, "Z"), (8, "Z"), (11, "Z"), (14, "Z")]}
+    assert len(ill.db_atoms) == 2                                                  # only the Δ9 of the 18:1 is a default
+
+
+def test_group_positions_written_in_the_name_are_drawn():
+    for name in ("FA 18:1;12OH", "FA 18:2;(2OH)"):
+        ill = ls.illustrate(name)
+        assert ill.fg_atoms == [] and ill.db_atoms and "Group positions assumed" not in ill.assumptions, name
+    assert ls.illustrate("FA 18:1;12OH").smiles == canon(RICINOLEIC)              # the default Δ9 Z and the given 12-OH
+    moved = ls.illustrate("FA 18:1;9OH")                                          # the default C=C moves off the given OH carbon
+    assert moved.mol.HasSubstructMatch(Chem.MolFromSmarts("[CH1;!$(C=*)]([OH])")) and not moved.assumptions
+    cer = ls.illustrate("Cer d18:1/16:0;(2OH)")
+    assert cer.fg_atoms == [] and cer.smiles == ls.illustrate("Cer d18:1/16:0;OH").smiles and ls.illustrate("Cer d18:1/16:0;OH").fg_atoms
+    assert ls.illustrate("Cer 18:1(4E);(1OH,3OH)/16:0").smiles == ls.illustrate("Cer d18:1/16:0").smiles        # 1- and 3-OH are the template's
+    omega = ls.illustrate("FA 18:1(9Z);18OH")
+    assert omega.mol.HasSubstructMatch(Chem.MolFromSmarts("[CH2]([OH])[CH2]")) and not omega.assumptions
+    diol = ls.illustrate("FA 18:1(10E);(9OH,13OH)")
+    assert diol.smiles == canon("CCCCCC(O)C/C=C/C(O)CCCCCCCC(=O)O") and not diol.assumptions
+
+
+def test_fahfa_ester_position_from_the_name():
+    for name, pos in (("FAHFA 16:0/18:0;9OH", 9), ("FAHFA 16:0/18:0;12OH", 12)):
+        ill = ls.illustrate(name)
+        assert not any(a.startswith("Ester position assumed") for a in ill.assumptions) and ill.fg_atoms == [], name
+        m = ill.mol.GetSubstructMatch(Chem.MolFromSmarts("[CX4;H1](OC(=O)[#6])"))
+        acid = ill.mol.GetSubstructMatch(Chem.MolFromSmarts("[CX3](=O)[OH]"))[0]
+        assert len(Chem.GetShortestPath(ill.mol, acid, m[0])) == pos, name           # C1 (the acid carbon) ... C9 / C12
+    assert "Ester position assumed at C9" in ls.illustrate("FAHFA 16:0/18:0;OH").assumptions
+
+
+@pytest.mark.parametrize("name, pos", [
+    ("FAHFA 16:0/18:0;OH", 9),
+    ("FAHFA 16:0/18:1(11Z);OH", 9),
+    ("FAHFA 16:0/18:1(9Z);OH", 11),              # C9 is on the C=C: the ester moves to the next free carbon
+    ("FAHFA 16:0/18:2(9Z,12Z);OH", 11),
+    ("FAHFA 16:0/18:1;OH", 11),                  # the default Δ9 takes C9 too (no positions in the name)
+    ("FAHFA 16:0/18:0;9OH;OH", 9),               # one OH position written, one OH not: the name does not say which OH carries the ester
+    ("FAHFA 16:0/18:0;12OH;OH", 12),
+    ("FAHFA 16:0/18:0;12OH;O", 12),              # the untyped O is drawn as an OH on the same chain
+    ("FAHFA 16:0/18:0;(9OH,12OH)", 9),
+])
+def test_the_assumed_ester_position_is_the_carbon_drawn(name, pos):
+    ill = ls.illustrate(name)
+    ester = ill.mol.GetSubstructMatch(Chem.MolFromSmarts("[CX4;H1](OC(=O)[#6])"))[0]
+    acid = ill.mol.GetSubstructMatch(Chem.MolFromSmarts("[CX3](=O)[OH]"))[0]
+    assert len(Chem.GetShortestPath(ill.mol, acid, ester)) == pos
+    assert [a for a in ill.assumptions if a.startswith("Ester position assumed at C")] == ["Ester position assumed at C%d" % pos]
+
+
+def test_the_ester_note_and_the_ester_position_reason_agree():
+    """'Ester position assumed' in the drawing <-> 'which OH carries the ester' in From the name, when the name gives OH positions."""
+    for name in ("FAHFA 16:0/18:0;9OH;OH", "FAHFA 16:0/18:1(11Z);9OH;OH", "FAHFA 16:0/18:0;(9OH,12OH)", "FAHFA 16:0/18:0;9OH", "FAHFA 16:0/18:0;12OH"):
+        noted = any(a.startswith("Ester position assumed") for a in ls.illustrate(name).assumptions)
+        reason = run(name)["cxsmiles"]["reasons"].get("From the name")
+        assert noted == (reason == texts.CX_REASON_TEXT["ester_position"]), name
+
+
+@pytest.mark.parametrize("name, note", [
+    ("FA 11:1(10)", False),                      # undecylenic acid: a terminal C=C (=CH2) has no geometry
+    ("FA 18:1(17)", False),
+    ("FA 3:1(2)", False),                        # acrylic acid
+    ("PC 11:1(10)/16:0", False),
+    ("FA 18:2(9,17)", True),                     # the Δ9 has no geometry in the name and is drawn Z
+])
+def test_a_terminal_cc_has_no_geometry_to_assume(name, note):
+    ill = ls.illustrate(name)
+    assert (ls.GEOMETRY_Z in ill.assumptions) is note and ill.db_atoms == []
+    assert ill.mol.HasSubstructMatch(Chem.MolFromSmarts("[CH2]=[CH1]"))
+    assert not [a for a in ill.assumptions if a.startswith(ls.POSITION_NOTES) and a != ls.GEOMETRY_Z]
+    assert ls.illustrate("FA 11:1(10)").smiles == canon("C=CCCCCCCCCC(=O)O")
+
+
+@pytest.mark.parametrize("name, marked", [
+    ("PE-O 18:1(11Z)/18:1(9Z)", "PE O-18:1(11Z)/18:1(9Z)"),
+    ("PC-O 18:1(11Z)/18:1(9Z)", "PC O-18:1(11Z)/18:1(9Z)"),
+    ("PE-P 18:1(11Z)/18:1(9Z)", "PE P-18:1(11Z)/18:1(9Z)"),
+    ("DG-O 18:1(11Z)/18:1(9Z)", "DG O-18:1(11Z)/18:1(9Z)"),
+])
+def test_an_ether_given_only_in_the_class_name_is_the_first_chain_written_with_slashes(name, marked):
+    """Both chains are 18:1, the ether only in the class name: '/' puts the first chain at sn-1, where the ether chain is drawn."""
+    ill, ref = ls.illustrate(name), ls.illustrate(marked)
+    assert ill.smiles == ref.smiles and ill.assumptions == ref.assumptions == [] and ill.db_atoms == []
+    cc = acyl_cc_by_sn(ill)
+    assert cc["sn-1"][-1] == (11, "Z") and cc["sn-2"] == [(9, "Z")] and not ill.sn_assumed
+    assert acyl_cc_by_sn(ref) == cc                                                 # the chain-marked spelling is unchanged
+
+
+def test_an_ether_given_only_in_the_class_name_with_underscores_does_not_use_the_positions():
+    """'_' does not say which 18:1 is the ether chain: neither chain's positions are drawn as given."""
+    for name, plain in (("PE-O 18:1(11Z)_18:1(9Z)", "PE-O 18:1_18:1"), ("PC-O 18:1(11Z)_18:1(9Z)", "PC-O 18:1_18:1"),
+                        ("PE-P 18:1(11Z)_18:1(9Z)", "PE-P 18:1_18:1"), ("PE-O 18:1(11Z)_18:1", "PE-O 18:1_18:1")):
+        ill, base = ls.illustrate(name), ls.illustrate(plain)
+        assert ill.smiles == base.smiles and len(ill.db_atoms) == len(base.db_atoms), name
+        assert ill.assumptions[0].startswith("Positions in the name not used for 18:1(11Z)") and ill.assumptions[1:] == base.assumptions, name
+        assert not ill.sn_assumed, name
+    same = ls.illustrate("PE-O 18:1(11Z)_18:1(11Z)")                                # the same chain twice: one molecule either way
+    assert acyl_cc_by_sn(same) == {"sn-1": [(11, "Z")], "sn-2": [(11, "Z")]} and same.assumptions == []
+    tg = ls.illustrate("TG-O 18:1(11Z)/18:1(9Z)/18:1(13Z)")
+    assert acyl_cc_by_sn(tg) == {"sn-1": [(11, "Z")], "sn-2": [(9, "Z")], "sn-3": [(13, "Z")]} and tg.assumptions == []
+    assert acyl_cc_by_sn(ls.illustrate("PE-O 18:1/18:1(11Z)")) == {"sn-1": [(9, "Z")], "sn-2": [(11, "Z")]}
+
+
+def test_alias_segments_that_give_different_positions_are_not_used():
+    name = "PC 18:1(9Z)/16:0 | PC 18:1(11Z)/16:0"
+    ill, base = ls.illustrate(name), ls.illustrate("PC 18:1/16:0")
+    assert ill.smiles == base.smiles and len(ill.db_atoms) == len(base.db_atoms) == 2
+    assert ill.assumptions == ["Positions in the name not used for 18:1(9Z)"]
+    out = run(name)
+    assert out["assumptions"]["items"][0] == "Positions in the name not used for 18:1(9Z)"
+    assert out["cxsmiles"]["reasons"]["From the name"] == texts.CX_REASON_TEXT["positions"]
+    assert ls.illustrate("PC 18:1(11Z)/16:0 | PC 18:1(9Z)/16:0").smiles == ill.smiles                  # the order of the aliases does not matter
+    swapped = ls.illustrate("PC 18:1(9Z)/18:1(11Z) | PC 18:1(11Z)/18:1(9Z)")          # each sn position given two ways: not used
+    assert swapped.assumptions == ["Positions in the name not used for 18:1(9Z), 18:1(11Z)"] and swapped.smiles == ls.illustrate("PC 18:1/18:1").smiles
+    for agree, plain in (("PC 18:1(9Z)/16:0 | PC 18:1(9Z)/16:0", "PC 18:1(9Z)/16:0"), ("PC 18:1(9Z)/16:0 | PC 18:1/16:0", "PC 18:1(9Z)/16:0"),
+                         ("PC 18:1(9Z)/16:0 | PC 34:1", "PC 18:1(9Z)/16:0"), ("PC 18:1(9Z)_18:1(11Z) | PC 18:1(11Z)_18:1(9Z)", "PC 18:1(9Z)_18:1(11Z)")):
+        a, b = ls.illustrate(agree), ls.illustrate(plain)
+        assert (a.smiles, a.assumptions, a.db_atoms) == (b.smiles, b.assumptions, b.db_atoms), agree
+
+
+def test_alias_conflicts_are_marked_on_the_parsed_chains():
+    from mzdesk.lipid import positions
+
+    got = positions.parse("PC 18:1(9Z)/16:0 | PC 18:1(11Z)/16:0")
+    assert [(c.text, c.db, c.conflict, c.has_positions) for c in got] == [("18:1(9Z)", (), True, True), ("16:0", (), False, False)]
+    assert ls.positions_in_name("PC 18:1(9Z)/16:0 | PC 18:1(11Z)/16:0")
+    assert [c.conflict for c in positions.parse("PC 18:1(9Z)/18:1 | PC 18:1/18:1(11Z)")] == [False, False]      # sn-1 9Z, sn-2 11Z: they agree
+    assert [c.conflict for c in positions.parse("PC 18:1(9Z)/18:1 | PC 18:1(11Z)/18:1")] == [True, False]       # both give sn-1, differently
+    assert [c.conflict for c in positions.parse("PC 18:1(9Z)_18:1(11Z) | PC 18:1(9Z)_18:1(13Z)")] == [True, True]
+
+
+@pytest.mark.parametrize("name, plain", [
+    ("PC 18:2(9Z,12Z)/16:0 | PC 18:2(12Z,9Z)/16:0", "PC 18:2(9Z,12Z)/16:0"),            # the same positions in another order
+    ("PC 18:0;(9OH,12OH)/16:0 | PC 18:0;(12OH,9OH)/16:0", "PC 18:0;(9OH,12OH)/16:0"),
+    ("PC 18:1(9Z)/16:0 | PC 18:1(9)/16:0", "PC 18:1(9Z)/16:0"),                       # one segment gives no geometry: no contradiction
+    ("PC 18:1(9)/16:0 | PC 18:1(9Z)/16:0", "PC 18:1(9Z)/16:0"),                       # ... and the Z the other segment gives is drawn as given
+    ("PC 18:1(9Z);12OH/16:0 | PC 18:1;12OH/16:0", "PC 18:1(9Z);12OH/16:0"),           # one segment gives no C=C position
+    ("PC P-18:1(9Z)/16:0 | PC P-18:1(1Z,9Z)/16:0", "PC P-18:1(9Z)/16:0"),             # the vinyl C1=C2 written in one segment only
+    ("PE-O 18:2(9Z,12Z)_18:2(12Z,9Z)", "PE-O 18:2(9Z,12Z)_18:2(9Z,12Z)"),              # the same chain twice, in two orders
+    ("PE 18:2(9Z,12Z)_18:2(12Z,9Z)", "PE 18:2(9Z,12Z)_18:2(9Z,12Z)"),
+])
+def test_positions_written_in_another_order_or_without_geometry_do_not_conflict(name, plain):
+    a, b = ls.illustrate(name), ls.illustrate(plain)
+    assert (a.smiles, a.assumptions, a.db_atoms, a.fg_atoms, a.sn_assumed) == (b.smiles, b.assumptions, b.db_atoms, b.fg_atoms, b.sn_assumed)
+    assert not [x for x in a.assumptions if x.startswith(ls.POSITION_NOTES)]
+    got, want = run(name)["cxsmiles"], run(plain)["cxsmiles"]
+    assert (got["formats"].get("From the name"), got["reasons"]) == (want["formats"].get("From the name"), want["reasons"])
+
+
+def test_only_real_contradictions_between_aliases_conflict():
+    from mzdesk.lipid import positions
+
+    for name in ("PC 18:1(9Z)/16:0 | PC 18:1(11Z)/16:0", "PC 18:1(9Z)/16:0 | PC 18:1(9E)/16:0", "PC 18:0;9OH/16:0 | PC 18:0;12OH/16:0",
+                 "PC 18:1(9)/16:0 | PC 18:1(9Z)/16:0 | PC 18:1(9E)/16:0"):              # Z in one alias, E in another
+        assert [c.conflict for c in positions.parse(name)] == [True, False], name
+        assert ls.illustrate(name).assumptions[0].startswith(ls.POSITIONS_NOT_USED_FOR), name
+    assert positions.parse("PC 18:1(9)_16:0 | PC 18:1(9Z)_16:0")[0].db == ((9, "Z"),)
+    assert [c.db for c in positions.parse("PC 18:1(9)_18:1(11) | PC 18:1(11Z)_18:1(9E)")] == [((9, "E"),), ((11, "Z"),)]
+    # each alias chain fits either chain; with '_' which chain gets 9Z and which 9E gives the same pair: the geometry is added (one Z, one E)
+    assert [(c.db, c.conflict) for c in positions.parse("PC 18:1(9)_18:1(9) | PC 18:1(9Z)_18:1(9E)")] == [(((9, "Z"),), False), (((9, "E"),), False)]
+    # with '/' the two ways are two molecules (9Z at sn-1 or at sn-2): nothing is added, nothing conflicts
+    assert [(c.db, c.conflict) for c in positions.parse("PC 18:1(9)/18:1(9) | PC 18:1(9Z)_18:1(9E)")] == [(((9, None),), False)] * 2
+    plain = ls.illustrate("PC 18:1(9)_16:0 | PC 18:1(9Z)_16:0")
+    assert plain.smiles == ls.illustrate("PC 18:1(9Z)_16:0").smiles and ls.GEOMETRY_Z not in plain.assumptions
+    assert plain.assumptions == ls.illustrate("PC 18:1(9Z)_16:0").assumptions == ["sn positions assumed: sn-1 16:0, sn-2 18:1(9Z)"]    # the filled geometry is in the note
+
+
+def test_an_alias_geometry_fill_is_drawn_and_named_in_the_sn_note():
+    """PC 18:1(9)_18:1(9) | PC 18:1(9Z)_18:1(9E): one chain is 9Z and the other 9E whichever is which; the drawing has both and the note says so."""
+    ill = ls.illustrate("PC 18:1(9)_18:1(9) | PC 18:1(9Z)_18:1(9E)")
+    assert sorted(z for chain in acyl_cc_by_sn(ill).values() for _, z in chain) == ["E", "Z"]
+    assert ill.assumptions == ["sn positions assumed: sn-1 18:1(9Z), sn-2 18:1(9E)"] and ill.db_atoms == []
+    other = ls.illustrate("PC 18:1(9Z)_18:1(9) | PC 18:1(9E)_18:1(9)")              # the second chain is drawn 9E: the note writes 18:1(9E)
+    assert other.smiles == ill.smiles and other.assumptions == ill.assumptions
+    kept = ls.illustrate("PC 18:1(9)/18:1(9) | PC 18:1(9Z)_18:1(9E)")               # '/': which sn position is 9Z is not given
+    assert kept.assumptions == [ls.GEOMETRY_Z] and sorted(z for chain in acyl_cc_by_sn(kept).values() for _, z in chain) == ["Z", "Z"]
+
+
+def test_the_page_no_longer_says_positions_are_not_used_when_they_are():
+    for name in ("PC 18:1(11Z)/16:0", "FA 18:1(9Z);12OH", "PE P-18:0/20:4(5Z,8Z,11Z,14Z)", "Cer d18:1(4E)/16:0", "TG 18:1(9Z)/18:1(11Z)/16:0"):
+        assert not [a for a in run(name)["assumptions"]["items"] if a.startswith(("Positions given", "Positions in the name"))], name
+    assert "Positions" not in " ".join(run("FA 18:1")["assumptions"]["items"])
+
+
+def flat_smiles(smiles):
+    """Canonical SMILES without atom stereo (C=C geometry kept)."""
+    m = Chem.MolFromSmiles(smiles)
+    for a in m.GetAtoms():
+        a.SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+    return Chem.MolToSmiles(m)
+
+
+def test_lipidmaps_full_names_with_positions_draw_the_reference_structure():
+    """The LIPID MAPS name itself (MGDG(16:0/18:1(9Z)), CerPE(d14:1(4E)/18:0) ...): every position is given, so nothing is shaded and the drawing is
+    the reference structure. PI: the inositol is drawn without stereochemistry, so atom stereo is not compared (the C=C geometry still is)."""
+    checked = []
+    for short, ref in LM_REFERENCE.items():
+        name = ref["lm_name"]
+        if normalize(name)["status"] != "ok" or not ls.positions_in_name(name):
+            continue
+        ill = ls.illustrate(name)
+        assert ill.db_atoms == [] and not [a for a in ill.assumptions if a.startswith(("Positions", "C=C geometry"))], name
+        if short.startswith("PI "):
+            assert flat_smiles(ill.smiles) == flat_smiles(ref["smiles"]), name
+        else:
+            assert ill.smiles == canon(ref["smiles"]), name
+        assert ill.smiles == ls.illustrate(short).smiles, name                     # the short name draws the same molecule (with shading)
+        checked.append(name)
+    assert len(checked) >= 4, checked
 
 
 def test_unsupported_names_are_named_by_kind():

@@ -762,6 +762,7 @@ def run_query(q, progress=None):
 
 
 SN_ASSUMED = "sn positions assumed"
+NOT_USED_FOR = "Positions in the name not used for "        # + 名字原文里的链（structure.POSITIONS_NOT_USED_FOR）：这几条链按默认位置画
 # 名字没写、画图时选了一种的头基 / 链角色（图上没有色标，只在这句里说）
 HEAD_CHOICES = ("Hexose drawn as", "Dihexose drawn as", "Hexuronic acid drawn as", "Phosphate position", "N-acyl chain", "BMP drawn as",
                 "Fatty acid and fatty alcohol", "Missing acyl position")
@@ -780,6 +781,10 @@ def assumed_label(assumptions):
             parts.append("C=C positions")
         elif a == "Group positions assumed":
             parts.append("group positions")
+        elif a.startswith(NOT_USED_FOR):
+            parts.append("positions for " + a[len(NOT_USED_FOR):])
+        elif a.startswith("C=C geometry assumed"):            # 名字给了位置、没给构型：图上不高亮
+            heads.append("C=C geometry")
         elif a.startswith(HEAD_CHOICES):
             heads.append(a[0].lower() + a[1:])
     if not parts and not heads:

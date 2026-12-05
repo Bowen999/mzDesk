@@ -128,7 +128,8 @@ export type GroupSite = { atoms: string; svg: string };
 export type FoundGroup = { family: string; name: string; count: number; smarts: string; atoms: string; svg: string; all_svg?: string; sites: GroupSite[]; more?: number };
 /** Structure & formats: one card per compound (2D SVG + 3D molblock) and the formats of each compound. */
 export type CompareCompound = { label: string; formula?: string; svg?: string; mol3d?: string };
-export type FormatSet = { label: string; formats: Record<string, string> };
+/** order: the tab order; reasons: tabs that have no text, each with the sentence why (Lipid Short Name, Structure as CXSMILES). */
+export type FormatSet = { label: string; formats: Record<string, string>; order?: string[]; reasons?: Record<string, string> };
 export type FigureLegendItem = { key: string; color: string; label: string };
 export type BlockData = {
   rows?: Row[]; values?: Record<string, CardValue>; text?: string; formats?: Record<string, string>; items?: string[];
@@ -143,6 +144,7 @@ export type BlockData = {
   compounds?: CompareCompound[];                               // compare: one card per compound
   found?: FoundGroup[];                                        // groupmap: functional groups found (svg above = the input structure)
   sets?: FormatSet[];                                          // formats: one tab per compound (single compound = the old shape)
+  order?: string[]; reasons?: Record<string, string>;          // formats (single set): tab order; tabs without text and the sentence why
 };
 /** verdict: the one-line answer shown above the results (may use <b>); none for pages whose output is the answer. */
 export type RunResult = { status: "ok" | "placeholder"; outputs: Record<string, BlockData>; warnings: string[]; verdict?: string | null };

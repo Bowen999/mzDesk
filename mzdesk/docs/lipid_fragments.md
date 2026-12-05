@@ -17,7 +17,7 @@ Give a lipid, as a short name or a structure, and its MS2 spectrum. Get the LIPI
 
 ### Illustrative structure
 
-- One structure that fits the name. The shaded parts are assumed: the C=C positions, group positions or chain split the name does not give.
+- One structure that fits the name. The shaded parts are assumed: the C=C positions, group positions or chain split the name does not give. C=C and OH positions written in the name are drawn.
 - A name at the sum level (PC 34:1) is split into chains by the default rule. The spectrum does not choose the split.
 - A recognized class without a 2D structure template (for example sulfatides such as `SHexCer`) has no illustrative structure or MetFrag substructures, but rule-based diagnostic and tail-chain annotation still runs. Enter the structure as SMILES or draw it to run MetFrag as well.
 

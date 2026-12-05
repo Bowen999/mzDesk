@@ -36,7 +36,7 @@ Yes, except for FRIGID: De Novo Structure and the FRIGID step of MS/MS Annotatio
 
 ### Can I convert lipid shorthand names to standard names and structures?
 
-Yes. Enter a shorthand name such as `PC 16:0/18:1` or `PC 34:1` in [Lipid Short Name](/docs/lipid_short_name) to get LIPID+ and LIPID MAPS names plus an illustrative 2D structure. Shaded parts mark details the name does not give, such as double-bond positions or sn order.
+Yes. Enter a shorthand name such as `PC 16:0/18:1` or `PC 34:1` in [Lipid Short Name](/docs/lipid_short_name) to get LIPID+ and LIPID MAPS names plus an illustrative 2D structure and its CXSMILES. Shaded parts mark details the name does not give, such as double-bond positions or sn order.
 
 ## Results
 

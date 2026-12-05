@@ -277,7 +277,8 @@ function isEmpty(b: Block, d: BlockData): boolean {
     case "portal": return !(d.tiles?.length);
     case "reaction": return !(d.options?.length);
     case "notes": return !(d.items?.length) && !helpLines(d.help).length;
-    case "formats": return !Object.keys(d.formats ?? {}).length && !d.sets?.some(s => Object.keys(s.formats ?? {}).length);
+    // a tab with only a reason (Structure as CXSMILES) still counts
+    case "formats": return ![d, ...(d.sets ?? [])].some(s => Object.keys(s.formats ?? {}).length || Object.keys(s.reasons ?? {}).length);
     case "compare": return !(d.compounds?.length);
     case "groupmap": return !(d.found?.length);
     case "downloads": return !d.files?.length;

@@ -422,6 +422,11 @@ MODULES = [
                      "— = cannot be written from this input; the ? says why."]),
          figure("Illustrative structure", id="structure",
                 help=["One structure that fits the name, built from templates.", "Shaded parts are assumed: the name does not give them."]),
+         formats("Structure as CXSMILES", "CXSMILES", id="cxsmiles",
+                 help=["Illustrative: the drawn structure. Defaults fill what the name does not give.",
+                       "From the name: only what the name gives. Open C=C positions are Sg: runs, open group positions are m: bonds, "
+                       "open sn order is $sn$ labels.",
+                       "constrain(...) and swappable(...) at the end are LipidOracle extensions; other software may drop them."]),
          notes(None, id="no_structure"),
          notes("Assumptions", id="assumptions"),
          notes("Flags", id="flags", collapsed=True)],

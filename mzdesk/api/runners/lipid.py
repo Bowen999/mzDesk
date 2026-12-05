@@ -87,9 +87,8 @@ def illustrate(result, raw, *, legend=False):
     except Exception:                       # noqa: BLE001 - the names are still the answer; a drawing bug must not hide them
         log.exception("illustrative structure failed for %r", raw)
         return None, None, [], "No illustrative structure for this name."
+    # C=C and group positions written in the name are drawn; ill.assumptions says which ones could not be used
     assumptions = list(ill.assumptions)
-    if ls.positions_in_name(raw):
-        assumptions.insert(0, "Positions given in the name are not used")
     return ill, draw.illustration_svg(ill, legend=legend), assumptions, None
 
 
@@ -159,6 +158,27 @@ def name_cards(r, raw=None):
     }
 
 
+def cxsmiles_output(r, raw, ill, no_structure):
+    """The "Structure as CXSMILES" block: {"order": [tab, ...], "formats": {tab: text}, "reasons": {tab: sentence}}, None when no tab has a string.
+    Illustrative = the drawn structure as a plain SMILES (defaults fill what the name does not give); its reason is the no-structure sentence.
+    From the name = only what the name gives (mzdesk/lipid/cxsmiles.py); its reason is one sentence of texts.CX_REASON_TEXT."""
+    from mzdesk.lipid import cxsmiles, texts
+
+    formats, reasons = {}, {}
+    if ill is not None:
+        formats[cxsmiles.ILLUSTRATIVE] = ill.smiles
+    else:
+        reasons[cxsmiles.ILLUSTRATIVE] = no_structure or texts.CX_REASON_TEXT["no_structure"]
+    named = cxsmiles.from_name(r, raw, ill)
+    if named.text:
+        formats[cxsmiles.FROM_NAME] = named.text
+    else:
+        reasons[cxsmiles.FROM_NAME] = texts.CX_REASON_TEXT[named.reason]
+    if not formats:
+        return None
+    return {"order": [cxsmiles.ILLUSTRATIVE, cxsmiles.FROM_NAME], "formats": formats, "reasons": reasons}
+
+
 def run_lipid_short_name(inputs):
     from mzdesk.lipid import draw
 
@@ -177,6 +197,9 @@ def run_lipid_short_name(inputs):
         if legend:
             structure["legend"] = legend
         outputs["structure"] = structure
+    cx = cxsmiles_output(r, raw, ill, no_structure)
+    if cx:
+        outputs["cxsmiles"] = cx
     return {"outputs": outputs, "warnings": []}
 
 

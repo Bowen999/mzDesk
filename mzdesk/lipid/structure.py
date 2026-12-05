@@ -2,6 +2,8 @@
 
 输入是 mzdesk.lipid_name_map.normalize() 的返回字典（或直接给名字）。名字写到哪一级，结构就按这一级拼：写不到的部分按默认规则猜，
 猜出来的原子打上标记，画图时高亮（draw.py）。结构只是"一个与名字相符的示意"，不是实测结构；分子式与名字一致。
+名字里写的 C=C 位置（18:1(11Z)）和 OH 位置（;12OH）normalize 不保留，由 positions.py 从原文读回来，能用就照着画（不高亮）；
+用不了的链按默认画，假设列表里说明（POSITIONS_NOT_USED_FOR）。
 
 SMILES 里的原子序号（atom map）是位标记，读回来后清零：
   FLAG_DB    1  默认 C=C 位置（名字没写位置）
@@ -19,6 +21,7 @@ Cer-phos Cer-phos-etn Cer-Ins-phos Cer-Hex-Ins-phos SPB-phos；WE FAL。其余�
 这样链太短丢了 C=C、未分型的氧没画上或多画了之类的拼装错误不会变成一张和名字不符的图。
 带甲基支链的名字（flag branch_dropped：iso- / anteiso- / (15Me)）不画（BranchedChain）：模板只会拼直链，而且 iso / anteiso 的碳数口径下直链分子式照样核对得上。
 """
+import contextvars
 import math
 import re
 from dataclasses import dataclass, field
@@ -26,6 +29,7 @@ from dataclasses import dataclass, field
 from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
+from mzdesk.lipid import positions
 from mzdesk.lipid_name_map import normalize
 
 FLAG_DB, FLAG_FG, FLAG_SPLIT, FLAG_SN = 1, 2, 4, 8
@@ -99,27 +103,34 @@ def default_db_positions(C, DB, kind):
 
 
 # ------------------------------------------------------------------ 一条链的 SMILES 片段
-def build_fragment(kind, C, dbs, subs, split):
+def build_fragment(kind, C, dbs, subs, split, given_db=(), given_sub=()):
     """从连接碳写到甲基端的片段。kind: acyl（C1 是 C(=O)）、alkyl（C1 接 O）、vinyl（C1=C2 接 O）、base（鞘氨醇，从 C4 起）。
-    dbs {位置: Z/E}；subs {位置: OH / oxo / OOH / Ep / COOH / ('OX', 酰基片段)}；split：整条链标成"默认拆分"。"""
+    dbs {位置: Z/E}；subs {位置: OH / oxo / OOH / Ep / COOH / ('OX', 酰基片段)}；split：整条链标成"默认拆分"。
+    given_db / given_sub：名字里写了的 C=C / 官能团位置，不标成默认（不高亮）。"""
     fsplit = FLAG_SPLIT if split else 0
     start = {"acyl": 2, "alkyl": 1, "vinyl": 1, "base": 4}[kind]
     if any(p < start or p + 1 > C for p in dbs):
         raise Unsupported("C=C does not fit in a chain of %d carbons" % C)
     ep = {p for p, s in subs.items() if s == "Ep"}
     ep2 = {p + 1 for p in ep}
-    # bonds[j] = 原子 j 和 j+1 之间的键符号；立体标记只在双键两端都有外侧邻居时写
+    # bonds[j] = 原子 j 和 j+1 之间的键符号；立体标记只在双键两端都有外侧邻居时写。
+    # 名字给了位置的链：共轭的两个双键（9Z,11E）共用中间的单键，后一个双键沿用这个键已有的方向符号，再按自己的 Z / E 定另一侧。
+    # 名字没给位置的链保持原来的写法（只给不和别的双键挨着的写构型），这些名字画出来和以前一样
+    conj = bool(given_db or given_sub)
     bonds = {p: "=" for p in dbs}
     for p, z in sorted(dbs.items()):
         has_before = p - 1 >= start - 1
         has_after = p + 2 <= C
-        if kind == "acyl" and p == 1:
+        if kind == "acyl" and p == 1 or not (has_before and has_after):
             continue
-        if has_before and has_after and (p - 1) not in bonds and (p + 1) not in bonds:
+        if conj and bonds.get(p - 1) != "=" and bonds.get(p + 1) != "=":
+            left = bonds.setdefault(p - 1, "/")
+            bonds[p + 1] = left if z == "E" else ("\\" if left == "/" else "/")
+        elif not conj and (p - 1) not in bonds and (p + 1) not in bonds:
             bonds[p - 1] = "/"
             bonds[p + 1] = "\\" if z == "Z" else "/"
-    # 醚键旁的乙烯基双键（P- 链的 C1=C2）是名字规定的，不算猜的
-    guessed = {p for p in dbs if not (kind == "vinyl" and p == 1)}
+    # 醚键旁的乙烯基双键（P- 链的 C1=C2）是名字规定的，不算猜的；名字写了位置的也不算
+    guessed = {p for p in dbs if not (kind == "vinyl" and p == 1) and p not in given_db}
     out = []
     if kind == "acyl":
         out.append("[C:%d](=O)" % fsplit if fsplit else "C(=O)")
@@ -134,14 +145,18 @@ def build_fragment(kind, C, dbs, subs, split):
         phyto_oh = s == "OH" and kind == "base" and i == 4     # 植物鞘氨醇的 4-OH 是碱基本身规定的，不是猜的
         if phyto_oh:
             branch, sub_bo = "(O)", 1
+        elif s == "OH" and i in given_sub:                   # 名字写了位置的 OH：不标
+            branch, sub_bo = "(O)", 1
         elif s == "OH":
             branch, sub_bo, flag = "([OH:2])", 1, flag | FLAG_FG
         elif s == "oxo":
             branch, sub_bo, flag = "(=[O:2])", 2, flag | FLAG_FG
         elif s == "OOH":
             branch, sub_bo, flag = "(O[OH:2])", 1, flag | FLAG_FG
-        elif isinstance(s, tuple) and s[0] == "OX":          # 酯化的酰基（FAHFA）
-            branch, sub_bo, flag = "(O" + s[1] + ")", 1, flag | FLAG_FG
+        elif isinstance(s, tuple) and s[0] == "OX":          # 酯化的酰基（FAHFA）；酯位写在名字里时不标
+            branch, sub_bo = "(O" + s[1] + ")", 1
+            if i not in given_sub:
+                flag |= FLAG_FG
         elif s == "COOH":
             out.append(bonds.get(i - 1, "") + "[C:%d](=O)[OH:%d]" % (flag | FLAG_FG, flag | FLAG_FG))
             continue
@@ -164,8 +179,87 @@ def build_fragment(kind, C, dbs, subs, split):
     return "".join(out)
 
 
-def chain_fragment(kind, ch, split=False, extra_OH=0, oh_pos=None, fahfa_acyl=None):
-    """一条链 ch = {C, DB, toks} -> SMILES 片段。"""
+# 名字版 CXSMILES（cxsmiles.py）借用本模块的整套拼装（类模板、sn 顺序、默认位置）：设了 CHAIN_WRITER 时，_place 不调 build_fragment，
+# 而是把这条链（默认位置已放好）交给 writer.fragment() 写。没设时（示意结构）一切照旧。
+CHAIN_WRITER = contextvars.ContextVar("lipid_chain_writer", default=None)
+
+
+class PositionUse:
+    """名字里写的一条链（positions.ChainPositions）在这次画图里用上没有。chain_fragment 填 outcome / geometry，build 据此写说明。"""
+
+    def __init__(self, cp):
+        self.cp = cp
+        self.outcome = ""        # used：按名字的位置画了；failed：位置用不了，按默认画；空：这条链没按链画（没对上、或是固醇之类）
+        self.geometry = {}       # 名字只写了位置、没写构型、画图时补的 {位置: "Z"|"E"}
+
+
+def _db_ok(ps, lo, hi):
+    """C=C 位置都在 [lo, hi] 里、不重复、不相邻（相邻是累积双键）。"""
+    ps = sorted(ps)
+    return len(set(ps)) == len(ps) and all(lo <= p <= hi for p in ps) and all(b - a >= 2 for a, b in zip(ps, ps[1:]))
+
+
+def _db_range(kind, C, n_cooh):
+    """C=C 的起止位置：酰基 C2 起（C1 是羰基），醚链 C1 起（C1 接 O），鞘氨醇碱基 C4 起；ω-COOH 的碳不能在 C=C 上。"""
+    return {"acyl": 2, "alkyl": 1, "vinyl": 1, "base": 4}[kind], C - 1 - (1 if n_cooh else 0)
+
+
+def _given_positions(kind, C, cc, n_oh, n_cooh, cp):
+    """名字给的位置能不能用在这条链上：能 -> (C=C {位置: Z/E} 或 None（名字没写 C=C 位置）, OH 位置列表, 补的构型 {位置: Z/E})；不能 -> None。
+    C=C：个数 = 这条链的 C=C 数（标签 DB 减去 oxo、环氧、COOH）；范围见 _db_range；不能相邻（累积双键）。
+    P- 链名字写的列表不含 C1=C2，这里补上（写了 1 也认）。没写构型的画 Z（鞘氨醇碱基的 C4=C5 画天然的 E）；
+    末端的 C=C（=CH2）没有构型可言（build_fragment 不写），不算补了构型。
+    OH：酰基 / 醚链 C2 起、乙烯基醚 C3 起，可以到 C（ω-OH）；鞘氨醇碱基的 1-、3-OH 是模板里的，其余从 C4 起；不能在 C=C 碳上；
+    个数不超过这条链的 OH 数（没写位置的 OH 按默认放）。oxo / OOH / 环氧 / COOH 的位置（normalize 不收这种写法）一律不用。"""
+    dbs, geometry = None, {}
+    if cp.db:
+        db = list(cp.db)
+        if kind == "vinyl":
+            vinyl = [g for p, g in db if p == 1 and g]
+            db = [(1, vinyl[0] if vinyl else "Z")] + [(p, g) for p, g in db if p != 1]
+        if len(db) != cc or not _db_ok([p for p, _ in db], *_db_range(kind, C, n_cooh)):
+            return None
+        dbs = {}
+        for p, g in db:
+            if g is None:
+                g = "E" if (kind == "base" and p == 4) else "Z"
+                if p + 2 <= C:                               # 同 build_fragment：C=C 两端都有外侧邻居才有构型
+                    geometry[p] = g
+            dbs[p] = g
+    if any(k != "OH" for _, k in cp.groups):
+        return None
+    ohs = [p for p, _ in cp.groups]
+    if kind == "base":
+        if 2 in ohs:
+            return None
+        ohs = [p for p in ohs if p not in (1, 3)]
+    on_cc = set(dbs or ()) | {p + 1 for p in dbs or ()}
+    olo = {"acyl": 2, "alkyl": 2, "vinyl": 3, "base": 4}[kind]
+    ohi = C - (1 if n_cooh else 0)
+    if len(set(ohs)) != len(ohs) or len(ohs) > n_oh or any(not olo <= p <= ohi or p in on_cc for p in ohs):
+        return None
+    return dbs, ohs, geometry
+
+
+def _avoid(dbp, blocked, lo, hi):
+    """默认 C=C 位置避开名字给的 OH 碳：撞上的那个挪到最近的空位（仍是默认位置，照样高亮）。挪不开 -> None。"""
+    out = list(dbp)
+    for k, (p, g) in enumerate(out):
+        if p not in blocked and p + 1 not in blocked:
+            continue
+        others = [q for j, (q, _) in enumerate(out) if j != k]
+        for q in sorted(range(lo, hi + 1), key=lambda q: (abs(q - p), -q)):
+            if q not in blocked and q + 1 not in blocked and _db_ok(others + [q], lo, hi):
+                out[k] = (q, g)
+                break
+        else:
+            return None
+    return out
+
+
+def chain_fragment(kind, ch, split=False, extra_OH=0, oh_pos=None, fahfa_acyl=None, report=None):
+    """一条链 ch = {C, DB, toks[, pos]} -> SMILES 片段。ch["pos"]（PositionUse）是名字里给这条链写的位置：能用就用（不高亮），
+    用不了（位置超出链长、个数对不上……）整条链按默认画，并记在 pos.outcome 里。report：见 _place。"""
     C, DB = ch["C"], ch["DB"]
     toks = dict(ch.get("toks") or {})
     for k in toks:
@@ -179,13 +273,59 @@ def chain_fragment(kind, ch, split=False, extra_OH=0, oh_pos=None, fahfa_acyl=No
     cc = DB - n_ep - n_oxo - n_cooh
     if cc < 0:
         raise Unsupported("C=C count below the number of oxo / epoxide / COOH")
-    dbp = default_db_positions(C, cc, kind)
-    if kind == "base" and ch.get("t"):
-        dbp = [(p, "Z") for p in (8, 11, 14, 17, 20)[:cc]]
-    dbs = dict(dbp)
+    if kind == "acyl" and C < 2:
+        raise Unsupported("acyl chain shorter than C2")
+    use = ch.get("pos")
+    args = (kind, C, cc, n_oh, n_oxo, n_ooh, n_ep, n_cooh, split, oh_pos, fahfa_acyl, ch.get("t"))
+    if use is None or not use.cp.has_positions:
+        return _place(*args, None, report)
+    # 别名各段写的位置对不上（positions 已清空、标了 conflict）：不用
+    given = None if use.cp.conflict else _given_positions(kind, C, cc, n_oh + (1 if fahfa_acyl is not None else 0), n_cooh, use.cp)
+    if given is not None:
+        try:
+            frag = _place(*args, given, report)
+        except Unsupported:                                  # 名字的位置放不下（比如占了默认官能团要的位置）：这条链按默认画
+            pass
+        else:
+            use.outcome, use.geometry = "used", given[2]
+            return frag
+    use.outcome = "failed"
+    return _place(*args, None, report)
+
+
+def _place(kind, C, cc, n_oh, n_oxo, n_ooh, n_ep, n_cooh, split, oh_pos, fahfa_acyl, t, given, report=None):
+    """放 C=C 和官能团，拼片段。given：_given_positions 的结果（名字给的位置），None 时全按默认。
+    report：给了 dict 时记下 FAHFA 的酯放在哪个碳上（report["ester"]）。"""
+    ohs = list(given[1]) if given is not None else []
+    if given is not None and given[0] is not None:
+        dbs = dict(given[0])
+    else:
+        dbp = default_db_positions(C, cc, kind)
+        if kind == "base" and t:
+            dbp = [(p, "Z") for p in (8, 11, 14, 17, 20)[:cc]]
+        if ohs:                                              # 名字只写了 OH 位置：默认的 C=C 不能落在这些碳上（乙烯基醚的 C1=C2 不动）
+            lo, hi = _db_range(kind, C, n_cooh)
+            fixed_db = [x for x in dbp if kind == "vinyl" and x[0] == 1]
+            moved = _avoid([x for x in dbp if x not in fixed_db], set(ohs), 3 if kind == "vinyl" else lo, hi)
+            if moved is None:
+                raise Unsupported("default C=C collides with a given group")
+            dbp = fixed_db + moved
+        dbs = dict(dbp)
+    given_db = set(dbs) if given is not None and given[0] is not None else ()
     taken = set(dbs) | {p + 1 for p in dbs}
     subs = {}
     first = 2 if kind != "base" else 4
+    if ohs and fahfa_acyl is not None:                       # FAHFA：名字写的第一个 OH 位置就是酯位
+        if report is not None:
+            report["ester"] = ohs[0]
+        subs[ohs.pop(0)] = ("OX", fahfa_acyl)
+        fahfa_acyl = None
+    for p in ohs:
+        subs[p] = "OH"
+        n_oh -= 1
+    fixed = set(subs)
+    if n_cooh and C in subs:
+        raise Unsupported("ω-carbon taken")
 
     def free(p0):
         p = p0
@@ -206,11 +346,13 @@ def chain_fragment(kind, ch, split=False, extra_OH=0, oh_pos=None, fahfa_acyl=No
             if p > C - 1:
                 raise Unsupported("no room for a group")
             subs[p] = group
-    if fahfa_acyl is not None:
+    if fahfa_acyl is not None:                               # 默认 C9；C9 被 C=C 占了就往后挪（18:1 的 Δ9 -> C11）
         p = free(9 if C > 10 else first)
         if p > C - 1:
             raise Unsupported("no room for the ester")
         subs[p] = ("OX", fahfa_acyl)
+        if report is not None:
+            report["ester"] = p
     if n_cooh:
         subs[C] = "COOH"
     if n_ep:
@@ -220,9 +362,10 @@ def chain_fragment(kind, ch, split=False, extra_OH=0, oh_pos=None, fahfa_acyl=No
         if p <= 2:
             raise Unsupported("no room for the epoxide")
         subs[p] = "Ep"
-    if kind == "acyl" and C < 2:
-        raise Unsupported("acyl chain shorter than C2")
-    return build_fragment(kind, C, dbs, subs, split)
+    writer = CHAIN_WRITER.get()
+    if writer is not None:                                   # 名字版 CXSMILES：片段由 cxsmiles.py 写；这里放好的默认位置交给它当"默认选择"
+        return writer.fragment(kind, C, dbs, subs, given, given_db, fixed)
+    return build_fragment(kind, C, dbs, subs, split, given_db=given_db, given_sub=fixed)
 
 
 # ------------------------------------------------------------------ 只知道总量时的默认拆分
@@ -309,9 +452,28 @@ def _total_o(chains):
                + 2 * c["toks"].get("COOH", 0) + c["toks"].get("O", 0) for c in chains)
 
 
+def _given_sig(c):
+    """名字给这条链写的位置（C=C、官能团，书写顺序不算）；没写为 ()。C:DB 相同、位置不同的两条链是两种链。"""
+    use = c.get("pos")
+    return use.cp.sig if use is not None and (use.cp.db or use.cp.groups) else ()
+
+
+def _by_src(hits, last=False):
+    """C:DB 相同的几条链里取一条：名字给它们写的位置不同时，取书写最靠前（last：最靠后）的那条；位置相同（或都没写）时取第一条，和以前一样。"""
+    if len({_given_sig(c) for c in hits}) == 1:
+        return hits[0]
+    src = [c["pos"].cp.index if c.get("pos") is not None else (-1 if last else 10 ** 6) for c in hits]
+    return hits[src.index(max(src) if last else min(src))]
+
+
+def _chain_key(c):
+    """一条画的链是哪种链：C、DB、官能团、醚、名字写的位置。两条链这个一样，换位置是同一个分子。"""
+    return c["C"], c["DB"], tuple(sorted(c["toks"].items())), c["ether"], _given_sig(c)
+
+
 def _distinct(chains):
     """不同的链有几种（链全相同时，sn 位置换不换都是同一个分子）。"""
-    return len({(c["C"], c["DB"], tuple(sorted(c["toks"].items())), c["ether"]) for c in chains})
+    return len({_chain_key(c) for c in chains})
 
 
 # ------------------------------------------------------------------ sn 顺序
@@ -319,17 +481,25 @@ _CHAIN_TOKEN = re.compile(r"(\d+):(\d+)")
 
 
 def name_sn_order(raw):
-    """名字里用 / 给出的链顺序 [(C, DB), ...]（0:0 占位也算）；没有用 / 连接的链（或不足两条）时为 None。"""
+    """名字里用 / 给出的链顺序 [(C, DB), ...]（0:0 占位也算）；没有用 / 连接的链（或不足两条）时为 None。
+    别名各段用 / 给的顺序互相矛盾（PC 16:0/18:1 | PC 18:1/16:0，positions.order_conflict）时也是 None：名字没定下顺序，按没给顺序画、说明。"""
     text = str(raw).split("|")[0]
     toks = list(_CHAIN_TOKEN.finditer(text))
     if len(toks) < 2 or any("/" not in text[a.end():b.start()] for a, b in zip(toks, toks[1:])):
+        return None
+    if positions.order_conflict(raw):
         return None
     return [(int(t.group(1)), int(t.group(2))) for t in toks]
 
 
 def _chain_label(c):
-    """一条链在 sn 说明里的写法：[O-|P-]C:DB[;OH…]（P- 链的 DB 按名字的写法，不含乙烯基 C=C）。"""
-    mods = "".join(";%s%s" % (v if v > 1 else "", k) for k, v in sorted(c["toks"].items()) if v)
+    """一条链在 sn 说明里的写法：[O-|P-]C:DB[;OH…]（P- 链的 DB 按名字的写法，不含乙烯基 C=C）。
+    名字给的位置画上了的链照名字原文写（18:1(11Z)），C:DB 相同的两条链才分得清哪条在哪。"""
+    use = c.get("pos")
+    if use is not None and use.outcome == "used":
+        return use.cp.text
+    # 只有个数、没有位置：一个写 ;OH，几个写 LIPID+ 的 ;(OH)2（;2OH 是 C2 上的 OH）；只写了个数的氧写 ;O2
+    mods = "".join(";" + (k if v == 1 else ("O%d" % v if k == "O" else "(%s)%d" % (k, v))) for k, v in sorted(c["toks"].items()) if v)
     return "%s%d:%d%s" % (c["ether"] + "-" if c["ether"] in ("O", "P") else "", c["C"], c["DB"] - (1 if c["ether"] == "P" else 0), mods)
 
 
@@ -338,15 +508,55 @@ def _sn_assumed_text(chs, positions):
     return "sn positions assumed: " + ", ".join("%s %s" % (p, _chain_label(c)) for p, c in zip(positions, chs))
 
 
+def _sn_key(c):
+    """sn 说明里比顺序用的 (C, DB)：名字里 P- 链的 DB 不含乙烯基 C=C；空位（None）是 (0, 0)。"""
+    return (0, 0) if c is None else (c["C"], c["DB"] - (1 if c["ether"] == "P" else 0))
+
+
+def _written_slot(c):
+    """画的这条链对上的书写链（positions.match）：读的是名字第 0 段（name_sn_order 读的那段）时它的书写顺序，否则 None。"""
+    use = c.get("pos")
+    return use.cp.index if use is not None and use.cp.segment == 0 else None
+
+
+def _by_written(chs):
+    """每条链都对上了名字第 0 段的一条书写链（各不相同）时，按书写顺序排好的链；否则 None。"""
+    slots = [_written_slot(c) for c in chs]
+    if None in slots or len(set(slots)) != len(chs):
+        return None
+    return [c for _, c in sorted(zip(slots, chs), key=lambda x: x[0])]
+
+
+def _same_written(c, cp, loose_ether):
+    """画的链 c 是不是名字写的这条链 cp（C:DB 另比）：氧个数（画上的，含未分型的氧画成的 OH）、醚、写的位置都一样。
+    loose_ether：醚只写在类名里（书写链都没有 O- / P-）时，画成醚链的那条对得上没写醚的书写链。"""
+    sig = cp.sig if (cp.db or cp.groups) else ()
+    return _total_o([c]) == cp.n_o and (c["ether"] == cp.ether or (loose_ether and not cp.ether)) and _given_sig(c) == sig
+
+
+def _follows(raw, given, drawn):
+    """画的 sn-1、sn-2、……（drawn：链，空位 None）是不是名字用 / 写的顺序。C:DB 逐格对上还不够（PC 18:0;12OH/18:0 两格都是 18:0）：
+    每一格上画的链要就是名字写在这一格的链（_same_written：氧个数、醚、写的位置）。读不出名字第 0 段的书写链时，
+    名字里 C:DB 和它相同的几条画的链要全是同一种链（_chain_key），才算对上。"""
+    drawn = list(drawn) + [None] * (len(given) - len(drawn))
+    if [_sn_key(c) for c in drawn[:len(given)]] != list(given):
+        return False
+    slots = [k for k, g in enumerate(given) if g != (0, 0)]          # 第 j 条书写链在第 slots[j] 格
+    cps = positions.parse(raw) or []
+    if len(cps) == len(slots) and all(cp.segment == 0 for cp in cps):
+        loose = not any(cp.ether for cp in cps)
+        return all(_same_written(drawn[k], cp, loose) for k, cp in zip(slots, cps))
+    return all(len({_chain_key(c) for c in drawn if c is not None and _sn_key(c) == given[k]}) == 1 for k in slots)
+
+
 def _sn_note(raw, drawn, assumed, placed=None):
-    """sn 位置的说明：名字用 / 给了顺序 -> 画的顺序和名字一致就不说，不一致说"名字里的顺序没用上"；没给顺序 -> assumed 为真时说"sn 位置是假设的"，
+    """sn 位置的说明：名字用 / 给了顺序 -> 画的顺序和名字一致（_follows）就不说，不一致说"名字里的顺序没用上"；没给顺序 -> assumed 为真时说"sn 位置是假设的"，
     并说明每个位置画了哪条链（placed 是那段文字）。
-    drawn：画出来的 sn-1、sn-2、…… 位置上的 (C, DB)，空位 (0, 0)。"""
+    drawn：画出来的 sn-1、sn-2、…… 位置上的链，空位 None。"""
     given = name_sn_order(raw) if raw else None
     if given is None:
         return (placed or "sn positions assumed") if assumed else None
-    drawn = list(drawn) + [(0, 0)] * (len(given) - len(drawn))
-    return None if given == drawn[:len(given)] else "sn order in the name is not used"
+    return None if _follows(raw, given, drawn) else "sn order in the name is not used"
 
 
 SN_POSITIONS = ("sn-1", "sn-2", "sn-3")
@@ -354,29 +564,41 @@ SN_POSITIONS = ("sn-1", "sn-2", "sn-3")
 
 def _written_order(raw, chs, n, base, lyso, given=None):
     """名字用 / 给全了链的顺序（没有 0:0 占位）时，按写的顺序放链（sn-1、sn-2、sn-3）；否则 None（用默认顺序）。
-    醚链（O- / P-）只能在 sn-1：写的顺序把它放在别处，或者按 C:DB 对不上链（对应不唯一）时，也是 None。"""
+    每条链都对上了名字第 0 段的一条书写链（positions.match 按 C、DB、醚、氧个数配对）时照书写的先后排：C:DB 相同、OH 或写的位置不同的
+    两条链（PC 18:0;12OH/18:0）也分得清。有链没对上时按 C:DB 对：C:DB 相同的几条链不是同一种链又分不清先后时 None。
+    醚链（O- / P-）只能在 sn-1：写的顺序把它放在别处时也是 None。"""
     given = given if given is not None else (name_sn_order(raw) if raw else None)
     if given is None or lyso or base == "MG" or len(given) != n or len(chs) != n or any(g == (0, 0) for g in given):
         return None
-
-    def key(c):
-        return (c["C"], c["DB"] - (1 if c["ether"] == "P" else 0))
-
-    pool, out = list(chs), []
-    for g in given:
-        hits = [c for c in pool if key(c) == g]
-        if not hits or any((c["toks"], c["ether"]) != (hits[0]["toks"], hits[0]["ether"]) for c in hits):
+    out = _by_written(chs)
+    if out is not None:
+        if [_sn_key(c) for c in out] != list(given):
             return None
-        out.append(hits[0])
-        pool.remove(hits[0])
+    else:
+        pool, out = list(chs), []
+        for g in given:
+            hits = [c for c in pool if _sn_key(c) == g]
+            if not hits:
+                return None
+            if len({_chain_key(c) for c in hits}) > 1:             # C:DB 相同、别的不同：只有都对上了书写链才分得清先后
+                if any(_written_slot(c) is None for c in hits):
+                    return None
+                hit = min(hits, key=_written_slot)
+            else:
+                hit = hits[0]
+            out.append(hit)
+            pool.remove(hit)
     if any(c["ether"] for c in out[1:]):
         return None
     return out
 
 
 # ------------------------------------------------------------------ 各类的拼装；每个函数返回 (SMILES, 假设列表, 是否用了默认拆分)
-def _pick_nacyl(raw, chs):
-    """NAPE 的 N-酰基链：名字里 C:DB 写到的最后一条（SwissLipids 的第三格）；名字没给顺序（或对不上）时取最饱和、最短的酰基链。-> (下标, 是不是猜的)"""
+def _pick_nacyl(raw, chs, follows=None):
+    """NAPE 的 N-酰基链：名字里 C:DB 写到的最后一条（SwissLipids 的第三格）；名字没给顺序（或对不上）时取最饱和、最短的酰基链。
+    -> (下标, 是不是猜的, 是不是按书写链取的：取的就是名字里写在最后的那条，未分型的氧要放在写了它的书写链上)
+    C:DB 和最后一条相同的有几条时：都对上了书写链、取写在最后的那条后甘油上的链照名字 / 的顺序画（follows(下标) 为真）-> 取它
+    （OH、未分型的氧、写的位置不同也分得清）；名字给它们写的位置不同 -> 取写在最后的那条；否则同 1.2.12 取第一条（未分型的氧也照 1.2.12 放）。"""
     cand = [i for i, c in enumerate(chs) if not c["ether"]]
     if not cand:
         raise Unsupported("no acyl chain left for the N-acyl")
@@ -384,11 +606,27 @@ def _pick_nacyl(raw, chs):
     if len(toks) == len(chs):
         hits = [i for i in cand if (chs[i]["C"], chs[i]["DB"]) == toks[-1]]
         if hits:
-            return hits[0], False
-    return min(cand, key=lambda i: (chs[i]["DB"], chs[i]["C"])), True
+            slots = [_written_slot(chs[i]) for i in hits]
+            if None not in slots and max(slots) == len(toks) - 1:
+                i = hits[slots.index(max(slots))]
+                if follows is not None and follows(i):
+                    return i, False, True
+            pick = _by_src([chs[i] for i in hits], last=True)                # C:DB 相同、写的位置不同：取名字里写在最后的那条
+            return next(i for i in hits if chs[i] is pick), False, len({_given_sig(chs[i]) for i in hits}) > 1
+    return min(cand, key=lambda i: (chs[i]["DB"], chs[i]["C"])), True, False
 
 
-def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
+def _order_given(raw, nacyl, n, n_all):
+    """名字用 / 给的甘油上的链顺序；NAPE 的最后一格是 N-酰基链，去掉。"""
+    given = name_sn_order(raw) if raw else None
+    if nacyl and given is not None:                          # 名字里的顺序最后一格是 N-酰基链
+        given = given[:n] if len(given) == n_all else None
+    return given
+
+
+def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None, p_named=False):
+    """甘油磷脂 / 甘油脂。p_named：醚只写在类名里（PE-P）、几条链都写了、normalize 不知道乙烯基 C=C 落在哪条上（flag p_landing_ambiguous），
+    只给了总量：画的时候照总量拆链，P- 链是拆出来的（说明里要说）。"""
     tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
     ether, lyso = "ether" in mods, "lyso" in mods
     variants = mods - {"ether", "lyso"}
@@ -428,10 +666,12 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
             chs = [dict(C=best[1][0], DB=best[1][1], toks={}, ether="P" if plas else "O")] + [dict(C=c, DB=d, toks={}, ether="") for c, d in best[2]]
             if not plas:
                 assump.append("Ether chain drawn as O-alkyl")
+            elif p_named and n_all > 1:                      # PE-P 18:0_20:4：名字给的两条链里哪条是 P- 链没说，画的链是照总量拆的
+                assump.append("Ether chain assumed: chains split from the total by the default rule")
         else:
             chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(tot_c, tot_db, n_all)]
         if nacyl:
-            i, _ = _pick_nacyl(None, chs)
+            i, _, _ = _pick_nacyl(None, chs)
             chs[i]["nacyl"] = True
             assump.append("N-acyl chain assumed to be the most saturated one")
         if tot_o:                                            # 多出来的氧：放在最后一条（最不饱和的）酰基链上当 OH
@@ -441,8 +681,14 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
     else:
         if len(chs) != n_all:
             raise Unsupported("chain count %d, class needs %d" % (len(chs), n_all))
+        by_written = False                                   # NAPE 的 N-酰基链是按书写链取的（_pick_nacyl）
+
+        def follows(k):                                      # N-酰基链取 chs[k] 时，甘油上剩下的链照 / 的顺序画（醚只写在类名里的不算：醚链还没定）
+            plain = chs[:k] + chs[k + 1:]
+            return (not ether or any(c["ether"] for c in chs)) and _by_written(plain) is not None and \
+                _written_order(raw, plain, n, base, lyso, _order_given(raw, nacyl, n, n_all)) is not None
         if nacyl:
-            i, guessed = _pick_nacyl(raw, chs)
+            i, guessed, by_written = _pick_nacyl(raw, chs, follows)
             chs[i]["nacyl"] = True
             if guessed:
                 split = True
@@ -461,9 +707,23 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
             raise Unsupported("ether chain in a non-ether class")
         if tot_o and _total_o(chs) < tot_o:                  # 链上没写明的氧 -> 酰基链上的 OH
             acyl_idx = [i for i, c in enumerate(chs) if not c["ether"]] or [0]
-            last = chs[acyl_idx[-1]]
-            last["toks"] = dict(last["toks"])
-            last["toks"]["OH"] = last["toks"].get("OH", 0) + tot_o - _total_o(chs)
+            plain = [c for c in chs if not c.get("nacyl")]
+            if by_written if nacyl else (_by_written(plain) is not None and _written_order(raw, plain, n, base, lyso, _order_given(raw, nacyl, n, n_all))):
+                # 照 / 的顺序画（每条链都对上了书写链）：氧先放在名字里写了它的那条链上（PC 18:0;O/18:0 的 sn-1、醚链、N-酰基链也算），
+                # 它才在名字说的位置；剩下的照旧放在最后一条酰基链上。NAPE：N-酰基链按书写链取的（照 / 的顺序，或写的位置分得清）时这样放，
+                # 剩下的不放在 N-酰基链上（名字给它写的氧上面已经放了）；不是时（LNAPE、用 _ 写、有 0:0、醚链不在 sn-1……）照 1.2.12 全放在最后一条酰基链上
+                if nacyl:
+                    acyl_idx = [k for k in acyl_idx if not chs[k].get("nacyl")] or acyl_idx
+                for c in chs:
+                    use = c.get("pos")
+                    add = min(use.cp.n_o - _total_o([c]), tot_o - _total_o(chs)) if use is not None and use.cp.segment == 0 else 0
+                    if add > 0:
+                        c["toks"] = dict(c["toks"])
+                        c["toks"]["OH"] = c["toks"].get("OH", 0) + add
+            if _total_o(chs) < tot_o:
+                last = chs[acyl_idx[-1]]
+                last["toks"] = dict(last["toks"])
+                last["toks"]["OH"] = last["toks"].get("OH", 0) + tot_o - _total_o(chs)
             assump.append("Untyped O drawn as OH")
     nac = [c for c in chs if c.get("nacyl")]
     chs = [c for c in chs if not c.get("nacyl")]
@@ -475,10 +735,7 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
             return chain_fragment("alkyl", c, split)
         return chain_fragment("acyl", c, split)
 
-    given = name_sn_order(raw) if raw else None
-    if nacyl and given is not None:                          # 名字里的顺序最后一格是 N-酰基链
-        given = given[:n] if len(given) == n_all else None
-    chs = _written_order(raw, chs, n, base, lyso, given) or sorted(chs, key=lambda c: (0 if c["ether"] else 1, c["DB"], c["C"]))        # 醚链在 sn-1；其余 DB 少的在前
+    chs = _written_order(raw, chs, n, base, lyso, _order_given(raw, nacyl, n, n_all)) or sorted(chs, key=lambda c: (0 if c["ether"] else 1, c["DB"], c["C"]))        # 醚链在 sn-1；其余 DB 少的在前
     fr = [frag(c) for c in chs]
     sn1 = _sn_atom(0, "CH2")                                 # 甘油碳：sn-1 接第一条链；C2 的手性写法同 GLYCEROL_C2，溶血 / MG 的 C2 是游离 OH，不标
     c2 = _sn_atom(1, "C@@H") if n >= 2 else GLYCEROL_C2
@@ -505,10 +762,10 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None):
         if note:
             assump.append(note)
     acyl = [c for c in chs if not c["ether"]]                # 醚链（O- / P-）按约定在 sn-1，位置不是猜的
-    assumed = (len(acyl) >= 2 and _distinct(acyl) > 1) or (n == 1 and not ether)
-    drawn = [(c["C"], c["DB"] - (1 if c["ether"] == "P" else 0)) for c in chs]        # 名字里 P- 链的 DB 不含乙烯基 C=C
-    drawn += [(0, 0)] * ({"MG": 3, "DG": 3, "TG": 3}.get(base, 2) - len(drawn))
-    drawn += [(c["C"], c["DB"]) for c in nac]
+    # DG（不带糖头）的 sn-3 是游离 OH，也能和酰基链换位置（1,2- 还是 1,3-）：有酰基链就是假设的（同名字版 CXSMILES 标 sn1 sn2 sn3）
+    free_oh = base == "DG" and v is None and len(acyl) >= 1
+    assumed = (len(acyl) >= 2 and _distinct(acyl) > 1) or (n == 1 and not ether) or free_oh
+    drawn = list(chs) + [None] * ({"MG": 3, "DG": 3, "TG": 3}.get(base, 2) - len(chs)) + nac
     note = _sn_note(raw, drawn, assumed, _sn_assumed_text(chs, SN_POSITIONS))
     if note:
         assump.append(note)
@@ -532,17 +789,24 @@ def _cardiolipin(chs, sm, assump, raw=None, lyso=False):
         smi = "O(%s)%s%s(O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O)%sO%s" % (fr[0], _sn_atom(0, "CH2"), _sn_atom(1, "C@@H"), fr[1], _sn_atom(3, "CH2"), fr[2])
         assump.append("Missing acyl position assumed at sn-2'")
         placed = _sn_assumed_text(chs, ("sn-1", "sn-2", "sn-1'"))
-        drawn = [(c["C"], c["DB"]) for c in chs]
     else:
         # 两个外侧甘油都是 sn-1,2-二酰基-sn-甘油-3-磷酸（都是 R；第二个从磷酸端写，标记要翻过来）；中间的甘油不标构型
         smi = "O(%s)%s%s(O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC%s(O%s)%sO%s" % (
             fr[0], _sn_atom(0, "CH2"), _sn_atom(1, "C@@H"), fr[1], _sn_atom(4, "C@H"), fr[2], _sn_atom(3, "CH2"), fr[3])
         placed = _sn_assumed_text([chs[0], chs[1], chs[3], chs[2]], ("sn-1", "sn-2", "sn-1'", "sn-2'"))        # the SMILES writes the second glycerol from its C2 chain
-        drawn = [(c["C"], c["DB"]) for c in chs]
-    note = _sn_note(raw, drawn, _distinct(chs) > 1, placed)
+    note = _sn_note(raw, chs, _distinct(chs) > 1, placed)
+    if note is None and not lyso and raw and name_sn_order(raw) is not None and not _cl_pairs_given(raw):
+        note = placed                                        # / 的顺序照画了，但同一个甘油上哪条在 sn-1 约定不明（名字版 CXSMILES 也不照写）
     if note:
         assump.append(note)
     return smi, assump, split
+
+
+def _cl_pairs_given(raw):
+    """CL 名字用 / 写的四条链：1、2 条在一个甘油上，3、4 条在另一个上（大家都这么读），同一个甘油上哪条在 sn-1 约定不明（画的把第 4 条放在 sn-1'）。
+    每个甘油上的两条链（连同写的位置，ident）一样时排列才是名字定了的（同 cxsmiles._cl_order_given）。"""
+    cps = positions.parse(raw) if raw else None
+    return bool(cps) and len(cps) == 4 and cps[0].ident == cps[1].ident and cps[2].ident == cps[3].ident
 
 
 def _bmp(chs, sm, assump):
@@ -577,7 +841,7 @@ def _wax_ester(chs, sm, assump):
         acid["toks"] = dict(acid["toks"])
         acid["toks"]["OH"] = acid["toks"].get("OH", 0) + tot_o - _total_o(chs)
         assump.append("Untyped O drawn as OH")
-    if (acid["C"], acid["DB"], sorted(acid["toks"].items())) != (alc["C"], alc["DB"], sorted(alc["toks"].items())):
+    if (acid["C"], acid["DB"], sorted(acid["toks"].items()), _given_sig(acid)) != (alc["C"], alc["DB"], sorted(alc["toks"].items()), _given_sig(alc)):
         split = True
         assump.append("Fatty acid and fatty alcohol chains assumed: the more saturated chain as the acid")
     return "O(%s)%s" % (chain_fragment("acyl", acid, split), chain_fragment("alkyl", alc, split)), assump, split
@@ -630,7 +894,7 @@ def _sphingolipid(cf, chs, sm, assump):
     bt.pop("OH", None)
     if n_oh == 3:                                            # 植物鞘氨醇：1,3-二醇在模板里，这里只加 4-OH
         bt["OH"] = 1
-    fb = chain_fragment("base", dict(C=b["C"], DB=b["DB"], toks=bt, t=(n_oh == 3)), split)
+    fb = chain_fragment("base", dict(C=b["C"], DB=b["DB"], toks=bt, t=(n_oh == 3), pos=b.get("pos")), split)
     ins = "OP(=O)(O)O" + MYO
     head = {"Cer": "O", "SM": "OP(=O)([O-])OCC[N+](C)(C)C", "SPB": "O", "Cer-Hex": GLC, "Cer-Hex2": HEX2, "Cer-phos": "OP(=O)(O)O",
             "Cer-phos-etn": "OP(=O)(O)OCCN", "SPB-phos": "OP(=O)(O)O", "Cer-Ins-phos": ins,
@@ -741,23 +1005,71 @@ def _fahfa(chs, sm, assump):
     ht["OH"] = ht.get("OH", 0) - 1
     if ht["OH"] <= 0:
         ht.pop("OH")
-    hf = chain_fragment("acyl", dict(C=h["C"], DB=h["DB"], toks=ht), split, fahfa_acyl=acyl)
-    return "O" + hf, assump + ["Ester position assumed at C9"], split
+    drawn = {}
+    hf = chain_fragment("acyl", dict(C=h["C"], DB=h["DB"], toks=ht, pos=h.get("pos")), split, fahfa_acyl=acyl, report=drawn)
+    use = h.get("pos")
+    # 酯位是假设的（名字没写 OH 位置；写了几个，酯放在第一个上；或写了一个、链上还有没写位置的 OH / 画成 OH 的未分型氧）时说一声，
+    # 说的是实际画的那个碳（同名字版 CXSMILES 的 ester_position）
+    if use is None or use.outcome != "used" or len(use.cp.groups) != 1 or ht.get("OH", 0) + ht.get("O", 0) > 0:
+        assump = assump + ["Ester position assumed at C%d" % drawn["ester"]]
+    return "O" + hf, assump, split
+
+
+POSITIONS_NOT_USED = "Positions given in the name are not used"      # 名字写了位置、但一条链也读不出来（极少见）
+POSITIONS_NOT_USED_FOR = "Positions in the name not used for "        # + 那几条链的原文：位置超出链长、个数对不上、这条链不按链画……
+GEOMETRY_Z = "C=C geometry assumed Z where the name gives none"
+GEOMETRY_ANY = "C=C geometry assumed where the name gives none"       # 有鞘氨醇碱基 C4=C5 按天然的 E 补
+POSITION_NOTES = (POSITIONS_NOT_USED, POSITIONS_NOT_USED_FOR, "C=C geometry assumed")             # 这几句排在假设列表最前
+
+
+def _attach_positions(r, raw, chs):
+    """读名字里写的位置，挂到对应的链上（ch["pos"] = PositionUse）。返回每条书写链的 PositionUse；名字读不出链时为 None。"""
+    cps = positions.parse(raw) if raw else None
+    if cps is None:
+        return None
+    uses = [PositionUse(cp) for cp in cps]
+    if chs:
+        for c, cp in zip(chs, positions.match(r, cps, sn_order=bool(raw) and name_sn_order(raw) is not None)):
+            if cp is not None:
+                c["pos"] = uses[cp.index]
+    return uses
+
+
+def _position_notes(uses, raw):
+    """名字里写的位置用上没有：没用上的链说一声；只写了位置、没写构型的 C=C 说按什么画的。"""
+    if uses is None:
+        return [POSITIONS_NOT_USED] if raw and _POSITION_RE.search(str(raw)) else []
+    notes = []
+    unused = [u.cp.text for u in uses if u.cp.has_positions and u.outcome != "used"]
+    if unused:
+        notes.append(POSITIONS_NOT_USED_FOR + ", ".join(dict.fromkeys(unused)))
+    geometry = {g for u in uses if u.outcome == "used" for g in u.geometry.values()}
+    if geometry:
+        notes.append(GEOMETRY_Z if geometry == {"Z"} else GEOMETRY_ANY)
+    return notes
 
 
 def build(r, raw=None):
-    """normalize 结果 -> (带标记的 SMILES, 假设列表, 是否用了默认拆分)。raw 是用户输入的原文（只用来看名字有没有用 / 给 sn 顺序）。"""
+    """normalize 结果 -> (带标记的 SMILES, 假设列表, 是否用了默认拆分)。raw 是用户输入的原文：看名字有没有用 / 给 sn 顺序，
+    读名字里写的 C=C 和官能团位置（normalize 不保留它们）。位置的说明排在假设列表最前。"""
     if r["status"] != "ok":
         raise Unsupported("name not parsed")
+    chs = chains_of(r) if r["level"] >= 2 else None
+    chs = chs or None
+    uses = _attach_positions(r, raw, chs)
+    smi, assump, split = _build(r, raw, chs)
+    return smi, _position_notes(uses, raw) + assump, split
+
+
+def _build(r, raw, chs):
     cf = r["class_full"]
     base = cf.split("-")[0]
     mods = set(cf.split("-")[1:])
     sm = r["meta"].get("sum") or {}
-    chs = chains_of(r) if r["level"] >= 2 else None
-    chs = chs or None
     assump = []
     if base in PL_HEAD or base in ("DG", "TG", "MG") or base in BETAINE:
-        return _glycerolipid(cf, base, mods, chs, sm, assump, r["meta"].get("ether_linkage", ""), raw)
+        p_named = "p_landing_ambiguous" in r["flags"] and not {"sum_only", "pair_sum"} & set(r["flags"])
+        return _glycerolipid(cf, base, mods, chs, sm, assump, r["meta"].get("ether_linkage", ""), raw, p_named)
     if cf in ("CL", "CL-lyso"):
         return _cardiolipin(chs, sm, assump, raw, lyso=cf == "CL-lyso")
     if cf == "BMP":
@@ -863,8 +1175,8 @@ def illustrate(name_or_result, raw=None):
     if want is None or drawn_elements(mol) != want:
         raise Unsupported("the drawn formula does not match the name")
     assumptions = list(assump)                               # C=C、拆分的链在图下有色标，不在这里重复
-    if flags[FLAG_FG]:
-        assumptions.insert(0, "Group positions assumed")
+    if flags[FLAG_FG]:                                       # 排在名字位置的说明之后
+        assumptions.insert(sum(1 for a in assumptions if a.startswith(POSITION_NOTES)), "Group positions assumed")
     return Illustration(mol=mol, smiles=Chem.MolToSmiles(mol), formula=CalcMolFormula(mol), db_atoms=flags[FLAG_DB], fg_atoms=flags[FLAG_FG],
                         split_atoms=flags[FLAG_SPLIT], assumptions=_ordered(assumptions), level=r["level"], cls=r["class_full"],
                         sn_atoms=sn_atoms, sn_assumed=any(a.startswith(SN_ASSUMED_TEXTS) for a in assumptions))
@@ -875,10 +1187,11 @@ def _ordered(items):
     return list(dict.fromkeys(items))
 
 
-# 名字里写了位置时（normalize 会丢掉它们），图里画的是默认位置：页面要说一声
-_POSITION_RE = re.compile(r"\d:\d+\(\d+[EZ]?(?:,\d+[EZ]?)*\)|;\d+(?:OH|OOH|Ep|oxo|COOH)\b")
+# 名字读不出链时（positions.parse 为 None），只能用这个粗略的式子看有没有写位置
+_POSITION_RE = re.compile(r"\d:\d+\(\d+[EZ]?(?:,\d+[EZ]?)*\)|;\(?\d+(?:OH|OOH|Ep|oxo|COOH)\b")
 
 
 def positions_in_name(raw):
-    """名字里有没有写 C=C 位置（18:1(9Z)）或官能团位置（;12OH）。"""
-    return bool(_POSITION_RE.search(str(raw)))
+    """名字里有没有写 C=C 位置（18:1(9Z)）或官能团位置（;12OH、;(2OH)、(12OH)）。"""
+    cps = positions.parse(raw)
+    return positions.has_positions(cps) if cps is not None else bool(_POSITION_RE.search(str(raw)))

@@ -2,6 +2,13 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.13 (2026-12-05)
+
+- [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): the illustrative structure now uses the C=C positions, C=C geometry and OH positions written in the name (e.g. `PC 18:1(11Z)/16:0` gets its C=C at C11, not the default C9). When a chain's positions cannot be used, that chain gets the defaults and **Assumptions** names it.
+- [Lipid Short Name](/docs/lipid_short_name): new **Structure as CXSMILES** in two versions. **Illustrative** is the drawn structure as plain SMILES. **From the name** writes only what the name gives, in a LipidOracle-style encoding: open C=C positions as `Sg:` runs with `constrain(...)`, open group positions as `m:` bonds, open sn order as `$sn$` labels with `swappable(...)`.
+- [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): the drawing now follows a `/` order when chains differ only in OH (e.g. `PC 18:0;12OH/18:0`), and **Assumptions** now says when the free OH of DG, the chain pairs of CL, or the P- chain of `PE-P`/`PC-P` is assumed.
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.12 (2026-12-03)
 
 - [Lipid Short Name](/docs/lipid_short_name) and [Lipid Fragment Explanation](/docs/lipid_fragments): LIPID+ tail chains now sort in ascending order (ether chain first at L3, then carbon count, double bonds, and modifications from fewest to most, e.g. `PC 16:0_18:1` and `PE-ether O-18:0_16:1`), aligned with LIPID MAPS molecular-species order.

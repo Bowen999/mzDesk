@@ -42,6 +42,7 @@ The foot of every page reads **Based on**, then the names of what the page relie
 | LipidMatch | Lipid Fragment Explanation | Exact-mass rules derived from LipidMatch v3.0.0, built into mzDesk | [GitHub](https://github.com/GarrettLab-UF/LipidMatch) |
 
 - MetFrag ships inside mzDesk.
+- The **From the name** CXSMILES of Lipid Short Name uses the `constrain(...)` and `swappable(...)` extensions of the [LipidOracle notation](https://zamboni-lab.github.io/lipidoracle/nomenclature.html). mzDesk writes them with its own code; it uses the published notation only, not LipidOracle's software.
 - In the local version, MS-FINDER, FRIGID, NEIMS and MolGpKa are downloaded from their official sources the first time a page needs them. CFM-ID and MSRB come as a Docker image from their authors. See [First-use downloads](/docs/local-version#first-use-downloads).
 
 ## Data and online services

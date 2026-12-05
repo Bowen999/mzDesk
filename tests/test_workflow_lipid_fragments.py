@@ -193,11 +193,37 @@ def test_the_assumptions_are_shown_not_folded_and_say_which_chain_is_where(monke
     assert r["answer"]["level_label"] == "Assumed: C=C positions; sn positions (sn-1 18:0, sn-2 18:2). Shaded parts of the structure are assumed."
 
 
+def test_the_new_drawing_notes_keep_the_answer_specific(monkeypatch):
+    """The free OH of a DG ('_'), the chain arrangement of a CL ('/') and the P- chain of PE-P with two chains are named by the label;
+    the P- chain note adds nothing to it, because those chains are shaded as split and the label already says so."""
+    r, blocks = run_blocks(monkeypatch, "DG 16:0_16:0")
+    assert blocks["assumptions"]["data"]["items"] == ["sn positions assumed: sn-1 16:0, sn-2 16:0"]
+    assert r["answer"]["level_label"] == "Assumed: sn positions (sn-1 16:0, sn-2 16:0). Shaded parts of the structure are assumed."
+    r, blocks = run_blocks(monkeypatch, "CL 14:0/18:0/18:0/18:0")
+    assert r["answer"]["level_label"] == "Assumed: sn positions (sn-1 14:0, sn-2 18:0, sn-1' 18:0, sn-2' 18:0). Shaded parts of the structure are assumed."
+    r, blocks = run_blocks(monkeypatch, "PE-P 18:0_20:4")
+    assert blocks["assumptions"]["data"]["items"] == ["Chains split by the default rule", "C=C positions assumed",
+                                                     "Ether chain assumed: chains split from the total by the default rule"]
+    assert r["answer"]["level_label"] == "Assumed: chain split; C=C positions. Shaded parts of the structure are assumed."
+
+
 def test_the_assumed_label_follows_the_real_assumptions():
     assert lf.assumed_label(["Chains split by the default rule", "C=C positions assumed", "sn positions assumed: sn-1 16:0, sn-2 18:1"]) == \
         "Assumed: chain split; C=C positions; sn positions (sn-1 16:0, sn-2 18:1). Shaded parts of the structure are assumed."
     assert lf.assumed_label(["Group positions assumed", "Untyped O drawn as OH"]) == "Assumed: group positions. Shaded parts of the structure are assumed."
     assert lf.assumed_label(["Inositol drawn without stereochemistry"]) == "The name does not give every detail; the shaded parts of the structure are assumed."
+
+
+def test_the_assumed_label_names_the_position_notes():
+    """The notes about positions written in the name keep the answer specific (not the generic sentence)."""
+    from mzdesk.lipid import structure as ls
+
+    assert lf.assumed_label([ls.GEOMETRY_Z]) == "Assumed: C=C geometry."                    # nothing is shaded: no sentence about shading
+    assert lf.assumed_label([ls.GEOMETRY_ANY]) == "Assumed: C=C geometry."
+    assert lf.assumed_label(["C=C positions assumed", ls.POSITIONS_NOT_USED_FOR + "18:1(20Z)"]) == \
+        "Assumed: C=C positions; positions for 18:1(20Z). Shaded parts of the structure are assumed."
+    ill = ls.illustrate("FA 18:2(9,12)")                                                    # the real notes of a drawing
+    assert lf.assumed_label(ill.assumptions) == "Assumed: C=C geometry."
 
 
 def test_the_assumed_label_names_the_head_group_choices_of_the_added_classes():

@@ -470,7 +470,7 @@
   "assumptions": [
    "Group positions assumed",
    "Untyped O drawn as OH",
-   "sn positions assumed: sn-1 16:0, sn-2 16:0, sn-1' 20:4;4OH, sn-2' 20:4"
+   "sn positions assumed: sn-1 16:0, sn-2 16:0, sn-1' 20:4;(OH)4, sn-2' 20:4"
   ],
   "db": 16,
   "fg": 8,
@@ -1291,5 +1291,259 @@
  },
  "FA 2:1": {
   "error": "Unsupported"
+ },
+ "PC 18:1(11Z)/16:0": {
+  "smiles": "CCCCCC/C=C\\CCCCCCCCCC(=O)OC[C@H](COP(=O)([O-])OCC[N+](C)(C)C)OC(=O)CCCCCCCCCCCCCCC",
+  "formula": "C42H82NO8P",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "FA 18:1(9Z);12OH": {
+  "smiles": "CCCCCCC(O)C/C=C\\CCCCCCCC(=O)O",
+  "formula": "C18H34O3",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "FA 18:1(9E)": {
+  "smiles": "CCCCCCCC/C=C/CCCCCCCC(=O)O",
+  "formula": "C18H34O2",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "FA 18:2(9Z,12)": {
+  "smiles": "CCCCC/C=C\\C/C=C\\CCCCCCCC(=O)O",
+  "formula": "C18H32O2",
+  "assumptions": [
+   "C=C geometry assumed Z where the name gives none"
+  ],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "FA 18:2(9Z,11E)": {
+  "smiles": "CCCCCC/C=C/C=C\\CCCCCCCC(=O)O",
+  "formula": "C18H32O2",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "PE 16:0_20:4(5Z,8Z,11Z,14Z)": {
+  "smiles": "CCCCC/C=C\\C/C=C\\C/C=C\\C/C=C\\CCCC(=O)O[C@H](COC(=O)CCCCCCCCCCCCCCC)COP(=O)(O)OCCN",
+  "formula": "C41H74NO8P",
+  "assumptions": [
+   "sn positions assumed: sn-1 16:0, sn-2 20:4(5Z,8Z,11Z,14Z)"
+  ],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "PC O-18:1(1Z)/20:4": {
+  "smiles": "CCCCC/C=C\\C/C=C\\C/C=C\\C/C=C\\CCCC(=O)O[C@H](CO/C=C\\CCCCCCCCCCCCCCCC)COP(=O)([O-])OCC[N+](C)(C)C",
+  "formula": "C46H84NO7P",
+  "assumptions": [],
+  "db": 8,
+  "fg": 0,
+  "split": 0
+ },
+ "PC P-18:0/20:4(5Z,8Z,11Z,14Z)": {
+  "smiles": "CCCCC/C=C\\C/C=C\\C/C=C\\C/C=C\\CCCC(=O)O[C@H](CO/C=C\\CCCCCCCCCCCCCCCC)COP(=O)([O-])OCC[N+](C)(C)C",
+  "formula": "C46H84NO7P",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "Cer 18:1(4E);O2/16:0": {
+  "smiles": "CCCCCCCCCCCCC/C=C/[C@@H](O)[C@H](CO)NC(=O)CCCCCCCCCCCCCCC",
+  "formula": "C34H67NO3",
+  "assumptions": [
+   "Natural configuration at the sphingoid base"
+  ],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "SPB 18:1(4);O2": {
+  "smiles": "CCCCCCCCCCCCC/C=C/[C@@H](O)[C@@H](N)CO",
+  "formula": "C18H37NO2",
+  "assumptions": [
+   "C=C geometry assumed where the name gives none",
+   "Natural configuration at the sphingoid base"
+  ],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "TG 18:1(9Z)/18:1(11Z)/16:0": {
+  "smiles": "CCCCCC/C=C\\CCCCCCCCCC(=O)O[C@H](COC(=O)CCCCCCC/C=C\\CCCCCCCC)COC(=O)CCCCCCCCCCCCCCC",
+  "formula": "C55H102O6",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "TG 18:1(11Z)_18:1(9Z)_16:0": {
+  "smiles": "CCCCCC/C=C\\CCCCCCCCCC(=O)O[C@@H](COC(=O)CCCCCCC/C=C\\CCCCCCCC)COC(=O)CCCCCCCCCCCCCCC",
+  "formula": "C55H102O6",
+  "assumptions": [
+   "sn positions assumed: sn-1 16:0, sn-2 18:1(11Z), sn-3 18:1(9Z)"
+  ],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "FA 18:1(20Z)": {
+  "smiles": "CCCCCCCC/C=C\\CCCCCCCC(=O)O",
+  "formula": "C18H34O2",
+  "assumptions": [
+   "Positions in the name not used for 18:1(20Z)"
+  ],
+  "db": 2,
+  "fg": 0,
+  "split": 0
+ },
+ "FA 18:1;9OH": {
+  "smiles": "CCCCCCC/C=C\\C(O)CCCCCCCC(=O)O",
+  "formula": "C18H34O3",
+  "assumptions": [],
+  "db": 2,
+  "fg": 0,
+  "split": 0
+ },
+ "Cer d18:1/16:0;(2OH)": {
+  "smiles": "CCCCCCCCCCCCC/C=C/[C@@H](O)[C@H](CO)NC(=O)C(O)CCCCCCCCCCCCCC",
+  "formula": "C34H67NO4",
+  "assumptions": [
+   "Natural configuration at the sphingoid base"
+  ],
+  "db": 2,
+  "fg": 0,
+  "split": 0
+ },
+ "FAHFA 16:0/18:0;12OH": {
+  "smiles": "CCCCCCCCCCCCCCCC(=O)OC(CCCCCC)CCCCCCCCCCC(=O)O",
+  "formula": "C34H66O4",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "FAHFA 16:0/18:1(9Z);OH": {
+  "smiles": "CCCCCCCCCCCCCCCC(=O)OC(/C=C\\CCCCCCCC(=O)O)CCCCCCC",
+  "formula": "C34H64O4",
+  "assumptions": [
+   "Group positions assumed",
+   "Ester position assumed at C11"
+  ],
+  "db": 0,
+  "fg": 1,
+  "split": 0
+ },
+ "FAHFA 16:0/18:1;OH": {
+  "smiles": "CCCCCCCCCCCCCCCC(=O)OC(/C=C\\CCCCCCCC(=O)O)CCCCCCC",
+  "formula": "C34H64O4",
+  "assumptions": [
+   "Group positions assumed",
+   "Ester position assumed at C11"
+  ],
+  "db": 2,
+  "fg": 1,
+  "split": 0
+ },
+ "FA 11:1(10)": {
+  "smiles": "C=CCCCCCCCCC(=O)O",
+  "formula": "C11H20O2",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "PE-O 18:1(11Z)/18:1(9Z)": {
+  "smiles": "CCCCCC/C=C\\CCCCCCCCCCOC[C@H](COP(=O)(O)OCCN)OC(=O)CCCCCCC/C=C\\CCCCCCCC",
+  "formula": "C41H80NO7P",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "PE-P 18:1(11Z)/18:1(9Z)": {
+  "smiles": "CCCCCC/C=C\\CCCCCCCC/C=C\\OC[C@H](COP(=O)(O)OCCN)OC(=O)CCCCCCC/C=C\\CCCCCCCC",
+  "formula": "C41H78NO7P",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "PE-O 18:1(11Z)_18:1(9Z)": {
+  "smiles": "CCCCCCCC/C=C\\CCCCCCCCOC[C@H](COP(=O)(O)OCCN)OC(=O)CCCCCCC/C=C\\CCCCCCCC",
+  "formula": "C41H80NO7P",
+  "assumptions": [
+   "Positions in the name not used for 18:1(11Z), 18:1(9Z)"
+  ],
+  "db": 4,
+  "fg": 0,
+  "split": 0
+ },
+ "PC 18:1(9Z)/16:0 | PC 18:1(11Z)/16:0": {
+  "smiles": "CCCCCCCC/C=C\\CCCCCCCC(=O)OC[C@H](COP(=O)([O-])OCC[N+](C)(C)C)OC(=O)CCCCCCCCCCCCCCC",
+  "formula": "C42H82NO8P",
+  "assumptions": [
+   "Positions in the name not used for 18:1(9Z)"
+  ],
+  "db": 2,
+  "fg": 0,
+  "split": 0
+ },
+ "FAHFA 16:0/18:0;9OH;OH": {
+  "smiles": "CCCCCCCCCCCCCCCC(=O)OC(CCCCCCCCC)CCCCCCC(O)C(=O)O",
+  "formula": "C34H66O5",
+  "assumptions": [
+   "Group positions assumed",
+   "Ester position assumed at C9"
+  ],
+  "db": 0,
+  "fg": 2,
+  "split": 0
+ },
+ "PC 18:2(9Z,12Z)/16:0 | PC 18:2(12Z,9Z)/16:0": {
+  "smiles": "CCCCC/C=C\\C/C=C\\CCCCCCCC(=O)OC[C@H](COP(=O)([O-])OCC[N+](C)(C)C)OC(=O)CCCCCCCCCCCCCCC",
+  "formula": "C42H80NO8P",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "PC 18:1(9)/16:0 | PC 18:1(9Z)/16:0": {
+  "smiles": "CCCCCCCC/C=C\\CCCCCCCC(=O)OC[C@H](COP(=O)([O-])OCC[N+](C)(C)C)OC(=O)CCCCCCCCCCCCCCC",
+  "formula": "C42H82NO8P",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "PE-O 18:2(9Z,12Z)_18:2(12Z,9Z)": {
+  "smiles": "CCCCC/C=C\\C/C=C\\CCCCCCCCOC[C@H](COP(=O)(O)OCCN)OC(=O)CCCCCCC/C=C\\C/C=C\\CCCCC",
+  "formula": "C41H76NO7P",
+  "assumptions": [],
+  "db": 0,
+  "fg": 0,
+  "split": 0
+ },
+ "PC 18:1(9Z)/16:0 | PC 18:1(9E)/16:0": {
+  "smiles": "CCCCCCCC/C=C\\CCCCCCCC(=O)OC[C@H](COP(=O)([O-])OCC[N+](C)(C)C)OC(=O)CCCCCCCCCCCCCCC",
+  "formula": "C42H82NO8P",
+  "assumptions": [
+   "Positions in the name not used for 18:1(9Z)"
+  ],
+  "db": 2,
+  "fg": 0,
+  "split": 0
  }
 }

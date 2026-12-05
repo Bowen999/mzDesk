@@ -113,3 +113,20 @@ LM_REASON_TEXT = {
     "sterol_oxygen_missing": "The sterol has no oxygen.",
     "no_structure": "The chains are not known.",
 }
+
+# 名字版 CXSMILES（"From the name"，cxsmiles.py）写不出来时的原因码 -> 一句话。码表固定，前端按句子翻译；加码时两边一起改
+CX_REASON_TEXT = {
+    "species": "The name gives only the sum composition, not the chains.",
+    "untyped_oxygen": "The name does not give the type of every oxygen.",
+    "chain_role": "The name does not say which chain is which (ether, sphingoid base, N-acyl, acid or alcohol).",
+    "head_group": "The name does not give the full head group.",
+    "sugar_template": "The drawing uses a stand-in for the sugar the name gives.",
+    "ester_position": "The name does not say which OH carries the ester.",
+    "positions": "Positions or C=C geometry in the name cannot be written.",
+    "sn_positions": "The glycerol positions of the chains cannot be written for this name.",
+    "group_on_open_chain": "A group position is given on a chain whose C=C positions are not.",
+    "group_open": "An epoxide, COOH or aldehyde group without a position cannot be written.",
+    "branched": "Branched chains cannot be written.",
+    "no_template": "No structure template for this lipid class.",
+    "no_structure": "No structure can be written for this name.",
+}
