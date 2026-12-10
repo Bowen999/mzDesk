@@ -42,3 +42,16 @@ def test_ion_mz_is_the_same_whichever_form_msbuddy_returns(monkeypatch):
     monkeypatch.setattr(bd, "_buddy_read_formula", lambda s: {"C": 8, "H": 10, "N": 4, "O": 2})
     assert bd.ion_mz_and_formula("C8H10N4O2", "[M+H]+") == mz_installed
     assert mz_installed[1] == "C8H11N4O2+" and abs(mz_installed[0] - 195.08765) < 1e-4
+
+
+@pytest.mark.parametrize("formula,expected", [
+    ("C8H10N4O2Na", True),
+    ("C8H9N4O2Na", False),
+    ("C8H10N4O2K", True),
+    ("C8H9N4O2K", False),
+    ("C8H11N4O2", True),
+    ("C8H10N4O2", False),
+    ("C5H15NO4P", True),
+])
+def test_is_even_electron_handles_alkali_adduct_fragments(formula, expected):
+    assert bd._is_even_electron(formula) is expected

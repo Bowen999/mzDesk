@@ -37,6 +37,8 @@ from mzdesk.annotation.adduct_step import clean_peaks
 SECOND_ADDUCT_RATIO = 0.5       # owner's design: the second adduct also gets formulas if its score >= 0.5 x the best
 EXTRA_ADDUCT_PROB = 0.9         # owner's design 2026-10-30: any retained adduct whose best BUDDY formula has prob >= 0.9 also gets formulas
 MIN_MS1_PEAKS = 2               # an isotope pattern is the monoisotopic peak and at least one more (BUDDY needs two as well)
+ISOTOPE_WINDOW_MIN_DA = 0.5     # BUDDY isotope window above the monoisotopic M0 peak (M+1 to M+4)
+ISOTOPE_WINDOW_MAX_DA = 4.5
 # What BUDDY can produce: the element ranges of msbuddy 0.3.9 MsbuddyConfig; the halogens only with halogen=True. A formula outside this
 # space cannot be in BUDDY's list, so a list says nothing about it (library_step then judges it by the precursor mass).
 BUDDY_LIMITS = {"C": 80, "H": 150, "N": 20, "O": 30, "P": 10, "S": 15}
@@ -107,9 +109,15 @@ def ms1_usable(ms1_peaks, precursor_mz, tol_ppm):
         return False, ""
     if len(peaks) < MIN_MS1_PEAKS:
         return False, "The MS1 list has a single peak; an isotope pattern needs at least two, so MS1 is not used."
-    window = precursor_mz * tol_ppm * 1e-6
-    if not any(abs(mz - precursor_mz) <= window for mz, _ in peaks):
-        return False, f"The MS1 list has no peak within {tol_ppm:g} ppm of the precursor m/z, so MS1 is not used."
+    precursor_mz = float(precursor_mz)
+    tol = float(tol_ppm)
+    window = precursor_mz * tol * 1e-6
+    m0_candidates = [(mz, inten) for mz, inten in peaks if abs(mz - precursor_mz) <= window]
+    if not m0_candidates:
+        return False, f"The MS1 list has no peak within {tol:g} ppm of the precursor m/z, so MS1 is not used."
+    m0_mz, _ = max(m0_candidates, key=lambda p: (p[1], -abs(p[0] - precursor_mz)))
+    if not any(ISOTOPE_WINDOW_MIN_DA <= mz - m0_mz <= ISOTOPE_WINDOW_MAX_DA for mz, _ in peaks):
+        return False, "The MS1 list has no isotope peak above the precursor (M+1 to M+4), so MS1 is not used."
     return True, ""
 
 

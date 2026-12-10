@@ -26,6 +26,7 @@ A module does one job on one page. A workflow runs several steps in order and en
 
 - [Mass Search](/docs/ms1_search): precursor m/z to database compounds.
 - [Theoretical](/docs/ms1_theory): precursor m/z and isotope pattern.
+- [Formula Annotation](/docs/ms1_formula): ranked molecular formulas.
 
 ### Spectrum
 
@@ -33,7 +34,6 @@ A module does one job on one page. A workflow runs several steps in order and en
 - [Similarity](/docs/ms2_similarity): scores and a mirror plot for two spectra.
 - [Library Search](/docs/ms2_library): MS/MS or EI spectrum against MassBank and GNPS.
 - [Reference Spectra](/docs/ms2_reference): recorded MassBank and GNPS spectra of a structure.
-- [Formula Annotation](/docs/ms1_formula): ranked molecular formulas.
 - [Structure Prediction](/docs/ms2_structure): ranked structures from MS-FINDER.
 - [De Novo Structure](/docs/ms2_denovo): generated structures from FRIGID.
 - [EI-MS Prediction](/docs/ms2_ei): predicted 70 eV spectrum.

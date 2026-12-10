@@ -113,7 +113,7 @@ def test_what_is_a_value_or_an_id_is_not_page_text():
     """Engine names, ids, the adduct lists of a precursor field and example inputs name something or are sent to the backend: they are never in the list.
     (The options of a select / radio / multiselect are in it: they are drawn through t() and sent unchanged; see the next test.)"""
     strings = set(spec_i18n.translatable_strings(spec()))
-    for value in ("RDKit", "ms2_clean", "esi_ms2_annotation", "[M+2H]2+", "[M+ACN+H]+", "[M+FA-H]-", "L-leucine", "Mus musculus"):
+    for value in ("RDKit", "ms2_clean", "esi_ms2_annotation", "[M+C3H10N]+", "[M+2Na-H]+", "[M+FA-H]-", "L-leucine", "Mus musculus"):
         assert value not in strings, value
 
 

@@ -1,16 +1,20 @@
-"""同位素引擎（mzdesk/ms1/isotopes.py）：与加合物算术一致、分辨率合并、M−1（硼）、余弦相似度、Theoretical / Mass search 页。"""
+"""同位素引擎（mzdesk/ms1/isotopes.py）：与加合物算术一致、分辨率缩放与合并、M−1（硼）、Jensen-Shannon 相似度、Theoretical / Mass search 页。"""
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
+import fake_pubchem as fp
 from mzdesk.api import verdicts
 from mzdesk.api.app import app
 from mzdesk.api.runners.ms1 import run_search
+from mzdesk.ms1 import adduct_math
+from mzdesk.ms1 import exact_mass as em
 from mzdesk.ms1 import isotopes as iso
-from mzdesk.ms1 import msbuddy_engine as bd
-from mzdesk.spec import ADDUCTS_NEG, ADDUCTS_POS, CAFFEINE_MS1, METFORMIN_MS1, MODULES, PIPELINES
+from mzdesk.spec import CAFFEINE_MS1, METFORMIN_MS1, MODULES, MS1_ADDUCTS_NEG, MS1_ADDUCTS_POS, PIPELINES
 
 client = TestClient(app)
-ALL = ADDUCTS_POS[1:] + ADDUCTS_NEG[1:]
+ALL = MS1_ADDUCTS_POS[1:] + MS1_ADDUCTS_NEG[1:]
 
 
 def by_offset(p):
@@ -20,13 +24,19 @@ def by_offset(p):
     return out
 
 
+def test_ms1_adducts_cover_extended_ions():
+    assert {"[M]-", "[M+2H]2+", "[M-2H]2-", "[M+ACN+H]+", "[M+H-2H2O]+", "[M-H-CO2]-"} <= set(ALL)
+
+
 @pytest.mark.parametrize("adduct", ALL)
 def test_monoisotopic_mz_is_the_adduct_arithmetic(adduct):
+    spec = adduct_math.parse_adduct(adduct)
     for formula in ("C8H10N4O2", "C42H82NO8P"):
-        mz, ion = bd.ion_mz_and_formula(formula, adduct)
+        mz, ion = adduct_math.ion_mz_and_formula(formula, adduct)
         p = iso.pattern(formula, adduct, "Unit mass")
         assert p["mono_mz"] == pytest.approx(mz, rel=1e-7)          # 0.1 ppm
         assert p["ion_formula"] == ion
+        assert p["charge"] == spec.charge
         top = next(x for x in p["peaks"] if x["offset"] == 0)
         assert top["mz"] == pytest.approx(mz, abs=0.02)
 
@@ -73,24 +83,106 @@ def test_charged_formula_and_errors():
                         ("CH4", "[M-2H2O+H]+"), ("C8H10N4O2", "[M+Foo]+")]:
         with pytest.raises(ValueError):
             iso.pattern(bad, adduct)
-    with pytest.raises(ValueError):
-        iso.pattern("C8H10N4O2", "[M+H]+", "R=1")
+    for bad_res in ("R=1", 0, -100, float("nan"), True):
+        with pytest.raises(ValueError):
+            iso.pattern("C8H10N4O2", "[M+H]+", bad_res)
 
 
-def test_similarity_is_a_cosine_with_unmatched_as_zero():
+def test_bounded_generator_handles_combinatorial_blowup():
+    # Sn10Se10 has huge combinatorial fine structure; bounded IsoOrderedGenerator must complete fast without OOM
+    t0 = time.monotonic()
+    p = iso.pattern("Sn10Se10", "[M]+", "Orbitrap 60k")
+    elapsed = time.monotonic() - t0
+    assert elapsed < 5.0
+    assert p["ion_formula"] == "Se10Sn10+"
+    assert len(p["peaks"]) >= 10
+    assert max(x["abundance"] for x in p["peaks"]) == pytest.approx(100.0)
+    assert min(x["abundance"] for x in p["peaks"]) >= iso.MIN_REL
+
+
+def test_instrument_resolution_scaling_and_custom_numeric():
+    # Orbitrap R(m/z) = R_200 * sqrt(200 / mz), FT-ICR R(m/z) = R_200 * (200 / mz), Q-TOF / numeric constant
+    assert iso.effective_resolution("Orbitrap 60k", 200.0) == pytest.approx(60000.0)
+    assert iso.effective_resolution("Orbitrap 60k", 800.0) == pytest.approx(30000.0)
+    assert iso.effective_resolution("Orbitrap 240k", 517.287) == pytest.approx(240000.0 * (200.0 / 517.287) ** 0.5)
+    assert iso.effective_resolution("FT-ICR 200k", 200.0) == pytest.approx(200000.0)
+    assert iso.effective_resolution("FT-ICR 200k", 800.0) == pytest.approx(50000.0)
+    assert iso.effective_resolution("Q-TOF 30k", 800.0) == pytest.approx(30000.0)
+    assert iso.effective_resolution(120000, 800.0) == pytest.approx(120000.0)
+    assert iso.effective_resolution("Unit mass", 200.0) is None
+
+    # Taurocholate C26H45NO7S [M-H]- (m/z ~514): M+3 fine peaks (34S+13C vs 13C3) merged at Orbitrap 60k, resolved at 240k / FT-ICR 200k / custom 120k
+    o60 = iso.pattern("C26H45NO7S", "[M-H]-", "Orbitrap 60k")
+    o240 = iso.pattern("C26H45NO7S", "[M-H]-", "Orbitrap 240k")
+    ft200 = iso.pattern("C26H45NO7S", "[M-H]-", "FT-ICR 200k")
+    custom_hi = iso.pattern("C26H45NO7S", "[M-H]-", 120000)
+    custom_lo = iso.pattern("C26H45NO7S", "[M-H]-", 30000)
+
+    assert [x["label"] for x in o60["peaks"] if x["offset"] == 3] == ["M+3"]
+    assert [x["label"] for x in o240["peaks"] if x["offset"] == 3] == ["M+3 (a)", "M+3 (b)"]
+    assert [x["label"] for x in ft200["peaks"] if x["offset"] == 3] == ["M+3 (a)", "M+3 (b)"]
+    assert [x["label"] for x in custom_hi["peaks"] if x["offset"] == 3] == ["M+3 (a)", "M+3 (b)"]
+    assert custom_hi["resolution"] == pytest.approx(120000.0)
+    assert [x["label"] for x in custom_lo["peaks"] if x["offset"] == 3] == ["M+3"]
+
+
+def test_merge_does_not_chain_across_weak_flanking_peaks():
+    # R = 1000 at m/z 100 -> FWHM = 0.1 Da; 4 peaks spaced 0.8 FWHM (0.08 Da) apart
+    # Strong central pair merges into centroid 100.12; outer weak peaks are 1.2 FWHM away -> 3 clusters (no chaining)
+    fine = [(100.00, 10.0), (100.08, 100.0), (100.16, 100.0), (100.24, 10.0)]
+    merged = iso._merge(fine, 1000)
+    assert len(merged) == 3
+    assert [mz for mz, _ in merged] == pytest.approx([100.00, 100.12, 100.24], abs=1e-6)
+    assert [ab for _, ab in merged] == pytest.approx([10.0, 200.0, 10.0], abs=1e-6)
+
+
+def test_jensen_shannon_isotope_similarity():
     p = iso.pattern("C8H10N4O2", "[M+H]+", "Q-TOF 30k")["peaks"]
     perfect = [(x["mz"], x["abundance"]) for x in p]
+
+    # Perfect match, 5x intensity scaling, and far junk + 1% shoulder
     assert iso.similarity(p, perfect, "Q-TOF 30k")["score"] == pytest.approx(1.0)
-    assert iso.similarity(p, [(x["mz"] + 0.0001, 5 * x["abundance"]) for x in p], "Q-TOF 30k")["score"] == pytest.approx(1.0)   # 与强度尺度无关
+    assert iso.similarity(p, [(x["mz"] + 0.0001, 5 * x["abundance"]) for x in p], "Q-TOF 30k")["score"] == pytest.approx(1.0)
+    junk = iso.similarity(p, perfect + [(300.0, 1e6), (p[0]["mz"] + 0.0004, 1.0)], "Q-TOF 30k")
+    assert junk["score"] == pytest.approx(1.0) and junk["extra"] == []
+
+    # Realistic ±15% intensity noise on M+1 / M+2 stays >= 0.90
+    noisy_a = [(p[0]["mz"], 100.0), (p[1]["mz"], p[1]["abundance"] * 1.15), (p[2]["mz"], p[2]["abundance"] * 0.85)]
+    noisy_b = [(p[0]["mz"], 100.0), (p[1]["mz"], p[1]["abundance"] * 0.85), (p[2]["mz"], p[2]["abundance"] * 1.15)]
+    assert iso.similarity(p, noisy_a, "Q-TOF 30k")["score"] >= 0.90
+    assert iso.similarity(p, noisy_b, "Q-TOF 30k")["score"] >= 0.90
+
+    # Caffeine vs M-only (< 0.80)
     only_m = iso.similarity(p, perfect[:1], "Q-TOF 30k")
-    assert only_m["score"] == pytest.approx(100 / (100 ** 2 + 10.39 ** 2 + 0.9 ** 2) ** 0.5, abs=1e-3)
+    assert only_m["score"] < 0.80
     assert [r["obs_mz"] is None for r in only_m["rows"]] == [False, True, True]
-    junk = perfect + [(300.0, 1e6), (195.0877 + 0.0004, 1)]            # 无匹配的峰被忽略；每个观测峰只用一次
-    assert iso.similarity(p, junk, "Q-TOF 30k")["score"] == pytest.approx(1.0)
-    assert iso.similarity(p, [(500.0, 100)], "Q-TOF 30k")["score"] == 0.0
-    wrong = iso.similarity(p, [(x["mz"], v) for x, v in zip(p, (100, 80, 60))], "Q-TOF 30k")["score"]
-    assert wrong < 0.9
-    assert iso.similarity(p, [(195.30, 100)], "Unit mass")["score"] > 0.9 and iso.similarity(p, [(195.30, 100)], "Q-TOF 30k")["score"] == 0.0
+
+    # Caffeine vs C35-like pattern (M+1=40%, M+2=8%) < 0.80
+    c35_like = [(p[0]["mz"], 100.0), (p[1]["mz"], 40.0), (p[2]["mz"], 8.0)]
+    assert iso.similarity(p, c35_like, "Q-TOF 30k")["score"] < 0.80
+
+    # Non-Cl vs Cl (M+2=32%) < 0.80, both at M+2 and at 37Cl mass defect; Cl vs Non-Cl < 0.80
+    assert iso.similarity(p, [(p[0]["mz"], 100.0), (p[1]["mz"], p[1]["abundance"]), (p[2]["mz"], 32.0)], "Q-TOF 30k")["score"] < 0.80
+    cl_shift = iso.similarity(p, [(p[0]["mz"], 100.0), (p[1]["mz"], p[1]["abundance"]), (p[0]["mz"] + 1.99705, 32.0)], "Q-TOF 30k")
+    assert cl_shift["score"] < 0.80 and cl_shift["extra"]
+    cl_pat = iso.pattern("C6H5Cl", "[M+H]+", "Q-TOF 30k")["peaks"]
+    assert iso.similarity(cl_pat, [(cl_pat[0]["mz"], 100.0), (cl_pat[1]["mz"], cl_pat[1]["abundance"])], "Q-TOF 30k")["score"] < 0.80
+
+    # Non-B vs Boron (M-1=25%) < 0.80 with extra non-empty
+    boron = iso.similarity(p, [(p[0]["mz"] - 0.99637, 25.0)] + perfect, "Q-TOF 30k")
+    assert boron["score"] < 0.80 and boron["extra"] and boron["extra"][0]["offset"] == -1
+
+    # Non-S vs 34S @ Orbitrap 60k penalized with extra non-empty
+    po = iso.pattern("C8H10N4O2", "[M+H]+", "Orbitrap 60k")["peaks"]
+    perfect_o = [(x["mz"], x["abundance"]) for x in po]
+    s34 = iso.similarity(po, perfect_o + [(po[0]["mz"] + 1.99580, 4.5)], "Orbitrap 60k")
+    assert s34["score"] < 0.90 and s34["extra"] and s34["extra"][0]["offset"] == 2
+
+    # Unmatched spectrum -> 0.0; Unit mass (0.5 Da) matches shifted peaks (> 0.90) while Q-TOF 30k gives 0.0
+    assert iso.similarity(p, [(500.0, 100.0)], "Q-TOF 30k")["score"] == 0.0
+    shifted = [(195.30, 100.0), (196.30, 10.4)]
+    assert iso.similarity(p, shifted, "Unit mass")["score"] > 0.90
+    assert iso.similarity(p, shifted, "Q-TOF 30k")["score"] == 0.0
 
 
 # ---------------------------------------------------------------- pages
@@ -139,15 +231,55 @@ def test_theory_auto_from_old_inputs_means_the_default_adduct():
     assert r.status_code == 200 and r.json()["outputs"]["theory"]["values"]["Ion formula"] == "C8H9N4O2-"
 
 
+def test_theory_formula_mode_and_charge_handling():
+    # Dedicated "Formula" mode accepts short/ambiguous formulas (CO, HCl) and charged formulas (C5H14NO+, C2H3O2-) locally
+    cases = [
+        ("CO", "Positive", "[M+H]+", "CHO+", "29.0022"),
+        ("HCl", "Positive", "[M+H]+", "H2Cl+", "36.9840"),
+        ("C5H14NO+", "Positive", "[M]+", "C5H14NO+", "104.1070"),
+        ("C2H3O2-", "Negative", "[M]-", "C2H3O2-", "59.0139"),
+    ]
+    for formula, mode, adduct, ion_formula, expected_mz in cases:
+        r = _theory(structure={"mode": "Formula", "value": formula},
+                    precursor={"precursor_mz": "", "ion_mode": mode, "adduct": adduct},
+                    resolution="Orbitrap 60k")
+        assert r.status_code == 200, (formula, r.text)
+        body = r.json()
+        vals = body["outputs"]["theory"]["values"]
+        assert vals["Ion formula"] == ion_formula
+        assert vals["Precursor m/z"] == {"value": expected_mz, "note": adduct}
+        assert body["warnings"] == []
+
+    # Anion SMILES with mismatched adduct warns suggesting [M]- (never [M]+)
+    anion_r = _theory(structure={"mode": "SMILES / InChI", "value": "CC(=O)[O-]"},
+                      precursor={"precursor_mz": "", "ion_mode": "Negative", "adduct": "[M-H]-"},
+                      resolution="Orbitrap 60k")
+    assert anion_r.status_code == 200, anion_r.text
+    anion_warns = anion_r.json()["warnings"]
+    assert any("[M]-" in w and "[M]+" not in w for w in anion_warns)
+
+    # Anion SMILES with intact [M]- does not warn
+    anion_ok = _theory(structure={"mode": "SMILES / InChI", "value": "CC(=O)[O-]"},
+                       precursor={"precursor_mz": "", "ion_mode": "Negative", "adduct": "[M]-"},
+                       resolution="Orbitrap 60k")
+    assert anion_ok.status_code == 200 and anion_ok.json()["warnings"] == []
+
+    # Doubly charged [M+2H]2+ formats ion formula with space before charge: "C8H12N4O2 2+"
+    doubly = _theory(precursor={"precursor_mz": "", "ion_mode": "Positive", "adduct": "[M+2H]2+"})
+    assert doubly.status_code == 200, doubly.text
+    vals = doubly.json()["outputs"]["theory"]["values"]
+    assert vals["Ion formula"] == "C8H12N4O2 2+"
+    assert vals["Precursor m/z"] == {"value": "98.0475", "note": "[M+2H]2+"}
+
+
 def test_isotope_match_page_is_gone_and_formula_moved():
     ids = [m["id"] for m in MODULES]
     assert "ms1_match" not in ids
-    assert [m["id"] for m in MODULES if m["subgroup"] == "ms1"] == ["ms1_search", "ms1_theory"]
-    ms2 = [m["id"] for m in MODULES if m["subgroup"] == "ms2"]
-    assert ms2.index("ms2_library") < ms2.index("ms1_formula") <= ms2.index("ms2_library") + 2      # right after the library pages (Reference Spectra may sit between)
-    assert ms2[ms2.index("ms2_library"):ms2.index("ms1_formula")] in (["ms2_library"], ["ms2_library", "ms2_reference"])
+    assert [m["id"] for m in MODULES if m["subgroup"] == "ms1"] == ["ms1_search", "ms1_theory", "ms1_formula"]
+    assert "ms1_formula" not in [m["id"] for m in MODULES if m["subgroup"] == "ms2"]
     assert next(m["title"] for m in MODULES if m["id"] == "ms1_search") == "Mass Search"
     assert next(m["title"] for m in MODULES if m["id"] == "ms1_theory") == "Theoretical"
+    assert next(m["title"] for m in MODULES if m["id"] == "ms1_formula") == "Formula Annotation"
     assert all("ms1_match" not in s["modules"] for p in PIPELINES for s in p["stages"])
 
 
@@ -166,6 +298,7 @@ def test_search_without_isotope_ms_has_no_scores():
     body = _search().json()
     g = _groups(body)["C8H10N4O2 · [M+H]+"]
     assert "isotope" not in g["meta"] and "help" not in g and body["warnings"] == []
+    assert "isotope_plot" not in body["outputs"]
 
 
 def test_search_scores_and_keeps_good_groups():
@@ -174,6 +307,44 @@ def test_search_scores_and_keeps_good_groups():
     g = _groups(body)["C8H10N4O2 · [M+H]+"]
     assert "isotope 1.00" in g["meta"] and g["help"][0].startswith("Isotope score 1.00")
     assert body["warnings"] == [] and body["outputs"]["summary"]["values"]["Compounds"] == "3"
+    assert "isotope_plot" in body["outputs"] and body["outputs"]["isotope_plot"]["plotly"]["data"]
+
+
+def test_search_ranks_by_isotope_score_and_builds_mirror_plot(monkeypatch):
+    # Real isobaric pair within 3 ppm: C15H12N2O ([M+H]+ 237.10224) and C7H16N4O3S ([M+H]+ 237.10159)
+    m_cbz = adduct_math.ion_mz_and_formula("C15H12N2O", "[M]+")[0] + adduct_math.ELECTRON
+    m_s = adduct_math.ion_mz_and_formula("C7H16N4O3S", "[M]+")[0] + adduct_math.ELECTRON
+    fake = fp.FakePubChem([
+        fp.compound(2554, "Carbamazepine", "C15H12N2O", m_cbz, [fp.HMDB], 300, inchikey="FFGPTBGBPIWUKO-UHFFFAOYSA-N"),
+        fp.compound(990001, "Sulfur isobar", "C7H16N4O3S", m_s, [fp.HMDB], 200, inchikey="SULFURISOBARXX-UHFFFAOYSA-N"),
+    ])
+    monkeypatch.setattr(em, "_http", fake)
+    em._get_json.cache_clear()
+
+    # Observed m/z 237.1018 is closer to C7H16N4O3S (+0.9 ppm) than C15H12N2O (-1.9 ppm)
+    mz = 237.1018
+    no_ms1 = _search(precursor={"precursor_mz": f"{mz:.4f}", "ion_mode": "Positive", "adduct": "[M+H]+"}).json()
+    assert [g["title"] for g in no_ms1["outputs"]["hits"]["groups"]] == ["C7H16N4O3S · [M+H]+", "C15H12N2O · [M+H]+"]
+    assert "isotope_plot" not in no_ms1["outputs"]
+
+    # Provide Carbamazepine-like MS1 shifted to mz = 237.1018: both pass 0.80, but higher isotope score (1.00 vs 0.82) ranks 1st
+    pat_cbz = iso.pattern("C15H12N2O", "[M+H]+", "Q-TOF 30k")
+    shift = mz - pat_cbz["mono_mz"]
+    ms1_text = "\n".join(f"{p['mz'] + shift:.4f} {p['abundance']:.2f}" for p in pat_cbz["peaks"])
+    with_ms1 = _search(precursor={"precursor_mz": f"{mz:.4f}", "ion_mode": "Positive", "adduct": "[M+H]+"},
+                       ms1=ms1_text, resolution="Q-TOF 30k", isotope_min="0.8").json()
+    groups = with_ms1["outputs"]["hits"]["groups"]
+    assert [g["title"] for g in groups] == ["C15H12N2O · [M+H]+", "C7H16N4O3S · [M+H]+"]
+    assert "isotope 1.00" in groups[0]["meta"]
+    assert with_ms1["outputs"]["summary"]["values"]["Closest hit"]["value"] == "Carbamazepine"
+
+    # Mirror plot compares observed MS1 (positive y) vs theoretical pattern of top-ranked group (negative y)
+    mirror = with_ms1["outputs"]["isotope_plot"]
+    assert mirror["plotly"]["data"] and mirror["peaks"]
+    ys = [y for tr in mirror["plotly"]["data"] for y in (tr.get("y") or []) if y is not None]
+    assert any(y > 0 for y in ys) and any(y < 0 for y in ys)
+    ann_texts = [a.get("text", "") for a in mirror["plotly"]["layout"].get("annotations", [])]
+    assert any("C15H12N2O [M+H]+" in t and "score 1.00" in t for t in ann_texts)
 
 
 def test_search_hides_groups_below_the_threshold():

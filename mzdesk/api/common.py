@@ -22,7 +22,27 @@ from mzdesk.shared.spectrum import USIError, fetch_usi, first_record, parse_spec
 RDLogger.DisableLog("rdApp.*")
 
 MISSING = "—"
-_FORMULA = re.compile(r"^(?:[A-Z][a-z]?\d*)+$")
+_FORMULA = re.compile(r"^(?:[A-Z][a-z]?\d*)+\Z")
+_ELEMENT_TOKEN = re.compile(r"([A-Z][a-z]?)(\d*)")
+_ISOTOPE_BRACKET = re.compile(r"\[\d+[A-Za-z]")
+_ISOTOPE_SYMBOLS = frozenset({"D", "T"})
+_CHARGE_SEP_NUM_FIRST = re.compile(r"^(.+?)(?:[ \t]*\^[ \t]*|[ \t]+)(\d+)([+\-\u2212])\Z")
+_CHARGE_SEP_SIGN_FIRST = re.compile(r"^(.+?)(?:[ \t]*\^[ \t]*|[ \t]+)([+\-\u2212])(\d*)\Z")
+_CHARGE_TRAILING = re.compile(r"^(.+?)([+\-\u2212])(\d*)\Z")
+
+
+def _load_elements():
+    table = Chem.GetPeriodicTable()
+    elements = set()
+    for z in range(1, 200):
+        try:
+            elements.add(table.GetElementSymbol(z))
+        except Exception:
+            break
+    return frozenset(elements)
+
+
+_ELEMENTS = _load_elements()
 
 
 class InputError(ValueError):
@@ -73,18 +93,69 @@ def flag(inputs, key, label):
     raise InputError(f"{label} must be true or false.")
 
 
+def validate_formula(s, *, allow_charge=True):
+    """Validate and normalize a plain element formula with optional charge suffix.
+
+    Supports neutral formulas (C8H10N4O2, CO, HCl, NaCl, CH3COOH) and optional charge suffixes
+    (C5H14NO+, C2H3O2-, C12H14N2+2, SO4-2, SO4 2-, SO4^2- -> normalized to SO4-2).
+    Rejects empty strings, zero/leading-zero counts, unknown element symbols, and isotope labels/brackets.
+    """
+    if not isinstance(s, str):
+        raise InputError("molecular formula is required.")
+    raw = s.strip()
+    if not raw:
+        raise InputError("molecular formula is required.")
+
+    body, charge_sign, charge_digits = raw, "", ""
+    for pattern, num_first in (
+        (_CHARGE_SEP_NUM_FIRST, True),
+        (_CHARGE_SEP_SIGN_FIRST, False),
+        (_CHARGE_TRAILING, False),
+    ):
+        m = pattern.match(raw)
+        if m:
+            body = m.group(1)
+            charge_digits, charge_sign = (m.group(2), m.group(3)) if num_first else (m.group(3), m.group(2))
+            break
+
+    charge_suffix = ""
+    if charge_sign:
+        if not allow_charge:
+            raise InputError(f"invalid formula '{raw}': charge suffix is not allowed; enter a neutral formula such as C8H10N4O2.")
+        if charge_digits:
+            if charge_digits.startswith("0"):
+                raise InputError(f"invalid formula '{raw}': charge magnitude must be a positive integer.")
+            mag = int(charge_digits)
+        else:
+            mag = 1
+        sign = "-" if charge_sign == "\u2212" else charge_sign
+        charge_suffix = sign if mag == 1 else f"{sign}{mag}"
+
+    if _ISOTOPE_BRACKET.search(body):
+        raise InputError(f"invalid formula '{raw}': isotope brackets such as [13C] are not supported; use plain element symbols.")
+    if not _FORMULA.match(body):
+        raise InputError(f"invalid formula '{raw}': use plain element symbols and positive counts (e.g. C8H10N4O2, CO, C5H14NO+).")
+
+    for el, count in _ELEMENT_TOKEN.findall(body):
+        if el in _ISOTOPE_SYMBOLS:
+            raise InputError(f"invalid formula '{raw}': isotope label '{el}' is not supported; use plain element symbols (H instead of {el}).")
+        if el not in _ELEMENTS:
+            raise InputError(f"invalid formula '{raw}': unknown element symbol '{el}'.")
+        if count and (count.startswith("0") or int(count) <= 0):
+            raise InputError(f"invalid formula '{raw}': count for element '{el}' must be a positive integer.")
+
+    return body + charge_suffix
+
+
 def is_formula(s):
     """True for a plain element formula such as C8H10N4O2 (every symbol a real element)."""
-    if not s or not _FORMULA.match(s):
+    if not isinstance(s, str) or not s or s != s.strip():
         return False
-    table = Chem.GetPeriodicTable()
-    for el in re.findall(r"[A-Z][a-z]?", s):
-        try:
-            if table.GetAtomicNumber(el) <= 0:
-                return False
-        except Exception:
-            return False
-    return True
+    try:
+        validate_formula(s, allow_charge=False)
+        return True
+    except InputError:
+        return False
 
 
 def has_isotope_labels(smiles):
@@ -111,8 +182,10 @@ def note_isotope_labels(warnings, smiles, what):
 def structure(inputs, key="structure", label="Structure", *, required=True, allow_formula=False, warnings=None):
     """Structure field -> {"kind": "smiles", "smiles": ...} | {"kind": "formula", "formula": ...} | None.
 
-    SMILES / InChI mode accepts SMILES or an InChI string. Name / ID / Formula mode accepts a formula
-    where the page allows one; anything else is resolved to a SMILES by mzdesk.identity.resolve.
+    SMILES / InChI mode accepts SMILES or an InChI string. Formula mode validates a plain element
+    formula (with optional charge suffix) locally where the page allows one. Name / ID / Formula mode
+    accepts a neutral formula with digits where the page allows one; anything else is resolved to a
+    SMILES by mzdesk.identity.resolve.
     ``warnings`` (a list, optional) receives the ambiguity note for an input that is both a formula
     and a valid SMILES (CO, NO, ...): a structure page cannot know which one the user meant.
     Isotope labels are kept in the SMILES; a page whose outputs ignore them says so with note_isotope_labels.
@@ -127,6 +200,13 @@ def structure(inputs, key="structure", label="Structure", *, required=True, allo
         if required:
             raise InputError(f"{label}: draw a structure first." if mode == "Draw" else f"{label} is required.")
         return None
+    if mode == "Formula":
+        if not allow_formula:
+            raise InputError(f"{label}: this page needs a structure, not a molecular formula.")
+        try:
+            return {"kind": "formula", "formula": validate_formula(s)}
+        except InputError as exc:
+            raise InputError(f"{label}: {exc}") from None
     if mode == "Name / ID / Formula":
         from mzdesk.identity import resolve
         detected = resolve.detect(s)
@@ -159,7 +239,13 @@ def structure(inputs, key="structure", label="Structure", *, required=True, allo
             if warnings is not None:
                 warnings.append(f"{label}: an aromatic N in the SMILES had no H ([nH]); read as {fixed}.")
             return {"kind": "smiles", "smiles": fixed}
-        hint = " For a formula, choose Name / ID / Formula." if allow_formula and is_formula(s) else ""
+        hint = ""
+        if allow_formula:
+            try:
+                validate_formula(s)
+                hint = " For a formula, switch to Formula or Name / ID / Formula."
+            except InputError:
+                pass
         raise InputError(f"{label}: invalid SMILES. {err}{hint}")
     return {"kind": "smiles", "smiles": s}
 

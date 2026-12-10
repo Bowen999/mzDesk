@@ -56,3 +56,49 @@ def test_the_engine_cache_tells_tolerances_apart():
 def test_a_list_pair_is_accepted_like_a_tuple():
     cands = bd.annotate_formula(PRECURSOR_PLUS_14, True, "[M+H]+", None, "", tuple(MS2), (), [20, 20], False)["candidates"]
     assert CAFFEINE in [c["formula"] for c in cands]
+
+
+def test_msbuddy_singleton_reused_across_config_switches_and_clears_data_on_error(monkeypatch):
+    from msbuddy import MsbuddyConfig
+    from msbuddy.base import MetaFeature
+
+    cl_mz = bd.ion_mz_and_formula("C8H9ClN4O2", "[M+H]+")[0]
+
+    def make_mf():
+        return MetaFeature(identifier=0, mz=cl_mz, charge=1, rt=None, adduct="[M+H]+", ms1=None, ms2=None)
+
+    runs = []
+    for instr, halogen in (("orbitrap", False), ("qtof", True), ("orbitrap", False), ("qtof", False)):
+        meta = bd._run_buddy(make_mf(), MsbuddyConfig(ms_instr=instr, halogen=halogen))
+        eng = bd._BUDDY_ENGINE
+        assert eng is not None
+        assert not eng.data                                                       # clear_data() ran after the query
+        runs.append((eng, eng.config.ms1_tol, eng.config.db_mode,
+                     [str(c.formula) for c in (meta.candidate_formula_list or [])]))
+
+    # Exact same Msbuddy singleton reused across orbitrap <-> qtof and halogen=False <-> True
+    engines = [r[0] for r in runs]
+    assert len({id(e) for e in engines}) == 1
+    assert [(r[1], r[2]) for r in runs] == [(5, 0), (10, 1), (5, 0), (10, 0)]
+    assert "C8H9ClN4O2" not in runs[0][3]
+    assert "C8H9ClN4O2" in runs[1][3]
+    assert "C8H9ClN4O2" not in runs[2][3]
+    assert "C8H9ClN4O2" not in runs[3][3]
+
+    # clear_data() must still run in finally when annotate_formula raises
+    engine = engines[0]
+    orig_clear = engine.clear_data
+    cleared = []
+
+    def spy_clear():
+        cleared.append(True)
+        return orig_clear()
+
+    def boom():
+        raise RuntimeError("simulated buddy failure")
+
+    monkeypatch.setattr(engine, "clear_data", spy_clear)
+    monkeypatch.setattr(engine, "annotate_formula", boom)
+    with pytest.raises(RuntimeError, match="simulated buddy failure"):
+        bd._run_buddy(make_mf(), MsbuddyConfig(ms_instr="orbitrap", halogen=False))
+    assert cleared == [True] and not engine.data

@@ -36,6 +36,8 @@ from mzdesk.inorganic.data import ELEMENT_SYMBOLS, MATRIX_ELEMENTS, PARTICLE_PRE
 
 ADDUCTS_POS = ["Auto", "[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M+H-H2O]+", "[2M+H]+"]
 ADDUCTS_NEG = ["Auto", "[M-H]-", "[M+Cl]-", "[M+HCOO]-", "[M+CH3COO]-", "[M-H-H2O]-", "[2M-H]-"]
+MS1_ADDUCTS_POS = ["Auto", "[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M+H-H2O]+", "[M+H-2H2O]+", "[M+ACN+H]+", "[2M+H]+", "[M+2H]2+"]
+MS1_ADDUCTS_NEG = ["Auto", "[M-H]-", "[M+Cl]-", "[M+HCOO]-", "[M+CH3COO]-", "[M]-", "[M-H-H2O]-", "[M-H-CO2]-", "[2M-H]-", "[M-2H]2-"]
 # 引擎各自支持的加合物（Auto = [M+H]+ / [M-H]-）
 METFRAG_ADDUCTS = {"Positive": ["Auto", "[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+",
                                 "[M+H-H2O]+", "[M+H-2H2O]+", "[M+C3H10N]+", "[M+2Na-H]+"],
@@ -65,6 +67,7 @@ AVAILABILITY_CONTEXTS = [
 ]
 # The extra structure-field mode of Lipid Fragment Explanation: a lipid shorthand, read by mzdesk.lipid_name_map (local, no lookup)
 LIPID_NAME_MODE = "Lipid name"
+FORMULA_MODE = "Formula"
 
 
 # ---- 字段 ----
@@ -542,22 +545,27 @@ MODULES = [
 
     # ---- MS1 ----
     module("ms1_search", "Mass Search", "A", "Precursor m/z → matching database compounds",
-        [precursor(), number("tol_ppm", "Mass tolerance (ppm)", 5.0, 0.1), multiselect("databases", "Exact-mass databases", DATABASES, ["HMDB", "PubChem"]),
+        [precursor(adducts={"Positive": MS1_ADDUCTS_POS, "Negative": MS1_ADDUCTS_NEG}), select("tol_unit", "Tolerance unit", ["ppm", "Da"], "ppm"),
+         number("tol_ppm", "Mass tolerance (ppm)", 5.0, 0.1), number("tol_da", "Mass tolerance (Da)", 0.5, 0.01),
+         multiselect("databases", "Exact-mass databases", DATABASES, ["HMDB", "PubChem"]),
          ms1(), select("resolution", "Resolution", list(RESOLUTIONS)), number("isotope_min", "Isotope score threshold", 0.8, 0.05)],
-        [cards([("Compounds", "", "Counted per PubChem CID."),
+        [cards([("Compounds", "", "Counted per 2D connectivity (stereoisomers sharing a 2D InChIKey are grouped)."),
                 ("Formulas", ""), ("Closest hit", ""), ("Databases searched", "")],
                "Summary", id="summary", style="metric"),
+         figure("Isotope comparison · top group", id="isotope_plot",
+                help="Up: observed MS1. Down: theoretical pattern of the top-ranked passing group."),
          grouptable(["Name", "IDs", "PubChem CID"], "Exact-mass hits", id="hits",
-                    help=["One group per formula and adduct, closest first.", "Groups below the isotope threshold are hidden."])],
+                    help=["One group per formula and adduct, closest first (or best isotope fit when MS1 is given).",
+                          "Groups below the isotope threshold are hidden. Hover a name for its 2D structure."])],
         subgroup="ms1", live=True,
-        example={"precursor": _prec("130.1087"), "tol_ppm": "5", "databases": ["HMDB", "PubChem"],
+        example={"precursor": _prec("130.1087"), "tol_unit": "ppm", "tol_ppm": "5", "databases": ["HMDB", "PubChem"],
                  "ms1": METFORMIN_MS1, "resolution": "Unit mass", "isotope_min": "0.8"}, example_label="Metformin",
         network="Mass Search queries PubChem through NCBI E-utilities and PUG REST; every database is searched in its PubChem copy.",
         based_on=["PubChem", "IsoSpecPy"]),
 
     module("ms1_theory", "Theoretical", "A", "Compound or formula + adduct → precursor m/z, isotope pattern",
-        [structure(label="Compound or formula"),
-         precursor(label="Adduct", adducts={"Positive": ADDUCTS_POS[1:], "Negative": ADDUCTS_NEG[1:]}, mz=False),
+        [dict(structure(label="Compound or formula"), modes=["Name / ID / Formula", FORMULA_MODE, "Draw", "SMILES / InChI"], allow_formula=True),
+         precursor(label="Adduct", adducts={"Positive": MS1_ADDUCTS_POS[1:], "Negative": MS1_ADDUCTS_NEG[1:]}, mz=False),
          select("resolution", "Resolution", list(RESOLUTIONS))],
         [cards([("Precursor m/z", "theoretical", "Ion with the most abundant isotope of each element (M)."),
                 ("Ion formula", ""), ("Most abundant peak", "")], "Theory", id="theory", style="metric"),
@@ -566,6 +574,22 @@ MODULES = [
          figure("Theoretical isotope pattern", id="pattern_plot")],
         subgroup="ms1", live=True, example={"structure": _name("crisaborole"), "precursor": _prec("", adduct="[M+H]+"), "resolution": "Orbitrap 60k"}, example_label="Crisaborole",
         based_on=["IsoSpecPy", "mzDesk"]),
+
+    module("ms1_formula", "Formula Annotation", "A", "Precursor m/z + isotopes + MS2 → ranked molecular formulas",
+        [precursor(adducts=BUDDY_ADDUCTS), ms1(), spectrum(label="MS2 spectrum (optional)"),
+         select("instrument", "Instrument", ["Orbitrap", "Q-TOF", "FT-ICR", "Custom"]),
+         number("ms1_tol", "MS1 tolerance (ppm)", 5.0, 0.5),
+         number("ms2_tol", "MS2 tolerance (ppm)", 10.0, 0.5),
+         text("formula", "Formula (optional)", placeholder="C8H10N4O2"),
+         checkbox("halogen", "Include halogens (F, Cl, Br, I)"),
+         number("explain_rank", "Explain MS2 with candidate #", 1, 1)],
+        [cards([("Top formula", ""), ("Adduct used", ""), ("MS1 isotope peaks used", "")], id="summary", style="metric"),
+         table(["Rank", "Adduct", "Formula", "Theoretical m/z", "Δ ppm", "Probability", "FDR", "MS1 isotope similarity"], "Formula candidates", id="candidates"),
+         figure("MS2 fragment formulas · selected candidate", id="fragments_plot"),
+         table(["m/z", "Rel. intensity (%)", "Fragment formula", "Δ ppm", "Neutral loss", "NL formula", "Other fits"], "MS2 fragments", id="fragments")],
+        subgroup="ms1", live=True,
+        example={"precursor": _prec("237.1022"), "ms1": CARBAMAZEPINE_MS1, "ms2": _paste(CARBAMAZEPINE_MASSBANK_MS2)}, example_label="Carbamazepine",
+        based_on=["BUDDY", "IsoSpecPy"]),
 
     # ---- Spectrum（subgroup id 仍是 ms2）----
     module("ms2_clean", "Spectrum Cleanup", "B", "MS2 spectrum → cleaned spectrum in every common format",
@@ -636,19 +660,6 @@ MODULES = [
                            "With my spectrum: the scores and a mirror plot."])],
         subgroup="ms2", live=True, example={"structure": _name("caffeine")}, example_label="Caffeine",
         based_on=["MassBank", "GNPS", "RDKit", "ms_entropy"]),
-
-    module("ms1_formula", "Formula Annotation", "A", "Precursor m/z + isotopes + MS2 → ranked molecular formulas",
-        [precursor(adducts=BUDDY_ADDUCTS), ms1(), spectrum(label="MS2 spectrum (optional)"),
-         select("instrument", "Instrument", ["Orbitrap", "Q-TOF", "FT-ICR"]),
-         text("formula", "Formula (optional)", placeholder="C8H10N4O2"),
-         checkbox("halogen", "Include halogens (F, Cl, Br, I)")],
-        [cards([("Top formula", ""), ("Adduct used", ""), ("MS1 isotope peaks used", "")], id="summary", style="metric"),
-         table(["Rank", "Formula", "Theoretical m/z", "Δ ppm", "Probability", "FDR", "MS1 isotope similarity"], "Formula candidates", id="candidates"),
-         figure("MS2 fragment formulas · top candidate", id="fragments_plot"),
-         table(["m/z", "Rel. intensity (%)", "Fragment formula", "Δ ppm", "Neutral loss", "Other fits"], id="fragments")],
-        subgroup="ms2", live=True,
-        example={"precursor": _prec("237.1022"), "ms1": CARBAMAZEPINE_MS1, "ms2": _paste(CARBAMAZEPINE_MASSBANK_MS2)}, example_label="Carbamazepine",
-        based_on=["BUDDY"]),
 
     module("ms2_structure", "Structure Prediction", "A", "Precursor + MS2 spectrum → ranked candidate structures",
         [precursor(adducts=MSFINDER_ADDUCTS), spectrum(label="MS2 spectrum"), ms1(),
@@ -936,7 +947,7 @@ MODULES = [
 ]
 
 
-# ---- Form metadata (Spectrum pages) ----
+# ---- Form metadata (MS1 & Spectrum pages) ----
 # Keys are optional and only added when used, so the field serialisation of other pages is unchanged.
 #   section / form_order : the frontend groups fields into sections (in this order)
 #   required             : a star, aria-required and a pre-flight check before POST
@@ -979,6 +990,32 @@ def _configure_forms(module_id, sections, *, required=(), required_when=None, he
             fields[fid]["help"] = text
 
 
+_configure_forms("ms1_search",
+    [("Query", ["precursor", "tol_unit", "tol_ppm", "tol_da", "databases"]),
+     ("Isotope filter (optional)", ["ms1", "resolution", "isotope_min"])],
+    required=("precursor", "databases"),
+    auto_labels={"precursor": "Auto (common adducts)"},
+    visible={"tol_ppm": {"field": "tol_unit", "equals": "ppm"},
+             "tol_da": {"field": "tol_unit", "equals": "Da"},
+             "resolution": {"field": "ms1", "empty": False},
+             "isotope_min": {"field": "ms1", "empty": False}},
+    help={"tol_da": "Fixed Da window (up to 1 Da), useful for unit-mass instruments.",
+          "ms1": "Optional MS1 isotope peaks to score, rank and filter formula groups."})
+_configure_forms("ms1_theory",
+    [("Input", ["structure", "precursor", "resolution"])],
+    required=("structure",), allow_formula=("structure",))
+_configure_forms("ms1_formula",
+    [("Query", ["precursor", "ms1", "ms2"]),
+     ("Formula search", ["instrument", "ms1_tol", "ms2_tol", "formula", "halogen", "explain_rank"])],
+    required=("precursor",), header_fallback=("precursor",),
+    auto_labels={"precursor": "Auto (rank adducts)"},
+    visible={"ms1_tol": {"field": "instrument", "equals": "Custom"},
+             "ms2_tol": {"field": "instrument", "equals": "Custom"},
+             "halogen": {"field": "formula", "empty": True},
+             "explain_rank": {"field": "formula", "empty": True}},
+    help={"precursor": "Required unless the MS2 header has it. Auto compares the mode's adducts.",
+          "formula": "Skips ranking; explains MS2 and scores MS1 isotopes with this neutral formula.",
+          "explain_rank": "Choose which ranked candidate (1–10) to explain the MS2 spectrum with."})
 _configure_forms("ms2_clean",
     [("Spectrum", ["spectrum", "precursor_mz", "ion_mode"]),
      ("Cleaning", ["noise_pct", "normalize", "remove_precursor", "precursor_tol", "sort_by"])],
@@ -1001,12 +1038,6 @@ _configure_forms("ms2_library",
     auto_labels={"precursor": "Auto (any adduct)"},
     help={"precursor": "Required unless the spectrum header has it. Auto = any adduct.",
           "metrics": "Hits are ranked by the first selected metric in list order."})
-_configure_forms("ms1_formula",
-    [("Query", ["precursor", "ms1", "ms2"]), ("Formula search", ["instrument", "formula", "halogen"])],
-    required=("precursor",), header_fallback=("precursor",),
-    help={"precursor": "Required unless the MS2 header has it.",
-          "formula": "Skips ranking; the MS2 is explained with this neutral formula.",
-          "halogen": "Ignored when a formula is given."})
 _configure_forms("ms2_structure",
     [("Query", ["precursor", "ms2", "ms1"]), ("Search scope", ["halogen", "silicon", "extended"])],
     required=("precursor", "ms2"), header_fallback=("precursor",),

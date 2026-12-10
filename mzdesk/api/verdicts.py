@@ -214,7 +214,9 @@ def ms1_formula(i, o):
         return "No formula fits the precursor within the tolerance."
     adduct = _card(o, "summary", "Adduct used")
     rows = _rows(o, "candidates")
-    prob = _text(rows[0][4]) if rows and len(rows[0]) > 4 else None
+    row0 = rows[0] if rows else []
+    prob_col = 5 if len(row0) >= 8 or (len(row0) > 1 and _text(row0[1]).startswith("[")) else 4
+    prob = _text(row0[prob_col]) if len(row0) > prob_col else None
     return (f"Top formula {_b(top)}" + (f" as {adduct}" if adduct else "") + (f", probability {prob}" if prob and prob != "—" else "")
             + (f"; {len(rows)} candidates." if len(rows) > 1 else "."))
 
@@ -223,27 +225,33 @@ def ms1_search(i, o):
     n = _card(o, "summary", "Compounds")
     if n is None:
         return None
-    try:
-        tol = f"{float(i.get('tol_ppm') or 5):g}"
-    except (TypeError, ValueError):
-        tol = "5"
+    if str(i.get("tol_unit") or "ppm").strip() == "Da":
+        try:
+            window = f"{float(i.get('tol_da') or 0.5):g} Da"
+        except (TypeError, ValueError):
+            window = "0.5 Da"
+    else:
+        try:
+            window = f"{float(i.get('tol_ppm') or 5):g} ppm"
+        except (TypeError, ValueError):
+            window = "5 ppm"
     note_all = _note(o, "summary", "Compounds") or ""
     hid = re.search(r"(\d+) compounds? in (\d+) formula groups? hidden: isotope score below ([\d.]+)", note_all)
     if n == "0" and hid:
-        return f"All {hid.group(1)} compounds within {tol} ppm fail the isotope score (≥ {hid.group(3)})."
+        return f"All {hid.group(1)} compounds within {window} fail the isotope score (≥ {hid.group(3)})."
     if n == "0":
         dbs = _card(o, "summary", "Databases searched")
-        return f"Nothing matched within {tol} ppm" + (f" in {_join(dbs.split(', '))}." if dbs else ".")
+        return f"Nothing matched within {window}" + (f" in {_join(dbs.split(', '))}." if dbs else ".")
     name, note = _card(o, "summary", "Closest hit"), _note(o, "summary", "Closest hit")
     formulas = _card(o, "summary", "Formulas")
-    capped = "capped" in (_note(o, "summary", "Compounds") or "")
-    text = _b(f"{n} compound{'s' if n != '1' else ''}") + (f" ({formulas} formula{'s' if formulas != '1' else ''})" if formulas else "") + f" within {tol} ppm"
+    capped = "capped" in note_all
+    text = _b(f"{n} compound{'s' if n != '1' else ''}") + (f" ({formulas} formula{'s' if formulas != '1' else ''})" if formulas else "") + f" within {window}"
     text += ", list capped" if capped else ""
     if hid:
         text += f", {hid.group(2)} formula group{'s' if hid.group(2) != '1' else ''} hidden by isotope score"
     if name and note:
-        ion, _, ppm = note.partition(" · ")
-        text += f"; closest: {_b(name)} {ion}" + (f" ({ppm})" if ppm else "")
+        ion, _, delta = note.partition(" · ")
+        text += f"; closest: {_b(name)} {ion}" + (f" ({delta})" if delta else "")
     return text + "."
 
 

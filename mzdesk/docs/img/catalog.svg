@@ -1,13 +1,13 @@
-<svg viewBox="0 0 720 660" xmlns="http://www.w3.org/2000/svg">
+<svg viewBox="0 0 720 684" xmlns="http://www.w3.org/2000/svg">
 <title>30 modules and 4 workflows</title>
-<desc>The 30 modules of mzDesk as one bar and six cards, each group in its own colour: Compound (5), Detectability (7), MS1 (2), Spectrum (11), Orthogonal (1), Dataset Search (3) and the Calculator. Below, in solid blue, the 4 workflows: MS/MS Annotation (8 steps), EI MS Annotation (9 steps), Targeted Method (9 steps) and Lipid Fragment Explanation (3 steps).</desc>
-<defs><clipPath id="cl-compound"><rect x="12" y="62" width="224" height="170" rx="10"/></clipPath><clipPath id="cl-ms1"><rect x="12" y="244" width="224" height="98" rx="10"/></clipPath><clipPath id="cl-ortho"><rect x="12" y="354" width="224" height="84" rx="10"/></clipPath><clipPath id="cl-detect"><rect x="248" y="62" width="224" height="218" rx="10"/></clipPath><clipPath id="cl-dataset"><rect x="248" y="292" width="224" height="122" rx="10"/></clipPath><clipPath id="cl-spectrum"><rect x="484" y="62" width="224" height="314" rx="10"/></clipPath></defs>
+<desc>The 30 modules of mzDesk as one bar and six cards, each group in its own colour: Compound (5), Detectability (7), MS1 (3), Spectrum (10), Orthogonal (1), Dataset Search (3) and the Calculator. Below, in solid blue, the 4 workflows: MS/MS Annotation (8 steps), EI MS Annotation (9 steps), Targeted Method (9 steps) and Lipid Fragment Explanation (3 steps).</desc>
+<defs><clipPath id="cl-compound"><rect x="12" y="62" width="224" height="170" rx="10"/></clipPath><clipPath id="cl-ms1"><rect x="12" y="244" width="224" height="122" rx="10"/></clipPath><clipPath id="cl-ortho"><rect x="12" y="378" width="224" height="84" rx="10"/></clipPath><clipPath id="cl-detect"><rect x="248" y="62" width="224" height="218" rx="10"/></clipPath><clipPath id="cl-dataset"><rect x="248" y="292" width="224" height="122" rx="10"/></clipPath><clipPath id="cl-spectrum"><rect x="484" y="62" width="224" height="290" rx="10"/></clipPath></defs>
 <text class="fg-title" x="12" y="22">30 modules</text>
 <text class="fg-muted" x="708" y="22" text-anchor="end">six groups and the Calculator</text>
 <g class="fg-g-compound"><rect class="fg-gbar" x="12.0" y="34" width="113.0" height="10" rx="5"/></g>
 <g class="fg-g-detect"><rect class="fg-gbar" x="128.0" y="34" width="158.2" height="10" rx="5"/></g>
-<g class="fg-g-ms1"><rect class="fg-gbar" x="289.2" y="34" width="45.2" height="10" rx="5"/></g>
-<g class="fg-g-spectrum"><rect class="fg-gbar" x="337.4" y="34" width="248.6" height="10" rx="5"/></g>
+<g class="fg-g-ms1"><rect class="fg-gbar" x="289.2" y="34" width="67.8" height="10" rx="5"/></g>
+<g class="fg-g-spectrum"><rect class="fg-gbar" x="360.0" y="34" width="226.0" height="10" rx="5"/></g>
 <g class="fg-g-ortho"><rect class="fg-gbar" x="589.0" y="34" width="22.6" height="10" rx="5"/></g>
 <g class="fg-g-dataset"><rect class="fg-gbar" x="614.6" y="34" width="67.8" height="10" rx="5"/></g>
 <g class="fg-g-calc"><rect class="fg-gbar" x="685.4" y="34" width="22.6" height="10" rx="5"/></g>
@@ -19,15 +19,16 @@
 <text class="fg-small" x="28" y="166">Properties &amp; Groups</text>
 <text class="fg-small" x="28" y="190">Lipid Short Name</text>
 <text class="fg-small" x="28" y="214">Availability &amp; Prior</text>
-<g class="fg-g-ms1"><rect class="fg-gbox" x="12" y="244" width="224" height="98" rx="10"/><g clip-path="url(#cl-ms1)"><g transform="translate(236 342) scale(.62) translate(-236 -318)"><rect class="fg-gpat-f" x="156" y="264" width="9" height="46" rx="2"/><rect class="fg-gpat-f" x="174" y="276" width="9" height="34" rx="2"/><rect class="fg-gpat-f" x="192" y="290" width="9" height="20" rx="2"/><rect class="fg-gpat-f" x="210" y="300" width="9" height="10" rx="2"/></g></g>
-<text class="fg-gtitle" x="28" y="268">MS1</text><text class="fg-gtext" x="220" y="268" text-anchor="end">2</text></g>
+<g class="fg-g-ms1"><rect class="fg-gbox" x="12" y="244" width="224" height="122" rx="10"/><g clip-path="url(#cl-ms1)"><g transform="translate(236 366) scale(.62) translate(-236 -318)"><rect class="fg-gpat-f" x="156" y="264" width="9" height="46" rx="2"/><rect class="fg-gpat-f" x="174" y="276" width="9" height="34" rx="2"/><rect class="fg-gpat-f" x="192" y="290" width="9" height="20" rx="2"/><rect class="fg-gpat-f" x="210" y="300" width="9" height="10" rx="2"/></g></g>
+<text class="fg-gtitle" x="28" y="268">MS1</text><text class="fg-gtext" x="220" y="268" text-anchor="end">3</text></g>
 <path class="fg-line" d="M24 278H224"/>
 <text class="fg-small" x="28" y="300">Mass Search</text>
 <text class="fg-small" x="28" y="324">Theoretical</text>
-<g class="fg-g-ortho"><rect class="fg-gbox" x="12" y="354" width="224" height="84" rx="10"/><g clip-path="url(#cl-ortho)"><g transform="translate(236 438) scale(.62) translate(-236 -414)"><circle class="fg-gpat-f" cx="218" cy="400" r="2.6"/><circle class="fg-gpat-f" cx="218" cy="386" r="2.6"/><circle class="fg-gpat-f" cx="218" cy="372" r="2.6"/><circle class="fg-gpat-f" cx="204" cy="400" r="2.6"/><circle class="fg-gpat-f" cx="204" cy="386" r="2.6"/><circle class="fg-gpat-f" cx="204" cy="372" r="2.6"/><circle class="fg-gpat-f" cx="190" cy="400" r="2.6"/><circle class="fg-gpat-f" cx="190" cy="386" r="2.6"/><circle class="fg-gpat-f" cx="190" cy="372" r="2.6"/><circle class="fg-gpat-f" cx="176" cy="400" r="2.6"/><circle class="fg-gpat-f" cx="176" cy="386" r="2.6"/><circle class="fg-gpat-f" cx="176" cy="372" r="2.6"/></g></g>
-<text class="fg-gtitle" x="28" y="378">Orthogonal</text><text class="fg-gtext" x="220" y="378" text-anchor="end">1</text></g>
-<path class="fg-line" d="M24 388H224"/>
-<text class="fg-small" x="28" y="410">CCS</text>
+<text class="fg-small" x="28" y="348">Formula Annotation</text>
+<g class="fg-g-ortho"><rect class="fg-gbox" x="12" y="378" width="224" height="84" rx="10"/><g clip-path="url(#cl-ortho)"><g transform="translate(236 462) scale(.62) translate(-236 -414)"><circle class="fg-gpat-f" cx="218" cy="400" r="2.6"/><circle class="fg-gpat-f" cx="218" cy="386" r="2.6"/><circle class="fg-gpat-f" cx="218" cy="372" r="2.6"/><circle class="fg-gpat-f" cx="204" cy="400" r="2.6"/><circle class="fg-gpat-f" cx="204" cy="386" r="2.6"/><circle class="fg-gpat-f" cx="204" cy="372" r="2.6"/><circle class="fg-gpat-f" cx="190" cy="400" r="2.6"/><circle class="fg-gpat-f" cx="190" cy="386" r="2.6"/><circle class="fg-gpat-f" cx="190" cy="372" r="2.6"/><circle class="fg-gpat-f" cx="176" cy="400" r="2.6"/><circle class="fg-gpat-f" cx="176" cy="386" r="2.6"/><circle class="fg-gpat-f" cx="176" cy="372" r="2.6"/></g></g>
+<text class="fg-gtitle" x="28" y="402">Orthogonal</text><text class="fg-gtext" x="220" y="402" text-anchor="end">1</text></g>
+<path class="fg-line" d="M24 412H224"/>
+<text class="fg-small" x="28" y="434">CCS</text>
 <g class="fg-g-detect"><rect class="fg-gbox" x="248" y="62" width="224" height="218" rx="10"/><g clip-path="url(#cl-detect)"><g transform="translate(472 280) scale(.62) translate(-472 -280)"><path class="fg-gpat" d="M438 280A34 34 0 0 1 472 246"/><path class="fg-gpat" d="M416 280A56 56 0 0 1 472 224"/><path class="fg-gpat" d="M394 280A78 78 0 0 1 472 202"/><path class="fg-gpat" d="M372 280A100 100 0 0 1 472 180"/></g></g>
 <text class="fg-gtitle" x="264" y="86">Detectability</text><text class="fg-gtext" x="456" y="86" text-anchor="end">7</text></g>
 <path class="fg-line" d="M260 96H460"/>
@@ -44,67 +45,66 @@
 <text class="fg-small" x="264" y="348">Spectrum in Which Set</text>
 <text class="fg-small" x="264" y="372">Dataset Finder</text>
 <text class="fg-small" x="264" y="396">Fragment Pattern</text>
-<g class="fg-g-spectrum"><rect class="fg-gbox" x="484" y="62" width="224" height="314" rx="10"/><g clip-path="url(#cl-spectrum)"><g transform="translate(708 376) scale(.62) translate(-708 -376)"><path class="fg-gpat" d="M696 368V354"/><path class="fg-gpat" d="M688 368V338"/><path class="fg-gpat" d="M680 368V346"/><path class="fg-gpat" d="M672 368V308"/><path class="fg-gpat" d="M664 368V350"/><path class="fg-gpat" d="M656 368V328"/><path class="fg-gpat" d="M648 368V342"/><path class="fg-gpat" d="M640 368V284"/><path class="fg-gpat" d="M632 368V348"/><path class="fg-gpat" d="M624 368V334"/><path class="fg-gpat" d="M616 368V352"/><path class="fg-gpat" d="M608 368V316"/><path class="fg-gpat" d="M600 368V344"/><path class="fg-gpat" d="M592 368V298"/><path class="fg-gpat" d="M584 368V350"/><path class="fg-gpat" d="M576 368V340"/><path class="fg-gpat" d="M568 368V332"/><path class="fg-gpat" d="M560 368V348"/><path class="fg-gpat" d="M556 368H702"/></g></g>
-<text class="fg-gtitle" x="500" y="86">Spectrum</text><text class="fg-gtext" x="692" y="86" text-anchor="end">11</text></g>
+<g class="fg-g-spectrum"><rect class="fg-gbox" x="484" y="62" width="224" height="290" rx="10"/><g clip-path="url(#cl-spectrum)"><g transform="translate(708 352) scale(.62) translate(-708 -376)"><path class="fg-gpat" d="M696 368V354"/><path class="fg-gpat" d="M688 368V338"/><path class="fg-gpat" d="M680 368V346"/><path class="fg-gpat" d="M672 368V308"/><path class="fg-gpat" d="M664 368V350"/><path class="fg-gpat" d="M656 368V328"/><path class="fg-gpat" d="M648 368V342"/><path class="fg-gpat" d="M640 368V284"/><path class="fg-gpat" d="M632 368V348"/><path class="fg-gpat" d="M624 368V334"/><path class="fg-gpat" d="M616 368V352"/><path class="fg-gpat" d="M608 368V316"/><path class="fg-gpat" d="M600 368V344"/><path class="fg-gpat" d="M592 368V298"/><path class="fg-gpat" d="M584 368V350"/><path class="fg-gpat" d="M576 368V340"/><path class="fg-gpat" d="M568 368V332"/><path class="fg-gpat" d="M560 368V348"/><path class="fg-gpat" d="M556 368H702"/></g></g>
+<text class="fg-gtitle" x="500" y="86">Spectrum</text><text class="fg-gtext" x="692" y="86" text-anchor="end">10</text></g>
 <path class="fg-line" d="M496 96H696"/>
 <text class="fg-small" x="500" y="118">Spectrum Cleanup</text>
 <text class="fg-small" x="500" y="142">Similarity</text>
 <text class="fg-small" x="500" y="166">Library Search</text>
 <text class="fg-small" x="500" y="190">Reference Spectra</text>
-<text class="fg-small" x="500" y="214">Formula Annotation</text>
-<text class="fg-small" x="500" y="238">Structure Prediction</text>
-<text class="fg-small" x="500" y="262">De Novo Structure</text>
-<text class="fg-small" x="500" y="286">EI-MS Prediction</text>
-<text class="fg-small" x="500" y="310">MS/MS Prediction</text>
-<text class="fg-small" x="500" y="334">Fragment Explanation</text>
-<text class="fg-small" x="500" y="358">Alternative Explanations</text>
-<g class="fg-g-calc"><rect class="fg-gbox" x="484" y="388" width="224" height="50" rx="10"/>
-<text class="fg-gtitle" x="500" y="418">Calculator</text></g>
-<text class="fg-title" x="12" y="470">4 workflows</text>
-<text class="fg-muted" x="708" y="470" text-anchor="end">each runs a fixed chain of steps</text>
-<rect class="fg-wf" x="12" y="484" width="342" height="80" rx="12"/>
-<text class="fg-wf-text" x="28" y="512">MS/MS Annotation</text>
-<text class="fg-wf-sub" x="28" y="532">8 steps</text>
-<path class="fg-wf-line" d="M30 548H336"/>
-<circle class="fg-wf-dot" cx="30.0" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="73.7" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="117.4" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="161.1" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="204.9" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="248.6" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="292.3" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="336.0" cy="548" r="3.5"/>
-<rect class="fg-wf" x="366" y="484" width="342" height="80" rx="12"/>
-<text class="fg-wf-text" x="382" y="512">EI MS Annotation</text>
-<text class="fg-wf-sub" x="382" y="532">9 steps</text>
-<path class="fg-wf-line" d="M384 548H690"/>
-<circle class="fg-wf-dot" cx="384.0" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="422.2" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="460.5" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="498.8" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="537.0" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="575.2" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="613.5" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="651.8" cy="548" r="3.5"/>
-<circle class="fg-wf-dot" cx="690.0" cy="548" r="3.5"/>
-<rect class="fg-wf" x="12" y="576" width="342" height="80" rx="12"/>
-<text class="fg-wf-text" x="28" y="604">Targeted Method</text>
-<text class="fg-wf-sub" x="28" y="624">9 steps</text>
-<path class="fg-wf-line" d="M30 640H336"/>
-<circle class="fg-wf-dot" cx="30.0" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="68.2" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="106.5" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="144.8" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="183.0" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="221.2" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="259.5" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="297.8" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="336.0" cy="640" r="3.5"/>
-<rect class="fg-wf" x="366" y="576" width="342" height="80" rx="12"/>
-<text class="fg-wf-text" x="382" y="604">Lipid Fragment Explanation</text>
-<text class="fg-wf-sub" x="382" y="624">3 steps</text>
-<path class="fg-wf-line" d="M384 640H690"/>
-<circle class="fg-wf-dot" cx="384.0" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="537.0" cy="640" r="3.5"/>
-<circle class="fg-wf-dot" cx="690.0" cy="640" r="3.5"/>
+<text class="fg-small" x="500" y="214">Structure Prediction</text>
+<text class="fg-small" x="500" y="238">De Novo Structure</text>
+<text class="fg-small" x="500" y="262">EI-MS Prediction</text>
+<text class="fg-small" x="500" y="286">MS/MS Prediction</text>
+<text class="fg-small" x="500" y="310">Fragment Explanation</text>
+<text class="fg-small" x="500" y="334">Alternative Explanations</text>
+<g class="fg-g-calc"><rect class="fg-gbox" x="484" y="364" width="224" height="50" rx="10"/>
+<text class="fg-gtitle" x="500" y="394">Calculator</text></g>
+<text class="fg-title" x="12" y="494">4 workflows</text>
+<text class="fg-muted" x="708" y="494" text-anchor="end">each runs a fixed chain of steps</text>
+<rect class="fg-wf" x="12" y="508" width="342" height="80" rx="12"/>
+<text class="fg-wf-text" x="28" y="536">MS/MS Annotation</text>
+<text class="fg-wf-sub" x="28" y="556">8 steps</text>
+<path class="fg-wf-line" d="M30 572H336"/>
+<circle class="fg-wf-dot" cx="30.0" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="73.7" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="117.4" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="161.1" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="204.9" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="248.6" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="292.3" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="336.0" cy="572" r="3.5"/>
+<rect class="fg-wf" x="366" y="508" width="342" height="80" rx="12"/>
+<text class="fg-wf-text" x="382" y="536">EI MS Annotation</text>
+<text class="fg-wf-sub" x="382" y="556">9 steps</text>
+<path class="fg-wf-line" d="M384 572H690"/>
+<circle class="fg-wf-dot" cx="384.0" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="422.2" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="460.5" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="498.8" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="537.0" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="575.2" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="613.5" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="651.8" cy="572" r="3.5"/>
+<circle class="fg-wf-dot" cx="690.0" cy="572" r="3.5"/>
+<rect class="fg-wf" x="12" y="600" width="342" height="80" rx="12"/>
+<text class="fg-wf-text" x="28" y="628">Targeted Method</text>
+<text class="fg-wf-sub" x="28" y="648">9 steps</text>
+<path class="fg-wf-line" d="M30 664H336"/>
+<circle class="fg-wf-dot" cx="30.0" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="68.2" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="106.5" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="144.8" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="183.0" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="221.2" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="259.5" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="297.8" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="336.0" cy="664" r="3.5"/>
+<rect class="fg-wf" x="366" y="600" width="342" height="80" rx="12"/>
+<text class="fg-wf-text" x="382" y="628">Lipid Fragment Explanation</text>
+<text class="fg-wf-sub" x="382" y="648">3 steps</text>
+<path class="fg-wf-line" d="M384 664H690"/>
+<circle class="fg-wf-dot" cx="384.0" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="537.0" cy="664" r="3.5"/>
+<circle class="fg-wf-dot" cx="690.0" cy="664" r="3.5"/>
 </svg>

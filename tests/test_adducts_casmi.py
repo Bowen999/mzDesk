@@ -25,9 +25,9 @@ from mzdesk.platform_fit import molecular_properties as mp
 CASMI = Path(__file__).resolve().parents[1] / "benchmark" / "casmi2022" / "metadata" / "casmi2022_challenges.csv"
 needs_casmi = pytest.mark.skipif(not CASMI.is_file(), reason="CASMI 2022 metadata not in this checkout")
 SIX = adducts.CASMI_ADDUCTS
-# m/z(ion) - M, electron included (formate = HCOO + e = 44.998203, not 44.997654)
-SHIFT = {"[M+H]+": 1.007276452, "[M-H]-": -1.007276452, "[M+NH4]+": 18.033825553, "[M+HCOO]-": 44.998202851,
-         "[M+Na]+": 22.989220701, "[M+Cl]-": 34.969401260}
+# m/z(ion) - M, AME2020/IsoSpecPy monoisotopic masses, electron included (formate = HCOO + e = 44.998203, not 44.997654)
+SHIFT = {"[M+H]+": 1.007276452, "[M-H]-": -1.007276452, "[M+NH4]+": 18.033825553, "[M+HCOO]-": 44.998202853,
+         "[M+Na]+": 22.989220702, "[M+Cl]-": 34.969401310}
 # adduct -> name for (buddy, msfinder, metfrag, frigid); None = the engine does not take it (FRIGID is positive only)
 ENGINE_NAMES = {"[M+H]+": ("[M+H]+", "[M+H]+", "[M+H]+", "[M+H]+"),
                 "[M-H]-": ("[M-H]-", "[M-H]-", "[M-H]-", None),

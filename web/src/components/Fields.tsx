@@ -8,8 +8,10 @@ import { ensureSetup } from "../setup";
 const StructureEditor = lazy(() => import("./StructureEditor"));
 
 /** The wire value of the first structure mode. The visible label is "Name / ID" on pages that
- *  cannot accept a formula; the value stays the same so the backend contract does not change. */
+ *  cannot accept a formula or offer a dedicated Formula mode; the value stays the same so the
+ *  backend contract does not change. */
 const NAME_MODE = "Name / ID / Formula";
+const FORMULA_MODE = "Formula";               // Dedicated molecular formula input, parsed locally (no online lookup)
 const LIPID_MODE = "Lipid name";              // Lipid Fragment Explanation: a lipid shorthand, read locally (spec.py LIPID_NAME_MODE)
 const POSITIVE = "Positive";
 const NEGATIVE = "Negative";
@@ -160,11 +162,15 @@ export function FieldInput({ field, value, onChange, error }: P) {
     case "structure": return <StructureInput field={f} value={value} onChange={onChange} error={error} />;
     case "precursor": return <PrecursorInput field={f} value={value} onChange={onChange} error={error} />;
     case "spectrum": return <SpectrumInput field={f} value={value} onChange={onChange} error={error} />;
-    case "ms1": return (
-      <label className="field wide" htmlFor={inputId}><span className="field-label-text">{f.label}{required && <Req />}</span>
-        <textarea {...common} rows={4} placeholder={f.placeholder ?? ""} value={value} onChange={e => onChange(e.target.value)} />
-        <Note text={help} error={error} id={`${inputId}-help`} />
-      </label>);
+    case "ms1": {
+      const peaks = countPeaks(String(value ?? ""));
+      return (
+        <label className="field wide" htmlFor={inputId}><span className="field-label-text">{f.label}{required && <Req />}</span>
+          <textarea {...common} rows={4} placeholder={f.placeholder ?? ""} value={value ?? ""} onChange={e => onChange(e.target.value)} />
+          {peaks > 0 && <small>{t("{n} peaks read", { n: peaks })}</small>}
+          <Note text={help} error={error} id={`${inputId}-help`} />
+        </label>);
+    }
     case "number": return (
       <label className="field" htmlFor={inputId}><span className="field-label-text">{f.label}{required && <Req />}</span>
         <input {...common} type="number" min={f.min} max={f.max} step={f.step ?? "any"} placeholder={f.placeholder ?? ""}
@@ -295,12 +301,13 @@ function StructureInput({ field, value, onChange, error }: P) {
   const labelId = `structure-${field.id ?? uid}-label`;
   const name = `structure-mode-${field.id ?? "field"}-${uid}`;
   const allowFormula = field.allow_formula === true;
-  const nameLabel = allowFormula ? t("Name / ID / Formula") : t("Name / ID");
-  const modeLabels: Record<string, string> = { [NAME_MODE]: nameLabel, [LIPID_MODE]: t("Lipid name"), Draw: t("Draw"), "SMILES / InChI": "SMILES / InChI" };
+  const hasFormulaMode = !!field.modes?.includes(FORMULA_MODE);
+  const nameLabel = allowFormula && !hasFormulaMode ? t("Name / ID / Formula") : t("Name / ID");
+  const modeLabels: Record<string, string> = { [NAME_MODE]: nameLabel, [FORMULA_MODE]: t("Formula"), [LIPID_MODE]: t("Lipid name"), Draw: t("Draw"), "SMILES / InChI": "SMILES / InChI" };
   const modes: [string, string][] = (field.modes ?? [NAME_MODE, "Draw", "SMILES / InChI"]).map(m => [m, modeLabels[m] ?? m]);     // [value sent, label shown]
   const namePlaceholder = value.mode === LIPID_MODE
     ? t("Lipid short name, e.g. {example}", { example: field.placeholder || "PC 16:0/18:1" })
-    : allowFormula
+    : allowFormula && !hasFormulaMode
       ? t("Name, CAS, formula, InChIKey or database ID, e.g. caffeine")
       : t("Name, CAS, InChIKey or database ID, e.g. caffeine");
   const set = (patch: Partial<typeof value>) => onChange({ ...value, ...patch });
@@ -321,6 +328,9 @@ function StructureInput({ field, value, onChange, error }: P) {
           </Suspense>
           <input type="text" className="mono" readOnly placeholder={t("SMILES from editor")} value={value.value} />
         </>
+      ) : value.mode === FORMULA_MODE ? (
+        <input type="text" className="mono" aria-required={field.required || undefined} aria-invalid={error ? true : undefined}
+          placeholder={t("Molecular formula, e.g. C8H10N4O2, C5H14NO+, CO")} value={value.value} onChange={e => set({ value: e.target.value })} />
       ) : value.mode === "SMILES / InChI" ? (
         <input type="text" className="mono" aria-required={field.required || undefined} aria-invalid={error ? true : undefined}
           placeholder="CN1C=NC2=C1C(=O)N(C(=O)N2C)C" value={value.value} onChange={e => set({ value: e.target.value })} />

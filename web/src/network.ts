@@ -105,7 +105,8 @@ export function networkUses(fields: Field[], values: Record<string, any>, page?:
         uses.push(t("The spectrum is fetched from GNPS / MassIVE (USI)."));
     } else if (f.type === "structure" && f.network_modes?.length) {
       const text = String(v?.value ?? "").trim();
-      // A page-level sentence already covers the page's own lookup; a formula / InChI is parsed locally.
+      // A page-level sentence already covers the page's own lookup; dedicated local modes ("Formula", "Draw",
+      // "SMILES / InChI", "Lipid name") are not in network_modes, and a formula / InChI typed in Name / ID is parsed locally.
       if (!page && text && f.network_modes.includes(String(v?.mode ?? "")) && !parsedLocally(text))
         uses.push(t("The compound is looked up in PubChem and UniChem."));
     } else if (f.type === "textarea" && f.network_names) {

@@ -438,6 +438,17 @@ def test_ms1_that_cannot_serve_as_a_pattern_is_ignored_with_a_note(buddy):
     assert F.ms1_usable([(300.0004, 100.0), (301.0, 5.0)], 300.0, 1.0)[0] is False             # 1.3 ppm away with a 1 ppm tolerance
 
 
+def test_ms1_usable_rejects_precursor_with_only_distant_peak(buddy):
+    distant = [(195.0877, 100.0), (500.0, 50.0)]
+    ok, reason = F.ms1_usable(distant, 195.0877, 10.0)
+    assert ok is False and "M+1 to M+4" in reason
+    assert F.ms1_usable([(100.0, 50.0), (195.0877, 100.0)], 195.0877, 10.0)[0] is False
+    assert F.ms1_usable([(195.0877, 100.0), (196.0910, 10.0)], 195.0877, 10.0) == (True, "")
+    fake = buddy(TABLE)
+    adduct, formula = F.run_adduct_and_formula(195.0877, True, peaks_with(195.0877), distant)
+    assert not formula.ms1_used and all(c["ms1"] == 0 for c in fake.calls) and "M+1 to M+4" in adduct.note
+
+
 def test_the_explicit_adduct_needs_one_run_only_and_ignores_the_ms1_loop(buddy):
     fake = buddy(TABLE)
     F.run_adduct_and_formula(300.0, True, peaks_with(300.0), MS1_PATTERN, adduct="[M+Na]+")
@@ -619,8 +630,9 @@ def test_gate_isotope_check_compares_the_pattern_of_the_hit_formula_with_ms1():
     heavy = [(195.0877, 100.0), (196.0910, 80.0), (197.0940, 60.0)]                           # M+1 and M+2 far above anything caffeine has
     bad = gate(ms1=heavy).judge(hit())
     assert bad["isotope"] == "fail" and bad["isotope_similarity"] < L.GATE_ISOTOPE and not bad["passed"]
-    chlorine = [(195.0877, 100.0), (196.0910, 10.0), (197.0848, 33.0)]                       # a Cl-like M+2: the cosine does not mind (known limit)
-    assert gate(ms1=chlorine).judge(hit())["isotope"] == "pass"
+    chlorine = [(195.0877, 100.0), (196.0910, 10.0), (197.0848, 33.0)]                       # a Cl-like M+2: Jensen-Shannon similarity rejects it
+    cl = gate(ms1=chlorine).judge(hit())
+    assert cl["isotope"] == "fail" and cl["isotope_similarity"] < L.GATE_ISOTOPE and not cl["passed"]
     nothing = gate(ms1=[(250.0, 100.0), (251.0, 10.0)]).judge(hit())                           # no peak where the hit formula puts M
     assert nothing["isotope"] == "fail" and nothing["isotope_similarity"] < L.GATE_ISOTOPE and not nothing["passed"]
     assert status(gate(ms1=CAFFEINE_MS1).judge(hit(smiles=None)))["isotope"] == "not evaluated"

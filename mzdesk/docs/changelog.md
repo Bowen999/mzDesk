@@ -2,6 +2,13 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.17 (2026-12-09)
+
+- [Mass Search](/docs/ms1_search): redesigned isotope scoring (Jensen-Shannon similarity with in-envelope unexpected-peak penalty) so Cl, Br, B, S and carbon-count mismatches are reliably distinguished; isotope score now ranks passing groups and renders a mirror comparison plot; added 2D InChIKey connectivity grouping with hover 2D structure preview, fixed `Da` tolerance unit (up to 1 Da), expanded adducts (including `[M]-` and doubly charged ions) with chemical feasibility and strict charge filtering, `NCBI_API_KEY` support, TTL caching and bounded xref concurrency; decoupled from `msbuddy` via a pure-Python `adduct_math` module.
+- [Theoretical](/docs/ms1_theory): added a dedicated local-only **Formula** input mode (supporting neutral, no-digit such as `CO`/`HCl`, and charged formulas such as `C5H14NO+`/`C2H3O2-`), expanded adducts (including `[M]-` and doubly charged ions), instrument-dependent resolution scaling (`Orbitrap 60k/120k/240k` as `R_200 × √(200 / m/z)`, `FT-ICR 200k` as `200 / m/z`, `Q-TOF 30k`, `Unit mass`), bounded `IsoOrderedGenerator` to prevent multi-isotope OOM, and non-chaining descending-intensity peak merging.
+- [Formula Annotation](/docs/ms1_formula): moved back under **MS1** (with updated catalog diagram and docs); **Auto** adduct mode now ranks the ion mode's adducts and displays an **Adduct** column; added **Custom** MS1/MS2 tolerance (ppm) inputs, **Explain MS2 with candidate #** (1–10), neutral-loss formulas (**NL formula**), interactive `ms2_plot` hover cards and zoom-adaptive labels, and IsoSpecPy MS1 isotope scoring when a neutral formula is supplied; fixed `dbe_cutoff=-0.5` (correctly annotating saturated ions such as phosphocholine `m/z 184.0733`), `Na`/`K` even-electron fragment ordering, single-peak/non-isotope MS1 probability collapse, smarter halogen M+2 warnings, and `Msbuddy` singleton reuse (~200× faster warm runs).
+- On mzdesk.com now. The local version gets it in a later update.
+
 ## v1.2.16 (2026-12-05)
 
 - [Identity](/docs/identity): removed the **Standards & availability** section (commercial vendor availability and context-aware prior tiers are now covered by [Availability & Prior](/docs/availability)).

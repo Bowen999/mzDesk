@@ -85,8 +85,10 @@ def test_module_ids_unique_and_subgroups_known():
 
 
 def test_ms2_is_split_into_its_own_subgroup():
+    ms1 = [m["id"] for m in MODULES if m["subgroup"] == "ms1"]
     ms2 = [m["id"] for m in MODULES if m["subgroup"] == "ms2"]
-    assert ms2 == ["ms2_clean", "ms2_similarity", "ms2_library", "ms2_reference", "ms1_formula", "ms2_structure", "ms2_denovo", "ms2_ei", "ms2_esi", "ms2_fragments", "exclusivity"]
+    assert ms1 == ["ms1_search", "ms1_theory", "ms1_formula"]
+    assert ms2 == ["ms2_clean", "ms2_similarity", "ms2_library", "ms2_reference", "ms2_structure", "ms2_denovo", "ms2_ei", "ms2_esi", "ms2_fragments", "exclusivity"]
     assert "ms2" not in {m["id"] for m in MODULES}
     assert next(s["title"] for s in SUBGROUPS if s["id"] == "ms2") == "Spectrum"
 
@@ -239,11 +241,26 @@ def test_buddy_matches_engine():
     from mzdesk.spec import CAFFEINE_MS1, CAFFEINE_MS2
     from mzdesk.shared.spectrum import parse_spectrum
 
-    body = _run("ms1_formula", {"precursor": {"precursor_mz": "195.0877", "ion_mode": "Positive", "adduct": "Auto"},
-                                "ms1": CAFFEINE_MS1, "ms2": _paste(CAFFEINE_MS2)}).json()
-    direct = bd.annotate_formula(195.0877, True, None, None, "", tuple(parse_spectrum(CAFFEINE_MS2)),
-                                 tuple(parse_spectrum(CAFFEINE_MS1)), "orbitrap", False)
-    assert [row[1] for row in body["outputs"]["candidates"]["rows"]] == [c["formula"] for c in direct["candidates"]]
+    # Auto evaluates every adduct of the polarity via annotate_formula_auto
+    body_auto = _run("ms1_formula", {"precursor": {"precursor_mz": "195.0877", "ion_mode": "Positive", "adduct": "Auto"},
+                                     "ms1": CAFFEINE_MS1, "ms2": _paste(CAFFEINE_MS2)}).json()
+    direct_auto = bd.annotate_formula_auto(195.0877, True, tuple(parse_spectrum(CAFFEINE_MS2)),
+                                           tuple(parse_spectrum(CAFFEINE_MS1)), "orbitrap", False)
+    auto_rows = body_auto["outputs"]["candidates"]["rows"]
+    assert auto_rows and all(len(row) == 8 for row in auto_rows)
+    assert [(row[1], row[2]) for row in auto_rows] == [(c["adduct"], c["formula"]) for c in direct_auto["candidates"]]
+    frag_rows = body_auto["outputs"]["fragments"]["rows"]
+    assert frag_rows and all(len(row) == 7 for row in frag_rows)
+
+    # Explicit adduct matches annotate_formula directly
+    body_mh = _run("ms1_formula", {"precursor": {"precursor_mz": "195.0877", "ion_mode": "Positive", "adduct": "[M+H]+"},
+                                   "ms1": CAFFEINE_MS1, "ms2": _paste(CAFFEINE_MS2)}).json()
+    direct_mh = bd.annotate_formula(195.0877, True, "[M+H]+", None, "", tuple(parse_spectrum(CAFFEINE_MS2)),
+                                    tuple(parse_spectrum(CAFFEINE_MS1)), "orbitrap", False)
+    mh_rows = body_mh["outputs"]["candidates"]["rows"]
+    assert mh_rows and all(len(row) == 8 for row in mh_rows)
+    assert all(row[1] == "[M+H]+" for row in mh_rows)
+    assert [row[2] for row in mh_rows] == [c["formula"] for c in direct_mh["candidates"]]
 
 
 def test_theory_handles_permanent_cation():
@@ -603,14 +620,223 @@ def test_ms1_formula_formula_adduct_and_charge_validation():
     assert r.status_code == 400 and "not a positive-mode adduct" in r.json()["detail"]
 
 
-def test_ms1_formula_reads_precursor_from_the_ms2_header_and_warns_about_unused_ms1():
+def test_ms1_formula_reads_precursor_from_the_ms2_header_and_scores_ms1_with_formula():
     mgf = "BEGIN IONS\nPEPMASS=195.0877\n138.0662 100\nEND IONS"
     r = _run("ms1_formula", {"precursor": {"precursor_mz": "", "ion_mode": "Positive", "adduct": "Auto"},
                              "ms2": _paste(mgf), "formula": "C8H10N4O2", "ms1": "195.0877 100\n197.09 90"})
     assert r.status_code == 200
     body = r.json()
     assert any("read from the MS2 spectrum header" in w for w in body["warnings"])
-    assert any("does not use the MS1 isotope pattern" in w for w in body["warnings"])
+    assert not any("does not use the MS1 isotope pattern" in w for w in body["warnings"])
+    cand_rows = body["outputs"]["candidates"]["rows"]
+    assert len(cand_rows) == 1 and len(cand_rows[0]) == 8
+    assert cand_rows[0][7] != "—" and float(cand_rows[0][7]) >= 0.0
+    assert int(body["outputs"]["summary"]["values"]["MS1 isotope peaks used"]) >= 1
+    frag_rows = body["outputs"]["fragments"]["rows"]
+    assert len(frag_rows) == 1 and len(frag_rows[0]) == 7 and frag_rows[0][5] == "C2H3NO"
+
+
+def test_ms1_formula_auto_multi_adduct_ranking_with_and_without_ms2():
+    from mzdesk.spec import CAFFEINE_MS1, CAFFEINE_MS2
+
+    for with_ms2 in (True, False):
+        payload = {"precursor": {"precursor_mz": "195.0877", "ion_mode": "Positive", "adduct": "Auto"},
+                   "ms1": CAFFEINE_MS1}
+        if with_ms2:
+            payload["ms2"] = _paste(CAFFEINE_MS2)
+        r = _run("ms1_formula", payload)
+        assert r.status_code == 200, r.text
+        out = r.json()["outputs"]
+        rows = out["candidates"]["rows"]
+        assert rows and all(len(row) == 8 for row in rows)
+        assert len({row[1] for row in rows}) > 1                     # multiple adducts ranked together
+        assert (rows[0][1], rows[0][2]) == ("[M+H]+", "C8H10N4O2")
+        assert out["summary"]["values"]["Adduct used"] == "[M+H]+"
+        assert out["summary"]["values"]["Top formula"]["value"] == "C8H10N4O2"
+        assert ("fragments" in out) is with_ms2 and ("fragments_plot" in out) is with_ms2
+
+
+def test_ms1_formula_custom_instrument_tolerances_and_invalid_instrument():
+    from mzdesk.ms1 import msbuddy_engine as bd
+    from mzdesk.spec import CAFFEINE_MASSBANK_MS2
+
+    theo = bd.ion_mz_and_formula("C8H10N4O2", "[M+H]+")[0]
+    mz_plus_14 = theo * (1 + 14e-6)
+    base = {"precursor": {"precursor_mz": f"{mz_plus_14:.6f}", "ion_mode": "Positive", "adduct": "[M+H]+"},
+            "ms2": _paste(CAFFEINE_MASSBANK_MS2)}
+
+    # Q-TOF (10 ppm) misses Caffeine at +14 ppm; Custom (20 ppm) finds it at rank 1
+    r_qtof = _run("ms1_formula", {**base, "instrument": "Q-TOF"})
+    assert r_qtof.status_code == 200
+    qtof_formulas = [row[2] for row in r_qtof.json()["outputs"].get("candidates", {}).get("rows", [])]
+    assert "C8H10N4O2" not in qtof_formulas
+
+    r_custom = _run("ms1_formula", {**base, "instrument": "Custom", "ms1_tol": "20", "ms2_tol": "20"})
+    assert r_custom.status_code == 200
+    custom_rows = r_custom.json()["outputs"]["candidates"]["rows"]
+    assert custom_rows[0][2] == "C8H10N4O2" and custom_rows[0][4] == "+14.00"
+
+    # Custom ms2_tol is applied when explaining fragments (-15 ppm misses Orbitrap 10 ppm, fits Custom 20 ppm)
+    frag_minus_15 = 138.06619 * (1 - 15e-6)
+    frag_base = {"precursor": {"precursor_mz": "195.0877", "ion_mode": "Positive", "adduct": "[M+H]+"},
+                 "formula": "C8H10N4O2", "ms2": _paste(f"{frag_minus_15:.6f} 100")}
+    assert _run("ms1_formula", {**frag_base, "instrument": "Orbitrap"}).json()["outputs"]["fragments"]["rows"][0][2] == "—"
+    r_ms2 = _run("ms1_formula", {**frag_base, "instrument": "Custom", "ms1_tol": "5", "ms2_tol": "20"}).json()
+    assert r_ms2["outputs"]["fragments"]["rows"][0][2] == "C6H8N3O"
+
+    # Invalid instrument returns HTTP 400
+    for bad_instr in ("MagicSpec", 123):
+        r_bad = _run("ms1_formula", {**base, "instrument": bad_instr})
+        assert r_bad.status_code == 400 and "Unknown instrument" in r_bad.json()["detail"]
+
+
+def test_ms1_formula_explain_rank_selects_candidate_and_validates_bounds():
+    from mzdesk.ms1 import msbuddy_engine as bd
+    from mzdesk.shared.spectrum import parse_spectrum
+    from mzdesk.spec import CAFFEINE_MS1, CAFFEINE_MS2
+
+    base = {"precursor": {"precursor_mz": "195.0877", "ion_mode": "Positive", "adduct": "[M+H]+"},
+            "ms1": CAFFEINE_MS1, "ms2": _paste(CAFFEINE_MS2)}
+    r1 = _run("ms1_formula", {**base, "explain_rank": 1}).json()
+    r2 = _run("ms1_formula", {**base, "explain_rank": 2}).json()
+    cands = r1["outputs"]["candidates"]["rows"]
+    assert len(cands) >= 2 and cands[0][2] == "C8H10N4O2" and cands[1][2] != cands[0][2]
+
+    cand2_adduct, cand2_formula = cands[1][1], cands[1][2]
+    ms2_peaks = parse_spectrum(CAFFEINE_MS2)
+    direct2 = bd.explain_fragments(tuple(mz for mz, _ in ms2_peaks), cand2_formula, cand2_adduct, 10.0)
+    expected_frags2 = [
+        (direct2[i]["formula"] + (" (precursor)" if direct2[i]["precursor"] else "")) if i in direct2 else "—"
+        for i in range(len(ms2_peaks))
+    ]
+    frags1 = [row[2] for row in r1["outputs"]["fragments"]["rows"]]
+    frags2 = [row[2] for row in r2["outputs"]["fragments"]["rows"]]
+    assert frags2 == expected_frags2 and frags2 != frags1
+
+    # Rank > candidate count (within 1..10) clamps to the last candidate and warns
+    r_high = _run("ms1_formula", {**base, "explain_rank": 10})
+    assert r_high.status_code == 200
+    body_high = r_high.json()
+    assert [row[2] for row in body_high["outputs"]["fragments"]["rows"]] == frags2
+    assert any(f"Only {len(cands)} candidates found; using #{len(cands)} ({cand2_formula}) to explain MS2." in w
+               for w in body_high["warnings"])
+
+    # Non-integer and out-of-range (<1 or >10) return HTTP 400
+    r_frac = _run("ms1_formula", {**base, "explain_rank": "1.5"})
+    assert r_frac.status_code == 400 and "whole number" in r_frac.json()["detail"]
+    for bad_rank in (0, 11):
+        assert _run("ms1_formula", {**base, "explain_rank": bad_rank}).status_code == 400
+
+
+def test_ms1_formula_supplied_formula_with_ms1_scores_isospec_isotopes():
+    from mzdesk.ms1 import isotopes
+    from mzdesk.shared.spectrum import parse_spectrum
+    from mzdesk.spec import CAFFEINE_MS1
+
+    r = _run("ms1_formula", {"precursor": {"precursor_mz": "195.0877", "ion_mode": "Positive", "adduct": "[M+H]+"},
+                             "formula": "C8H10N4O2", "ms1": CAFFEINE_MS1})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    pat = isotopes.pattern("C8H10N4O2", "[M+H]+", "Orbitrap 60k")
+    sim = isotopes.similarity(pat["peaks"], parse_spectrum(CAFFEINE_MS1), "Orbitrap 60k", 5.0,
+                              mono_mz=pat["mono_mz"], charge=pat["charge"])
+    expected_used = sum(1 for row in sim["rows"] if row["obs_mz"] is not None)
+    cand_row = body["outputs"]["candidates"]["rows"][0]
+    assert len(cand_row) == 8
+    assert cand_row[7] == f"{sim['score']:.4f}" and float(cand_row[7]) > 0.9
+    assert body["outputs"]["summary"]["values"]["MS1 isotope peaks used"] == str(expected_used)
+    assert body["warnings"] == []
+
+
+def test_ms1_formula_fragments_plot_cards_and_nl_formula():
+    from mzdesk.spec import CAFFEINE_MS1, CAFFEINE_MS2
+
+    body = _run("ms1_formula", {"precursor": {"precursor_mz": "195.0877", "ion_mode": "Positive", "adduct": "Auto"},
+                                "ms1": CAFFEINE_MS1, "ms2": _paste(CAFFEINE_MS2)}).json()
+    out = body["outputs"]
+    frag_rows = out["fragments"]["rows"]
+    assert frag_rows and all(len(row) == 7 for row in frag_rows)
+    row_138 = next(row for row in frag_rows if row[0] == "138.0662")
+    assert row_138[2] == "C6H8N3O" and row_138[5] == "C2H3NO"
+    row_prec = next(row for row in frag_rows if row[0] == "195.0877")
+    assert row_prec[2] == "C8H11N4O2 (precursor)" and row_prec[5] == "—"
+
+    plot = out["fragments_plot"]
+    assert "plotly" in plot and "peaks" in plot
+    cards = plot["peaks"]
+    assert len(cards) == len(frag_rows)
+    card_138 = next(c for c in cards if abs(c["mz"] - 138.0662) < 1e-4)
+    assert card_138["on"] is True and card_138["kind"] == "Annotated fragment"
+    assert card_138["label"] == "138.0662<br>C6H8N3O"
+    assert ["Fragment formula", "C6H8N3O"] in card_138["rows"]
+    assert any(k == "Neutral loss" and "(C2H3NO)" in v for k, v in card_138["rows"])
+    card_prec = next(c for c in cards if abs(c["mz"] - 195.0877) < 1e-4)
+    assert card_prec["on"] is True and card_prec["kind"] == "Precursor ion"
+    assert card_prec["label"] == "195.0877<br>C8H11N4O2"
+
+
+def test_ms1_formula_popc_phosphocholine_fragment_and_nl_formula():
+    from mzdesk.ms1 import msbuddy_engine as bd
+
+    popc_mz = bd.ion_mz_and_formula("C42H82NO8P", "[M+H]+")[0]
+    r = _run("ms1_formula", {"precursor": {"precursor_mz": f"{popc_mz:.4f}", "ion_mode": "Positive", "adduct": "[M+H]+"},
+                             "formula": "C42H82NO8P",
+                             "ms2": _paste(f"184.0733 100\n{popc_mz:.4f} 20")})
+    assert r.status_code == 200, r.text
+    out = r.json()["outputs"]
+    row_184 = next(row for row in out["fragments"]["rows"] if row[0] == "184.0733")
+    assert row_184[2] == "C5H15NO4P" and row_184[5] == "C37H68O4"
+    card_184 = next(c for c in out["fragments_plot"]["peaks"] if abs(c["mz"] - 184.0733) < 1e-4)
+    assert card_184["on"] is True and ["Fragment formula", "C5H15NO4P"] in card_184["rows"]
+    assert any(k == "Neutral loss" and "(C37H68O4)" in v for k, v in card_184["rows"])
+
+
+@pytest.mark.parametrize("mz,ms2_text,expected_formula", [
+    ("195.0877", spec.CAFFEINE_MS2, "C8H10N4O2"),
+    ("237.1022", spec.CARBAMAZEPINE_MASSBANK_MS2, "C15H12N2O"),
+], ids=["caffeine", "carbamazepine"])
+def test_ms1_formula_unusable_ms1_warns_without_collapsing_probability(mz, ms2_text, expected_formula):
+    base = {"precursor": {"precursor_mz": mz, "ion_mode": "Positive", "adduct": "[M+H]+"}, "ms2": _paste(ms2_text)}
+    ref = _run("ms1_formula", base).json()
+    ref_top = ref["outputs"]["candidates"]["rows"][0]
+    assert ref_top[2] == expected_formula and float(ref_top[5]) > 0.9
+
+    for ms1_text, expected_warn in (
+        (f"{mz} 100", "single peak"),
+        (f"{mz} 100\n{float(mz) + 500.0:.4f} 50", "no isotope peak above the precursor"),
+    ):
+        body = _run("ms1_formula", {**base, "ms1": ms1_text}).json()
+        top = body["outputs"]["candidates"]["rows"][0]
+        assert top[2] == expected_formula
+        assert top[5] == ref_top[5] and float(top[5]) > 0.9
+        assert body["outputs"]["summary"]["values"]["MS1 isotope peaks used"] == "0"
+        assert any(expected_warn in w for w in body["warnings"])
+
+
+def test_ms1_formula_halogen_warning_avoids_large_lipid_false_positive():
+    from mzdesk.ms1 import msbuddy_engine as bd
+
+    # TG 54:3 (C57H104O6 [M+NH4]+): high M+1 (64 %) explains M+2 (21 %) from 13C2 alone -> no halogen warning
+    tg_mz = bd.ion_mz_and_formula("C57H104O6", "[M+NH4]+")[0]
+    r_tg = _run("ms1_formula", {
+        "precursor": {"precursor_mz": f"{tg_mz:.4f}", "ion_mode": "Positive", "adduct": "[M+NH4]+"},
+        "ms1": f"{tg_mz:.4f} 100\n{tg_mz + 1.0034:.4f} 64\n{tg_mz + 2.0067:.4f} 21",
+    })
+    assert r_tg.status_code == 200
+    assert not any("halogen" in w.lower() for w in r_tg.json()["warnings"])
+
+    # Cl-like M+2 (32 %) with low M+1 (10 %) -> emits halogen warning unless halogen=True
+    cl_mz = bd.ion_mz_and_formula("C8H9ClN4O2", "[M+H]+")[0]
+    cl_payload = {
+        "precursor": {"precursor_mz": f"{cl_mz:.4f}", "ion_mode": "Positive", "adduct": "[M+H]+"},
+        "ms1": f"{cl_mz:.4f} 100\n{cl_mz + 1.0034:.4f} 10\n{cl_mz + 1.9970:.4f} 32",
+    }
+    r_cl = _run("ms1_formula", cl_payload)
+    assert r_cl.status_code == 200
+    assert any("M+2 is 32% of M: tick Include halogens" in w for w in r_cl.json()["warnings"])
+    r_cl_on = _run("ms1_formula", {**cl_payload, "halogen": True})
+    assert r_cl_on.status_code == 200
+    assert not any("Include halogens" in w for w in r_cl_on.json()["warnings"])
 
 
 def test_ms2_clean_ion_mode_is_case_insensitive_and_writes_the_charge():

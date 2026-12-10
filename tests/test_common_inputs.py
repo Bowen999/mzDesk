@@ -264,3 +264,44 @@ def test_identity_says_the_h_was_added():
 def resolve_module():
     from mzdesk.identity import resolve
     return resolve
+
+
+# ---------------------------------------------------------------- Formula mode in common.structure
+@pytest.mark.parametrize("raw, expected", [
+    ("CO", "CO"),
+    ("HCl", "HCl"),
+    ("C8H10N4O2", "C8H10N4O2"),
+    ("C5H14NO+", "C5H14NO+"),
+    ("C2H3O2-", "C2H3O2-"),
+    ("SO4 2-", "SO4-2"),
+    ("SO4^2-", "SO4-2"),
+    ("CH3COOH", "CH3COOH"),
+])
+def test_formula_mode_parses_locally_without_calling_resolver(raw, expected, monkeypatch):
+    def fail_resolve(*args, **kwargs):
+        raise AssertionError("Formula mode must not call resolve.to_smiles")
+
+    monkeypatch.setattr(resolve_module(), "to_smiles", fail_resolve)
+    got = common.structure({"structure": {"mode": "Formula", "value": raw}}, allow_formula=True)
+    assert got == {"kind": "formula", "formula": expected}
+
+
+@pytest.mark.parametrize("bad", ["C0H4", "C6H5D", "[13C]H4", "Xx2", "", "   "])
+def test_formula_mode_rejects_invalid_or_empty_formulas(bad, monkeypatch):
+    def fail_resolve(*args, **kwargs):
+        raise AssertionError("Formula mode must not call resolve.to_smiles")
+
+    monkeypatch.setattr(resolve_module(), "to_smiles", fail_resolve)
+    with pytest.raises(common.InputError):
+        common.structure({"structure": {"mode": "Formula", "value": bad}}, allow_formula=True)
+
+
+def test_formula_mode_is_rejected_when_allow_formula_is_false(monkeypatch):
+    def fail_resolve(*args, **kwargs):
+        raise AssertionError("Formula mode must not call resolve.to_smiles")
+
+    monkeypatch.setattr(resolve_module(), "to_smiles", fail_resolve)
+    with pytest.raises(common.InputError, match="needs a structure, not a molecular formula"):
+        common.structure({"structure": {"mode": "Formula", "value": "C8H10N4O2"}})
+    with pytest.raises(common.InputError, match="needs a structure, not a molecular formula"):
+        common.structure({"structure": {"mode": "Formula", "value": "C8H10N4O2"}}, allow_formula=False)
