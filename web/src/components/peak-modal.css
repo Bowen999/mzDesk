@@ -58,6 +58,7 @@
   cursor: pointer !important;
 }
 .hover-card .hc-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 5px; }
+.hover-card .hc-tags .pk-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .hover-card img.hc-svg { display: block; width: 224px; max-width: 100%; max-height: min(180px, max(0px, calc(100vh - 250px))); object-fit: contain; margin: 7px auto 0; border-top: 1px solid var(--line); padding-top: 6px; background: transparent; }
 .hover-card .hc-hint { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); color: var(--faint); font-family: var(--sans); font-size: 11px; text-align: center; }
 

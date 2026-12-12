@@ -12,13 +12,16 @@ precursor m/z, and tolerance (tol_abs + theo_mz * tol_ppm * 1e-6), annotates obs
       * Class-specific headgroup ions and precursor headgroup neutral losses.
       * Universal glycerophospholipid phosphate backbone ions (PO3- 78.95905, H2PO4- 96.96962,
         G3P-H2O 152.99583) marked with generic_backbone=True.
-  - Tail chain fragments across ALL possible chains of the class (LibAllTails C4-C36, 206 chains):
+  - Tail chain fragments across ALL chemically feasible chains of the class (LibAllTails C4-C36,
+    206 chains, bounded by the input lipid's total carbon, double-bond, and oxygen composition):
       * Input lipid's own chains -> role="tail_input", is_input_chain=True.
-      * Other possible class chains -> role="tail_other", is_input_chain=False.
+      * Other feasible class chains -> role="tail_other", is_input_chain=False.
       * Ether (O-/P-) chains are searched ONLY for ether lipid classes.
-      * Oxidized (;O / ;O2) chains are searched ONLY for oxidized lipid classes (and FAHFA HFA).
-      * Sphingoid LCBs (d / t) are searched ONLY for sphingolipids, gated by O-level to avoid
-        exact isomer collisions such as [t18:0 - 2H2O + H]+ == [d18:1 - H2O + H]+ (282.27914).
+      * Oxidized (;O / ;O2) chains are searched ONLY for oxidized lipid classes (plus FAHFA HFA
+        and hydroxy-acyl sphingolipids).
+      * Sphingoid LCBs (m / d / t) are searched ONLY for sphingolipids, gated by O-level to avoid
+        exact isomer collisions such as [t18:0 - 2H2O + H]+ == [d18:1 - H2O + H]+ (282.27914),
+        while sum-level O>=3 multi-chain sphingolipids allow both t-LCB and d-LCB + FA;O.
 """
 from __future__ import annotations
 
@@ -132,6 +135,11 @@ ALL_PLASMENYL_CHAINS: tuple[tuple[int, int], ...] = tuple(
 )
 
 # Sphingoid long-chain bases (searched ONLY for sphingolipids)
+ALL_LCB_M_CHAINS: tuple[tuple[int, int], ...] = tuple(
+    (c, db)
+    for c in range(14, 23)
+    for db in range(0, 3)
+)
 ALL_LCB_D_CHAINS: tuple[tuple[int, int], ...] = tuple(
     (c, db)
     for c in range(12, 27)
@@ -359,16 +367,19 @@ def _parse_input_context(lipid: dict) -> dict:
     # Parse input chains into structured keys
     # Acyl: ("acyl", C, DB, n_o)
     # Ether: ("O", C, DB, 0) or ("P", C, DB_display, 0)
-    # Sphingoid LCB: ("d", C, DB, 0) or ("t", C, DB, 0)
+    # Sphingoid LCB: ("m"|"d"|"t", C, DB)
     # FAHFA HFA: ("hfa", C, DB, 1)
     input_acyl: set[tuple[int, int, int]] = set()
     input_ether: set[tuple[str, int, int]] = set()
     input_lcb: set[tuple[str, int, int]] = set()
     input_hfa: set[tuple[int, int]] = set()
-    lcb_o_count = 2  # default dihydroxy (d)
+    lcb_o_counts: set[int] = {2}  # default dihydroxy (d)
+    sphingo_max_acyl_o = 0
+    sterol_c: int | None = None
+    sterol_db: int | None = None
 
     if is_sphingo:
-        # Identify sphingoid base(s) by OH>=2 / O>=2 (or single chain for SPB/LSM)
+        # Identify sphingoid base(s) by OH>=2 / O>=2 (or single chain for SPB/LSM, or 1-OH chain for 1-deoxy sum_o==1)
         lcb_indices = set()
         if cf in ("SPB", "SPB-phos", "SM-lyso"):
             lcb_indices = set(range(len(raw_chains)))
@@ -378,25 +389,39 @@ def _parse_input_context(lipid: dict) -> dict:
                 oh = toks.get("OH", 0) + toks.get("O", 0)
                 if oh >= 2:
                     lcb_indices.add(idx)
-            # If none had explicit >=2 OH on a chain (e.g. sum O on L2), pick first if only 1 matches
-            if not lcb_indices and raw_chains and sum_o >= 2:
-                # Cer 18:1_16:0;(O2): fallback to assuming LCB is not explicitly marked on chain
-                pass
-        if sum_o >= 3:
-            # Check if the 3rd O is on the LCB (t = OH:3) vs alpha-hydroxy FA (d + FA;OH)
-            has_t = any(((c.get("toks") or {}).get("OH", 0) + (c.get("toks") or {}).get("O", 0)) >= 3 for c in raw_chains)
-            lcb_o_count = 3 if has_t else (3 if not raw_chains else 2)
+            # 1-deoxy sphingolipids (sum_o == 1, e.g. Cer 18:1;O/16:0): the single OH==1 chain is the m-LCB
+            if not lcb_indices and raw_chains and sum_o == 1:
+                one_oh = [
+                    idx for idx, ch in enumerate(raw_chains)
+                    if ((ch.get("toks") or {}).get("OH", 0) + (ch.get("toks") or {}).get("O", 0)) == 1
+                ]
+                if len(one_oh) == 1:
+                    lcb_indices.add(one_oh[0])
         for idx, ch in enumerate(raw_chains):
             c, db = int(ch["C"]), int(ch["DB"])
             toks = ch.get("toks") or {}
             n_o = toks.get("OH", 0) + toks.get("O", 0) + toks.get("oxo", 0) + toks.get("Ep", 0) + 2 * toks.get("OOH", 0)
             if idx in lcb_indices:
-                kind = "t" if n_o >= 3 else "d"
+                kind = "t" if n_o >= 3 else ("m" if n_o == 1 else "d")
                 input_lcb.add((kind, c, db))
-                if kind == "t":
-                    lcb_o_count = 3
             else:
                 input_acyl.add((c, db, n_o))
+
+        if input_lcb:
+            lcb_o_counts = {3 if k == "t" else (1 if k == "m" else 2) for k, _, _ in input_lcb}
+        elif sum_o == 1:
+            lcb_o_counts = {1}
+        elif sum_o >= 3:
+            # Single-chain SPB/LSM carry all oxygens on the LCB (t); multi-chain sum-level O>=3
+            # can be either phytoceramide (t-LCB + FA) or hydroxy-acyl ceramide (d-LCB + FA;O, e.g. Cer-AS)
+            lcb_o_counts = {3} if cf in ("SPB", "SPB-phos", "SM-lyso") else {2, 3}
+        else:
+            lcb_o_counts = {2}
+
+        if cf not in ("SPB", "SPB-phos", "SM-lyso"):
+            rem_o = max(0, sum_o - min(lcb_o_counts)) if sum_o > 0 else 0
+            explicit_acyl_o = max((no for _, _, no in input_acyl), default=0)
+            sphingo_max_acyl_o = max(rem_o, explicit_acyl_o)
     elif cf == "FAHFA":
         for ch in raw_chains:
             c, db = int(ch["C"]), int(ch["DB"])
@@ -413,10 +438,15 @@ def _parse_input_context(lipid: dict) -> dict:
             toks = ch.get("toks") or {}
             if not toks and not (c == 27 and db == 1):
                 input_acyl.add((c, db, 0))
+            else:
+                sterol_c, sterol_db = c, db
         if len(raw_chains) == 2 and not input_acyl:
             # Edge case: e.g. CE 27:1 (pick the chain without sterol OH)
             acyl_ch = next((ch for ch in raw_chains if not (ch.get("toks") or {})), raw_chains[0])
             input_acyl.add((int(acyl_ch["C"]), int(acyl_ch["DB"]), 0))
+            other_ch = next((ch for ch in raw_chains if ch is not acyl_ch), None)
+            if other_ch is not None:
+                sterol_c, sterol_db = int(other_ch["C"]), int(other_ch["DB"])
     else:
         for ch in raw_chains:
             c, db = int(ch["C"]), int(ch["DB"])
@@ -455,7 +485,11 @@ def _parse_input_context(lipid: dict) -> dict:
         "input_ether": input_ether,
         "input_lcb": input_lcb,
         "input_hfa": input_hfa,
-        "lcb_o_count": lcb_o_count,
+        "lcb_o_count": max(lcb_o_counts),
+        "lcb_o_counts": lcb_o_counts,
+        "sphingo_max_acyl_o": sphingo_max_acyl_o,
+        "sterol_c": sterol_c,
+        "sterol_db": sterol_db,
     }
 
 
@@ -1218,10 +1252,9 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                     if ctx["sum_o"] >= 3:
                         rules.append(_diag_nl("-H2O", "[M+H-2H2O - H2O]+ ([M+H - 3H2O]+)", "H2O"))
                 else:
-                    rules += [
-                        _diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"),
-                        _diag_nl("-2H2O", f"{ptag} - 2H2O]+", "H4O2"),
-                    ]
+                    rules.append(_diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"))
+                    if ctx["sum_o"] >= 2:
+                        rules.append(_diag_nl("-2H2O", f"{ptag} - 2H2O]+", "H4O2"))
             elif cf == "Cer-phos":
                 if adduct != "[M+H-2H2O]+":
                     rules.append(_diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"))
@@ -1351,11 +1384,12 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                     _diag_nl("-CH2O", "[M+H-H2O - CH2O]+", "CH2O"),
                 ]
             elif adduct != "[M+H-2H2O]+":
-                rules += [
-                    _diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"),
-                    _diag_nl("-2H2O", f"{ptag} - 2H2O]+", "H4O2"),
-                    _diag_nl("-H2O-CH2O", f"{ptag} - H2O - CH2O]+", "CH4O2"),
-                ]
+                rules.append(_diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"))
+                if ctx["sum_o"] >= 2:
+                    rules += [
+                        _diag_nl("-2H2O", f"{ptag} - 2H2O]+", "H4O2"),
+                        _diag_nl("-H2O-CH2O", f"{ptag} - H2O - CH2O]+", "CH4O2"),
+                    ]
             if "phos" in mods:
                 rules += [
                     _diag_nl("-HPO3", f"{ptag} - HPO3]+", "HPO3"),
@@ -1460,47 +1494,128 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
 # --------------------------------------------------------------------------
 # Tail fragment candidate generation (chain-intrinsic + precursor NL)
 # --------------------------------------------------------------------------
+def _chain_feasible(
+    ctx: dict,
+    c: int,
+    db: int,
+    n_o: int = 0,
+    *,
+    is_lcb: bool = False,
+    ether_kind: str = "",
+) -> bool:
+    """True when chain (c, db, n_o) is chemically feasible within the input lipid's total C/DB/O bounds."""
+    sum_c, sum_db, sum_o = ctx["sum_c"], ctx["sum_db"], ctx["sum_o"]
+    nch = ctx["num_chains"]
+    cf = ctx["cf"]
+    db_tot = db + (1 if ether_kind == "P" else 0)
+
+    if sum_c is not None:
+        if nch == 1:
+            if c != sum_c:
+                return False
+        elif cf == "ST-oacyl":
+            sterol_c = ctx.get("sterol_c")
+            if sterol_c is not None:
+                if c != sum_c - sterol_c:
+                    return False
+            elif c > sum_c - 24:
+                return False
+        else:
+            min_rem = 2 * (nch - 1)
+            if ctx["is_sphingo"] and not is_lcb and nch == 2:
+                min_rem = max(min_rem, 8)
+            if c > sum_c - min_rem:
+                return False
+
+    if sum_db is not None:
+        if nch == 1:
+            if db_tot != sum_db:
+                return False
+        elif cf == "ST-oacyl":
+            sterol_db = ctx.get("sterol_db")
+            max_db = max(0, sum_db - sterol_db) if sterol_db is not None else sum_db
+            if db_tot > max_db:
+                return False
+        else:
+            max_db = sum_db - 1 if (ctx["ether_kind"] == "P" and not ether_kind) else sum_db
+            if db_tot > max_db:
+                return False
+
+    if sum_o is not None:
+        if is_lcb:
+            if nch == 1:
+                if n_o != sum_o:
+                    return False
+            elif n_o > sum_o:
+                return False
+        elif ctx["is_sphingo"]:
+            if n_o > ctx.get("sphingo_max_acyl_o", 0):
+                return False
+        elif cf == "ST-oacyl":
+            if n_o > max(0, sum_o - 1):
+                return False
+        elif cf != "FAHFA":
+            if nch == 1:
+                if n_o != sum_o:
+                    return False
+            elif n_o > sum_o:
+                return False
+
+    return True
+
+
 def _acyl_candidates(ctx: dict) -> list[tuple[int, int, int]]:
-    """All candidate acyl chains (C, DB, n_o) for this lipid class, always including input chains."""
+    """All feasible candidate acyl chains (C, DB, n_o) for this lipid class, always including input chains."""
     seen: set[tuple[int, int, int]] = set()
     out: list[tuple[int, int, int]] = []
 
-    def add(c: int, db: int, n_o: int = 0):
+    def add(c: int, db: int, n_o: int = 0, *, force: bool = False):
         k = (c, db, n_o)
-        if k not in seen and c >= 2 and db >= 0:
-            seen.add(k)
-            out.append(k)
+        if k in seen or c < 2 or db < 0:
+            return
+        if not force and not _chain_feasible(ctx, c, db, n_o):
+            return
+        seen.add(k)
+        out.append(k)
 
     # Always include input acyl chains first
     for c, db, n_o in sorted(ctx["input_acyl"]):
-        add(c, db, n_o)
-    # Full 206-chain LibAllTails acyl catalog
+        add(c, db, n_o, force=True)
+    # Full 206-chain LibAllTails acyl catalog, bounded by precursor C/DB/O
     for c, db in ALL_ACYL_CHAINS:
         add(c, db, 0)
-    # Oxidized acyl chains ONLY when the input lipid itself is oxidized
+    # Oxidized acyl chains when the input lipid is oxidized or a hydroxy-acyl sphingolipid (e.g. Cer-AS / L1 Cer;O3)
     if ctx["is_oxidized"]:
         for c, db in ALL_OX_CHAINS:
             add(c, db, 1)
             if ctx["sum_o"] >= 2:
                 add(c, db, 2)
+    elif ctx["is_sphingo"] and ctx.get("sphingo_max_acyl_o", 0) >= 1:
+        for c, db in ALL_OX_CHAINS:
+            add(c, db, 1)
+            if ctx["sphingo_max_acyl_o"] >= 2:
+                add(c, db, 2)
     return out
 
 
 def _ether_candidates(ctx: dict) -> list[tuple[str, int, int]]:
-    """Ether chains (ether_kind 'O'|'P', C, DB_display) — ONLY for ether lipid classes."""
+    """Feasible ether chains (ether_kind 'O'|'P', C, DB_display) — ONLY for ether lipid classes."""
     if not ctx["is_ether"]:
         return []
     seen: set[tuple[str, int, int]] = set()
     out: list[tuple[str, int, int]] = []
 
-    def add(kind: str, c: int, db: int):
+    def add(kind: str, c: int, db: int, *, force: bool = False):
         k = (kind, c, db)
-        if k not in seen and c >= 4 and db >= 0:
-            seen.add(k)
-            out.append(k)
+        if k in seen or c < 4 or db < 0:
+            return
+        if not force and not _chain_feasible(ctx, c, db, 0, ether_kind=kind):
+            return
+        seen.add(k)
+        out.append(k)
 
     for kind, c, db in sorted(ctx["input_ether"]):
-        add(kind, c, db)
+        add(kind, c, db, force=True)
     ek = ctx["ether_kind"]
     if ek in ("O", "both"):
         for c, db in ALL_ALKYL_CHAINS:
@@ -1512,26 +1627,34 @@ def _ether_candidates(ctx: dict) -> list[tuple[str, int, int]]:
 
 
 def _lcb_candidates(ctx: dict) -> list[tuple[str, int, int]]:
-    """Sphingoid base chains ('d'|'t', C, DB) — ONLY for sphingolipids, gated by O-level."""
+    """Feasible sphingoid base chains ('m'|'d'|'t', C, DB) — ONLY for sphingolipids, gated by O-level."""
     if not ctx["is_sphingo"]:
         return []
     seen: set[tuple[str, int, int]] = set()
     out: list[tuple[str, int, int]] = []
 
-    def add(kind: str, c: int, db: int):
+    def add(kind: str, c: int, db: int, *, force: bool = False):
         k = (kind, c, db)
-        if k not in seen and c >= 8 and db >= 0:
-            seen.add(k)
-            out.append(k)
+        if k in seen or c < 8 or db < 0:
+            return
+        n_o = 3 if kind == "t" else (1 if kind == "m" else 2)
+        if not force and not _chain_feasible(ctx, c, db, n_o, is_lcb=True):
+            return
+        seen.add(k)
+        out.append(k)
 
     for kind, c, db in sorted(ctx["input_lcb"]):
-        add(kind, c, db)
-    if ctx["lcb_o_count"] >= 3:
-        for c, db in ALL_LCB_T_CHAINS:
-            add("t", c, db)
-    else:
+        add(kind, c, db, force=True)
+    o_counts = ctx.get("lcb_o_counts") or {ctx["lcb_o_count"]}
+    if 1 in o_counts:
+        for c, db in ALL_LCB_M_CHAINS:
+            add("m", c, db)
+    if 2 in o_counts:
         for c, db in ALL_LCB_D_CHAINS:
             add("d", c, db)
+    if 3 in o_counts:
+        for c, db in ALL_LCB_T_CHAINS:
+            add("t", c, db)
     return out
 
 
@@ -1539,16 +1662,7 @@ def _nl_feasible(ctx: dict, c: int, db: int, n_o: int = 0) -> bool:
     """Chemically feasible neutral loss of a chain from a multi-chain precursor."""
     if ctx["num_chains"] < 2:
         return False
-    sum_c, sum_db = ctx["sum_c"], ctx["sum_db"]
-    if sum_c is not None:
-        min_rem = 2 if ctx["num_chains"] == 2 else 4
-        if c > sum_c - min_rem:
-            return False
-    if sum_db is not None and db > sum_db:
-        return False
-    if n_o > 0 and ctx["sum_o"] is not None and n_o > ctx["sum_o"]:
-        return False
-    return True
+    return _chain_feasible(ctx, c, db, n_o)
 
 
 def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[dict]:
@@ -1560,9 +1674,9 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
     is_lyso = ctx["is_lyso"]
     items: list[dict] = []
 
-    def add_ion(chain: str, is_input: bool, ion_type: str, name: str, counts: dict[str, int], pos: bool):
+    def add_ion(chain: str, is_input: bool, ion_type: str, name: str, counts: dict[str, int], pos: bool, *, is_lcb: bool = False):
         sign = "+" if pos else "-"
-        items.append({
+        item = {
             "theo_mz": ion_mz(counts, pos),
             "chain": chain,
             "is_input": is_input,
@@ -1570,7 +1684,10 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
             "name": name,
             "formula": hill_formula(counts, sign),
             "is_nl": False,
-        })
+        }
+        if is_lcb:
+            item["_is_lcb"] = True
+        items.append(item)
 
     # ---- Sphingolipids (LCB + N-acyl chains)
     if ctx["is_sphingo"]:
@@ -1578,16 +1695,26 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
         for kind, c, db in lcbs:
             ch_label = _chain_str(c, db, lcb=kind)
             is_in = (kind, c, db) in ctx["input_lcb"]
-            n_o = 3 if kind == "t" else 2
+            n_o = 3 if kind == "t" else (1 if kind == "m" else 2)
             # Neutral sphingoid base: C_c H_{2c-2db+3} N O_{n_o}
             sph = {"C": c, "H": 2 * c - 2 * db + 3, "N": 1, "O": n_o}
             if positive:
-                add_ion(ch_label, is_in, "[Sph-H2O+H]+", f"{ch_label} [Sph-H2O+H]+", _add(sph, H=-1, O=-1), True)
-                add_ion(ch_label, is_in, "[Sph-2H2O+H]+", f"{ch_label} [Sph-2H2O+H]+", _add(sph, H=-3, O=-2), True)
-                add_ion(ch_label, is_in, "[Sph-CH4O2+H]+", f"{ch_label} [Sph-H2O-CH2O+H]+", _add(sph, C=-1, H=-3, O=-2), True)
+                if kind == "m":
+                    add_ion(ch_label, is_in, "[Sph+H]+", f"{ch_label} [Sph+H]+", _add(sph, H=1), True, is_lcb=True)
+                    add_ion(ch_label, is_in, "[Sph-H2O+H]+", f"{ch_label} [Sph-H2O+H]+", _add(sph, H=-1, O=-1), True, is_lcb=True)
+                elif kind == "t":
+                    add_ion(ch_label, is_in, "[Sph+H]+", f"{ch_label} [Sph+H]+", _add(sph, H=1), True, is_lcb=True)
+                    add_ion(ch_label, is_in, "[Sph-H2O+H]+", f"{ch_label} [Sph-H2O+H]+", _add(sph, H=-1, O=-1), True, is_lcb=True)
+                    add_ion(ch_label, is_in, "[Sph-2H2O+H]+", f"{ch_label} [Sph-2H2O+H]+", _add(sph, H=-3, O=-2), True, is_lcb=True)
+                    add_ion(ch_label, is_in, "[Sph-3H2O+H]+", f"{ch_label} [Sph-3H2O+H]+", _add(sph, H=-5, O=-3), True, is_lcb=True)
+                    add_ion(ch_label, is_in, "[Sph-CH4O2+H]+", f"{ch_label} [Sph-H2O-CH2O+H]+", _add(sph, C=-1, H=-3, O=-2), True, is_lcb=True)
+                else:
+                    add_ion(ch_label, is_in, "[Sph-H2O+H]+", f"{ch_label} [Sph-H2O+H]+", _add(sph, H=-1, O=-1), True, is_lcb=True)
+                    add_ion(ch_label, is_in, "[Sph-2H2O+H]+", f"{ch_label} [Sph-2H2O+H]+", _add(sph, H=-3, O=-2), True, is_lcb=True)
+                    add_ion(ch_label, is_in, "[Sph-CH4O2+H]+", f"{ch_label} [Sph-H2O-CH2O+H]+", _add(sph, C=-1, H=-3, O=-2), True, is_lcb=True)
             elif base == "SM":
                 # [LSM(LCB) - CH3]- = Sph + C4H9NO3P - H2O = C_{c+4} H_{2c-2db+12} N2 O_{n_o+3} P-
-                add_ion(ch_label, is_in, "[LSM-CH3]-", f"[LSM({ch_label})-CH3]-", _add(sph, C=4, H=9, N=1, O=3, P=1), False)
+                add_ion(ch_label, is_in, "[LSM-CH3]-", f"[LSM({ch_label})-CH3]-", _add(sph, C=4, H=9, N=1, O=3, P=1), False, is_lcb=True)
 
         # N-acyl fatty chain ions for Cer / HexCer / SM (not SPB / LSM which have no N-acyl)
         if cf not in ("SPB", "SPB-phos", "SM-lyso"):
@@ -1621,8 +1748,10 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
                 is_in = (c, db, 0) in ctx["input_acyl"]
                 fa = _fa_counts(c, db, 0)
                 add_ion(ch_label, is_in, "[FA-H]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
-            # Hydroxy-FA chains [HFA-H]-
-            hfa_set = set(ctx["input_hfa"]) | set(ALL_OX_CHAINS)
+            # Hydroxy-FA chains [HFA-H]- (bounded by precursor C/DB)
+            hfa_set = set(ctx["input_hfa"]) | {
+                (c, db) for c, db in ALL_OX_CHAINS if _chain_feasible(ctx, c, db, 1)
+            }
             for c, db in sorted(hfa_set):
                 ch_label = _chain_str(c, db, n_o=1)
                 is_in = (c, db) in ctx["input_hfa"]
@@ -2004,6 +2133,15 @@ def _is_even_chain(chain: str) -> bool:
     return bool(m) and (int(m.group(1)) % 2 == 0)
 
 
+_SPH_ION_PRIO = {
+    "[Sph-2H2O+H]+": 0,
+    "[Sph-H2O+H]+": 1,
+    "[Sph-CH4O2+H]+": 1,
+    "[Sph-3H2O+H]+": 2,
+    "[Sph+H]+": 3,
+}
+
+
 def _sort_key(ann: dict) -> tuple:
     role = ann["role"]
     if role == "diagnostic":
@@ -2012,10 +2150,22 @@ def _sort_key(ann: dict) -> tuple:
         rank = 2
     else:
         rank = 3
-    # Prefer chain-intrinsic ions over precursor NLs; prefer intact ions over -H2O dehydration ions; prefer smaller mass error; prefer even carbon on ties
+    # Prefer chain-intrinsic ions over precursor NLs; prefer intact ions over -H2O dehydration ions
+    # (unless a sphingoid LCB ion is corroborated by a companion LCB ion elsewhere in the spectrum);
+    # prefer corroborated LCB ions, smaller mass error, even carbon, and primary LCB ions on exact ties.
     is_nl = 1 if ann.get("_is_nl") else 0
-    is_dehyd = 1 if "-H2O" in (ann.get("ion_type") or "") else 0
-    return (rank, is_nl, is_dehyd, round(abs(ann["err_ppm"]), 2), 0 if _is_even_chain(ann.get("chain", "")) else 1, ann["label"])
+    lcb_supported = bool(ann.get("_lcb_supported"))
+    ion_type = ann.get("ion_type") or ""
+    is_dehyd = 0 if lcb_supported else (1 if "-H2O" in ion_type else 0)
+    lcb_sup_rank = 0 if lcb_supported else 1
+    sph_prio = _SPH_ION_PRIO.get(ion_type, 3) if ann.get("_is_lcb") else 3
+    return (
+        rank, is_nl, is_dehyd, lcb_sup_rank,
+        round(abs(ann["err_ppm"]), 2),
+        0 if _is_even_chain(ann.get("chain", "")) else 1,
+        sph_prio,
+        ann["label"],
+    )
 
 
 def _dedupe_and_clean(matches: list[dict], max_other_tails: int = 4) -> list[dict]:
@@ -2143,11 +2293,11 @@ def annotate_peaks(
     tail_candidates.sort(key=lambda d: d["theo_mz"])
     tail_mzs = [d["theo_mz"] for d in tail_candidates]
 
-    results: list[list[dict]] = []
+    raw_matches: list[list[dict]] = []
     for obs_mz in mzs:
         # Don't annotate the intact precursor itself as a fragment
         if prec is not None and abs(obs_mz - prec) <= _tol(prec, tol_abs, tol_ppm):
-            results.append([])
+            raw_matches.append([])
             continue
 
         win = _tol(obs_mz, tol_abs, tol_ppm) + 1e-4  # generous bracket, exact check per theo_mz
@@ -2196,10 +2346,39 @@ def annotate_peaks(
                     "err_ppm": round(err_ppm, 2),
                     "_is_nl": t["is_nl"],
                 }
+                if t.get("_is_lcb"):
+                    entry["_is_lcb"] = True
                 if t["formula"]:
                     entry["formula"] = t["formula"]
                 matches.append(entry)
 
-        results.append(_dedupe_and_clean(matches))
+        raw_matches.append(matches)
 
-    return results
+    # Mark sphingoid LCB matches corroborated by a distinct companion LCB peak in the same spectrum
+    # (e.g. d18:1 [Sph-2H2O+H]+ 264.2686 corroborates d18:1 [Sph-H2O+H]+ 282.2791 over FA 18:1 amide,
+    # while uncorroborated d20:0 312.3261 stays below FA 20:0 amide).
+    if ctx["is_sphingo"] and positive:
+        lcb_peaks: dict[tuple[str, str], set[int]] = {}
+        for idx, ms in enumerate(raw_matches):
+            for m in ms:
+                if m.get("_is_lcb") and m.get("chain"):
+                    lcb_peaks.setdefault((m["chain"], m["ion_type"]), set()).add(idx)
+
+        def _has_other(chain: str, ion_types: tuple[str, ...], cur_idx: int) -> bool:
+            return any(p != cur_idx for it in ion_types for p in lcb_peaks.get((chain, it), ()))
+
+        for idx, ms in enumerate(raw_matches):
+            for m in ms:
+                if not m.get("_is_lcb") or not m.get("chain"):
+                    continue
+                ch, it = m["chain"], m["ion_type"]
+                if ch.startswith("d"):
+                    companions = ("[Sph-H2O+H]+", "[Sph-CH4O2+H]+") if it == "[Sph-2H2O+H]+" else ("[Sph-2H2O+H]+",)
+                elif ch.startswith("t"):
+                    companions = ("[Sph-2H2O+H]+", "[Sph-3H2O+H]+", "[Sph+H]+") if it == "[Sph-H2O+H]+" else ("[Sph-H2O+H]+", "[Sph+H]+")
+                else:  # m (1-deoxy)
+                    companions = ("[Sph+H]+",) if it == "[Sph-H2O+H]+" else ("[Sph-H2O+H]+",)
+                if _has_other(ch, companions, idx):
+                    m["_lcb_supported"] = True
+
+    return [_dedupe_and_clean(ms) for ms in raw_matches]

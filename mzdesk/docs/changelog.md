@@ -2,6 +2,11 @@
 
 This page lists what changed in each version of mzDesk, newest first.
 
+## v1.2.18 (2026-12-11)
+
+- [Lipid Fragment Explanation](/docs/lipid_fragments): enforced precursor total carbon, double-bond and oxygen feasibility bounds on all chain-intrinsic tail ions across all lipid classes (eliminating impossible isomer collisions such as `d19:2` on `Cer 38:1;O2`, `24:6` on `PG 36:2`, or `22:6` on `LPC 16:0`); added trihydroxy `t`-LCB `[Sph-3H2O+H]+` and `[Sph+H]+` ions (covering `Cer-AP` base peaks such as `m/z 262.2529`), dual `t`-LCB and `d`-LCB + `FA;O` matching for sum-level `O≥3` ceramides (covering `Cer-AS`), and 1-deoxy `m`-LCB parsing/ions (`[Sph+H]+`, `[Sph-H2O+H]+`) without spurious `-2H2O` losses; added spectrum-level companion-ion corroboration when ranking exact-mass sphingolipid collisions (preserving `d18:1` on `m/z 282.279` and `FA amide` on uncorroborated chains); updated spectrum hover tooltips to show each rule's ion type whenever a peak has multiple annotations.
+- On mzdesk.com and in the local version (`mzdesk update`).
+
 ## v1.2.17 (2026-12-09)
 
 - [Mass Search](/docs/ms1_search): redesigned isotope scoring (Jensen-Shannon similarity with in-envelope unexpected-peak penalty) so Cl, Br, B, S and carbon-count mismatches are reliably distinguished; isotope score now ranks passing groups and renders a mirror comparison plot; added 2D InChIKey connectivity grouping with hover 2D structure preview, fixed `Da` tolerance unit (up to 1 Da), expanded adducts (including `[M]-` and doubly charged ions) with chemical feasibility and strict charge filtering, `NCBI_API_KEY` support, TTL caching and bounded xref concurrency; decoupled from `msbuddy` via a pure-Python `adduct_math` module.

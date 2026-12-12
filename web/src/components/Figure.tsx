@@ -5,7 +5,7 @@ import { useT, type TFn } from "../i18n";
 import { useReportMode } from "../report/mode";
 import { useTheme } from "../themeMode";
 import type { BlockData, FigureLegendItem, PeakCard } from "../types";
-import { hitPeak, hoverCardPosition, isPeakClick, isPeakClickable, stickBaseline, type PeakHit, type PointerDown } from "./peakHover";
+import { hitPeak, hoverAnnotationTags, hoverCardPosition, isPeakClick, isPeakClickable, stickBaseline, type PeakHit, type PointerDown } from "./peakHover";
 import { isForcedLabel, isPrecursorPeak, labelEligible, MIN_LABEL_FRACTION, PRECURSOR_WINDOW, sortLabelCandidates } from "./peakLabels";
 import { PeakModal } from "./PeakModal";
 import { ThemedSvg } from "./ThemedSvg";
@@ -372,26 +372,13 @@ function HoverCard({ p, x, y, dec, clickable = false }: { p: PeakCard; x: number
     window.addEventListener("resize", position);
     return () => { observer?.disconnect(); window.removeEventListener("resize", position); };
   }, [p, x, y]);
-  const annotations = p.annotations ?? [];
-  const tags: { key: string; cls: string; text: string }[] = [];
-  const seen = new Set<string>();
-  for (const ann of annotations) {
-    const key = `${ann.role}:${ann.label}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    tags.push({
-      key,
-      cls: `pk-role-${ann.role}` + (ann.role === "diagnostic" && ann.generic_backbone ? " is-backbone" : ""),
-      text: ann.label,
-    });
-    if (tags.length >= 3) break;
-  }
+  const { tags, overflow } = hoverAnnotationTags(p.annotations);
   return createPortal(
     <div ref={ref} className="hover-card" role="tooltip">
       {tags.length > 0 && (
         <div className="hc-tags">
           {tags.map(tag => <span key={tag.key} className={`pk-tag is-compact ${tag.cls}`}>{tag.text}</span>)}
-          {annotations.length > tags.length && <span className="pk-tag is-compact">+{annotations.length - tags.length}</span>}
+          {overflow > 0 && <span className="pk-tag is-compact">+{overflow}</span>}
         </div>
       )}
       <div className={"hc-kind" + (p.on ? "" : " off")}>{p.kind}</div>

@@ -9,7 +9,7 @@ import { createServer } from "vite";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const cache = mkdtempSync(join(tmpdir(), "mzdesk-peak-hover-test-"));
 const server = await createServer({ configFile: false, root, cacheDir: cache, server: { middlewareMode: true, hmr: false }, appType: "custom" });
-const { hitPeak, hoverCardPosition, isPeakClick, isPeakClickable, PEAK_CLICK_MOVE_PX, stickBaseline } = await server.ssrLoadModule("/src/components/peakHover.ts");
+const { hitPeak, hoverAnnotationTags, hoverCardPosition, isPeakClick, isPeakClickable, PEAK_CLICK_MOVE_PX, stickBaseline } = await server.ssrLoadModule("/src/components/peakHover.ts");
 after(async () => { await server.close(); rmSync(cache, { recursive: true, force: true }); });
 
 const peak = (mz, rel) => ({ mz, rel, on: true, kind: "Peak", rows: [] });
@@ -82,4 +82,30 @@ test("isPeakClickable respects explicit clickable flag and falls back to structu
   assert.equal(isPeakClickable({ ...peak(100, 80), smiles: "CCO" }), true);
   assert.equal(isPeakClickable({ ...peak(100, 80), annotations: [{ role: "diagnostic", label: "PC", name: "PC head", theo_mz: 184.0733, err_ppm: 0.1 }] }), true);
   assert.equal(isPeakClickable({ ...peak(100, 80), annotations: [] }), false);
+});
+
+test("hoverAnnotationTags keeps single-rule pills concise and adds ion types on multi-rule collisions", () => {
+  assert.deepEqual(hoverAnnotationTags([]), { tags: [], overflow: 0 });
+  const single = hoverAnnotationTags([
+    { role: "tail_other", label: "d18:1", name: "d18:1 [Sph-2H2O+H]+", ion_type: "[Sph-2H2O+H]+", theo_mz: 264.2686, err_ppm: -0.3 },
+  ]);
+  assert.equal(single.tags.length, 1);
+  assert.equal(single.tags[0].text, "d18:1");
+  assert.equal(single.overflow, 0);
+
+  const collision = hoverAnnotationTags([
+    { role: "tail_other", label: "d18:1", name: "d18:1 [Sph-2H2O+H]+", ion_type: "[Sph-2H2O+H]+", theo_mz: 264.2686, err_ppm: -0.3 },
+    { role: "tail_other", label: "d19:2", name: "d19:2 [Sph-H2O-CH2O+H]+", ion_type: "[Sph-CH4O2+H]+", theo_mz: 264.2686, err_ppm: -0.3 },
+  ]);
+  assert.deepEqual(collision.tags.map(t => t.text), ["d18:1 · [Sph-2H2O+H]+", "d19:2 · [Sph-CH4O2+H]+"]);
+  assert.equal(collision.overflow, 0);
+
+  // Generic diagnostic ion_types stay clean while specific tail ion_types show up, and duplicates do not inflate overflow
+  const mixed = hoverAnnotationTags([
+    { role: "diagnostic", label: "-H2O", name: "[M+H - H2O]+", ion_type: "Headgroup NL", theo_mz: 266.2842, err_ppm: 0.0 },
+    { role: "tail_input", label: "m18:1", name: "m18:1 [Sph-H2O+H]+", ion_type: "[Sph-H2O+H]+", theo_mz: 266.2842, err_ppm: 0.0 },
+    { role: "tail_input", label: "m18:1", name: "m18:1 [Sph-H2O+H]+", ion_type: "[Sph-H2O+H]+", theo_mz: 266.2842, err_ppm: 0.0 },
+  ]);
+  assert.deepEqual(mixed.tags.map(t => t.text), ["-H2O", "m18:1 · [Sph-H2O+H]+"]);
+  assert.equal(mixed.overflow, 0);
 });

@@ -1,4 +1,39 @@
-import type { PeakCard } from "../types";
+import type { PeakAnnotation, PeakCard } from "../types";
+
+const GENERIC_ION_TYPES = new Set(["Headgroup ion", "Headgroup NL", "Phosphate backbone"]);
+
+export type HoverTag = { key: string; cls: string; text: string };
+
+/**
+ * Build compact role pills for the spectrum HoverCard. When a peak has multiple matched rules
+ * (e.g. an exact-mass isomer collision), append each rule's specific ion type so secondary pills
+ * explain how they matched instead of showing bare chain labels.
+ */
+export function hoverAnnotationTags(annotations: PeakAnnotation[] | undefined, limit = 3): { tags: HoverTag[]; overflow: number } {
+  if (!annotations?.length) return { tags: [], overflow: 0 };
+  const unique: PeakAnnotation[] = [];
+  const seen = new Set<string>();
+  for (const ann of annotations) {
+    const key = `${ann.role}:${ann.label}:${ann.ion_type ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(ann);
+  }
+  const showType = unique.length > 1;
+  const tags = unique.slice(0, limit).map(ann => {
+    const ionType = (ann.ion_type ?? "").trim();
+    const addType = showType
+      && Boolean(ionType)
+      && !GENERIC_ION_TYPES.has(ionType)
+      && !ann.label.toLowerCase().includes(ionType.toLowerCase());
+    return {
+      key: `${ann.role}:${ann.label}:${ionType}`,
+      cls: `pk-role-${ann.role}` + (ann.role === "diagnostic" && ann.generic_backbone ? " is-backbone" : ""),
+      text: addType ? `${ann.label} · ${ionType}` : ann.label,
+    };
+  });
+  return { tags, overflow: Math.max(0, unique.length - tags.length) };
+}
 
 type Axis = { _offset: number; _length: number; l2p: (value: number) => number };
 export type PeakHit = { index: number; x: number; y0: number; y1: number; tipVisible: boolean };

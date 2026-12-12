@@ -99,8 +99,8 @@ def test_ceramide_negative_n_acyl_s_v_and_u_ions():
 
 
 def test_tail_other_force_label_explicitly_false_beyond_top_10():
-    # 12 non-input FA carboxylate ions on PC 16:0_12:0 [M+HCOO]- with distinct intensities
-    other_chains = [(8, 0), (10, 0), (14, 0), (14, 1), (15, 0), (17, 0), (18, 0), (18, 1), (18, 2), (20, 4), (22, 5), (22, 6)]
+    # 12 non-input chemically feasible saturated FA carboxylate ions on PC 16:0_12:0 (28:0) [M+HCOO]- with distinct intensities
+    other_chains = [(4, 0), (6, 0), (8, 0), (10, 0), (13, 0), (14, 0), (15, 0), (17, 0), (18, 0), (20, 0), (22, 0), (24, 0)]
     rows = []
     for idx, (c, db) in enumerate(other_chains):
         mz = fr.ion_mz(fr._add(fr._fa_counts(c, db), H=-1), False)
@@ -126,11 +126,13 @@ def test_pc_16_0_12_0_positive_diagnostic_input_and_other_tails():
         184.0733,   # PC head (diagnostic)
         257.2111,   # FA 12:0 [RCOO+58]+ (input tail)
         313.2737,   # FA 16:0 [RCOO+58]+ (input tail)
-        339.2894,   # FA 18:1 [RCOO+58]+ (other class tail)
+        341.3050,   # FA 18:0 [RCOO+58]+ (feasible isomer other class tail: PC 18:0_10:0)
         440.2772,   # [LPC(12:0)+H]+ / [M+H - 16:0 ketene]+ (2-chain duality, both input)
         496.3398,   # [LPC(16:0)+H]+ / [M+H - 12:0 ketene]+ (2-chain duality, both input)
-        522.3554,   # [LPC(18:1)+H]+ (other class tail)
-        568.3398,   # [LPC(22:6)+H]+ (other class tail)
+        468.3085,   # [LPC(14:0)+H]+ (feasible isomer other class tail: PC 14:0_14:0)
+        524.3711,   # [LPC(18:0)+H]+ (feasible isomer other class tail: PC 18:0_10:0)
+        339.2894,   # FA 18:1 [RCOO+58]+ (DB=1 > sum_db=0 -> MUST NOT match!)
+        568.3398,   # [LPC(22:6)+H]+ (DB=6 > sum_db=0 -> MUST NOT match!)
         678.5068,   # Precursor [M+H]+ (skipped by rule annotator)
     ]
     res = _ann_map("PC 16:0_12:0", mzs, positive=True, adduct="[M+H]+")
@@ -148,10 +150,13 @@ def test_pc_16_0_12_0_positive_diagnostic_input_and_other_tails():
     assert [a["chain"] for a in res[496.3398][:2]] == ["16:0", "12:0"]
     assert all(a["role"] == "tail_input" for a in res[496.3398][:2])
 
-    # Non-input possible class tails clearly marked as tail_other with "(other)" label
-    assert res[339.2894][0]["role"] == "tail_other" and res[339.2894][0]["label"] == "18:1 (other)"
-    assert res[522.3554][0]["role"] == "tail_other" and res[522.3554][0]["label"] == "18:1 (other)"
-    assert res[568.3398][0]["role"] == "tail_other" and res[568.3398][0]["label"] == "22:6 (other)"
+    # Non-input chemically feasible class tails clearly marked as tail_other with "(other)" label
+    assert res[341.3050][0]["role"] == "tail_other" and res[341.3050][0]["label"] == "18:0 (other)"
+    assert res[468.3085][0]["role"] == "tail_other" and res[468.3085][0]["label"] == "14:0 (other)"
+    assert res[524.3711][0]["role"] == "tail_other" and res[524.3711][0]["label"] == "18:0 (other)"
+    # Unsaturated chains exceeding sum_db=0 are never emitted
+    assert res[339.2894] == []
+    assert res[568.3398] == []
 
     # Precursor peak itself is never annotated as a fragment
     assert res[678.5068] == []
@@ -167,8 +172,9 @@ def test_pc_16_0_12_0_negative_headgroup_backbone_and_tails():
         662.4766,   # [M-CH3]- (class headgroup NL from [M+HCOO]-)
         199.1704,   # FA 12:0 [RCOO]- (input tail)
         255.2330,   # FA 16:0 [RCOO]- (input tail)
-        281.2486,   # FA 18:1 [RCOO]- (other class tail)
-        227.2017,   # FA 14:0 [RCOO]- (other class tail)
+        283.2643,   # FA 18:0 [RCOO]- (feasible isomer other class tail)
+        227.2017,   # FA 14:0 [RCOO]- (feasible isomer other class tail)
+        281.2486,   # FA 18:1 [RCOO]- (DB=1 > sum_db=0 -> MUST NOT match!)
         424.2470,   # [LPC(12:0)-CH3]- / [M-CH3 - 16:0 ketene]- (input)
         480.3096,   # [LPC(16:0)-CH3]- / [M-CH3 - 12:0 ketene]- (input)
     ]
@@ -181,8 +187,9 @@ def test_pc_16_0_12_0_negative_headgroup_backbone_and_tails():
 
     assert res[199.1704][0]["role"] == "tail_input" and res[199.1704][0]["chain"] == "12:0"
     assert res[255.2330][0]["role"] == "tail_input" and res[255.2330][0]["chain"] == "16:0"
-    assert res[281.2486][0]["role"] == "tail_other" and res[281.2486][0]["label"] == "18:1 (other)"
+    assert res[283.2643][0]["role"] == "tail_other" and res[283.2643][0]["label"] == "18:0 (other)"
     assert res[227.2017][0]["role"] == "tail_other" and res[227.2017][0]["label"] == "14:0 (other)"
+    assert res[281.2486] == []
     assert {a["chain"] for a in res[424.2470][:2]} == {"12:0", "16:0"}
     assert {a["chain"] for a in res[480.3096][:2]} == {"16:0", "12:0"}
 
@@ -276,7 +283,7 @@ def test_broad_lipid_class_rule_coverage(name, positive, adduct, mz, expect_role
 @needs_java
 def test_pc_16_0_12_0_end_to_end_merge_and_explained_accounting():
     # Include: headgroup diagnostics, phosphate backbone (96.9696 missed by MetFrag!),
-    # input tails 16:0 & 12:0, and a tail_other peak (327.2330 = FA 22:6, NOT reachable by MetFrag!)
+    # input tails 16:0 & 12:0, and a chemically feasible tail_other isomer peak (339.3269 = FA 22:0 from PC 22:0_6:0, unreachable by MetFrag!)
     ms2_text = "\n".join([
         "78.9591 10",     # PO3- (backbone diagnostic + MetFrag)
         "96.9696 15",     # H2PO4- (backbone diagnostic, rule-only -> MUST count in Explained!)
@@ -284,7 +291,7 @@ def test_pc_16_0_12_0_end_to_end_merge_and_explained_accounting():
         "199.1704 60",    # FA 12:0 (input tail + MetFrag)
         "224.0693 15",    # GPC-CH3-H2O (headgroup diagnostic + MetFrag)
         "255.2330 100",   # FA 16:0 (input tail + MetFrag)
-        "327.2330 25",    # FA 22:6 (tail_other ONLY -> MUST NOT inflate Explained!)
+        "339.3269 25",    # FA 22:0 (feasible isomer tail_other ONLY -> MUST NOT inflate Explained!)
         "424.2470 18",    # [LPC(12:0)-CH3]- / -16:0 ketene (input tail + MetFrag)
         "480.3096 22",    # [LPC(16:0)-CH3]- / -12:0 ketene (input tail + MetFrag)
         "662.4766 45",    # [M-CH3]- (headgroup diagnostic + MetFrag)
@@ -300,7 +307,7 @@ def test_pc_16_0_12_0_end_to_end_merge_and_explained_accounting():
 
     blocks = {b["id"]: b for b in r["blocks"]}
     vals = blocks["summary"]["data"]["values"]
-    # 10 of 11 peaks explained (96.9696 rule-only diagnostic IS counted; 327.2330 tail_other is EXCLUDED!)
+    # 10 of 11 peaks explained (96.9696 rule-only diagnostic IS counted; 339.3269 tail_other is EXCLUDED!)
     assert vals["Explained peaks"] == "10 / 11"
     expected_pct = (360.0 - 25.0) / 360.0 * 100.0
     assert abs(float(vals["Explained intensity"]) - expected_pct) < 0.2
@@ -308,8 +315,8 @@ def test_pc_16_0_12_0_end_to_end_merge_and_explained_accounting():
     assert vals["Diagnostic ions"]["value"] == "5"
     assert vals["Diagnostic ions"]["note"].startswith("PC-CH3")
     assert vals["Input tail fragments"]["value"] == "4"
-    assert vals["Other class tails"]["value"] == "1" and "22:6" in vals["Other class tails"]["note"]
-    assert "1 additional peak matches other class tail chains (22:6)" in r["answer"]["statement"]
+    assert vals["Other class tails"]["value"] == "1" and "22:0" in vals["Other class tails"]["note"]
+    assert "1 additional peak matches other class tail chains (22:0)" in r["answer"]["statement"]
 
     # Check Peaks table (8 columns unchanged, structured Kind with modal, SVG+modal on structure col)
     assert len(blocks["peaks"]["columns"]) == 8
@@ -323,9 +330,9 @@ def test_pc_16_0_12_0_end_to_end_merge_and_explained_accounting():
     assert rows["255.2330"][7]["modal"]["role"] == "tail_input"
     assert any(t["role"] == "tail_input" for t in rows["255.2330"][2]["kind_tags"])
     assert any(t["role"] == "fragment" for t in rows["255.2330"][2]["kind_tags"])
-    # tail_other-only peak (327.2330): clickable modal, on=False, no structure
-    assert rows["327.2330"][7] == ""
-    assert rows["327.2330"][2]["modal"]["role"] == "tail_other" and rows["327.2330"][2]["modal"]["on"] is False
+    # tail_other-only peak (339.3269): clickable modal, on=False, no structure
+    assert rows["339.3269"][7] == ""
+    assert rows["339.3269"][2]["modal"]["role"] == "tail_other" and rows["339.3269"][2]["modal"]["on"] is False
 
     # Spectrum figure: separate coloured stick traces + legend + enriched PeakCards
     spec_data = blocks["spectrum"]["data"]
@@ -335,7 +342,7 @@ def test_pc_16_0_12_0_end_to_end_merge_and_explained_accounting():
     cards = {f"{c['mz']:.4f}": c for c in spec_data["peaks"]}
     assert cards["168.0431"]["color"] == "#0F8B6D" and cards["168.0431"]["force_label"] is True and "<svg" in cards["168.0431"]["svg"]
     assert cards["255.2330"]["color"] == "#D97706" and cards["255.2330"]["force_label"] is True
-    assert cards["327.2330"]["color"] == "#7C3AED" and cards["327.2330"]["on"] is False and cards["327.2330"]["clickable"] is True
+    assert cards["339.3269"]["color"] == "#7C3AED" and cards["339.3269"]["on"] is False and cards["339.3269"]["clickable"] is True
 
 
 def test_negative_auto_adduct_for_pc_with_blank_precursor():
@@ -1030,4 +1037,94 @@ def test_sodiated_negative_na_minus_2h_adduct_fahfa_fa_and_acidic_pls():
         prec = fr.theoretical_precursor_mz(lip, "[M+Na-2H]-")
         assert all("[M-H -" not in r["name"] for r in fr._diagnostic_rules(ctx, False, "[M+Na-2H]-"))
         assert all("[M-H -" not in t["name"] for t in fr._precursor_nl_tail_ions(ctx, False, "[M+Na-2H]-", prec))
+
+
+# ---------------------------------------------------------------- v1.2.18 C/DB/O bounds, sphingoid t/m LCBs, & companion-ion sorting
+def test_precursor_c_db_bounds_block_impossible_chain_collisions():
+    # 1. Cer 38:1;O2 (sum_db=1): 264.2685 MUST NOT emit d19:2 (DB=2); 236.2372 MUST NOT emit d17:2; 292.2998 MUST NOT emit d21:2
+    cer = _ann_map("Cer 38:1;O2", [236.2372, 264.2685, 292.2998], positive=True, adduct="[M+H-H2O]+")
+    assert [a["chain"] for a in cer[264.2685]] == ["d18:1"]
+    assert [a["chain"] for a in cer[236.2372]] == ["d16:1"]
+    assert [a["chain"] for a in cer[292.2998]] == ["d20:1"]
+
+    # 2. Chain-resolved Cer 18:1;O2/20:0 (sum_db=1) also rejects d19:2 on 264.2685
+    cer_l2 = _ann_map("Cer 18:1;O2/20:0", [264.2685], positive=True, adduct="[M+H-H2O]+")
+    assert [(a["role"], a["chain"]) for a in cer_l2[264.2685]] == [("tail_input", "d18:1")]
+
+    # 3. Single-chain LPC 16:0 (sum_c=16, sum_db=0): only 16:0 is feasible; 18:1 & 22:6 rejected
+    lpc = _ann_map("LPC 16:0", [255.23295, 281.24860, 327.23295], positive=False, adduct="[M+HCOO]-")
+    assert [(a["role"], a["chain"]) for a in lpc[255.23295]] == [("tail_input", "16:0")]
+    assert lpc[281.24860] == [] and lpc[327.23295] == []
+
+    # 4. Plasmenyl PC P-34:0 (sum_db=1, vinyl ether uses 1 DB): P-16:0 and 16:0 allowed, 18:1 (DB=1) blocked
+    plas = _ann_map("PC P-34:0", [239.23804, 255.23295, 281.24860], positive=False, adduct="[M+HCOO]-")
+    assert plas[239.23804][0]["chain"] == "P-16:0"
+    assert plas[255.23295][0]["chain"] == "16:0"
+    assert plas[281.24860] == []
+
+
+def test_sphingolipid_companion_ion_sorting_preserves_lcb_and_fa_amide():
+    # On Cer 38:1;O2 with d18:1 (264.2685) present:
+    # - 282.2790 ranks d18:1 [Sph-H2O+H]+ above FA 18:1 amide
+    # - 312.3261 & 340.3574 (where d20:0/d22:0 -2H2O are absent) keep FA 20:0 & 22:0 amide #1
+    cer = _ann_map("Cer 38:1;O2", [252.2685, 264.2685, 282.2790, 312.3261, 340.3574], positive=True, adduct="[M+H-H2O]+")
+    assert cer[252.2685][0]["chain"] == "d18:1"
+    assert cer[264.2685][0]["chain"] == "d18:1"
+    assert cer[282.2790][0]["chain"] == "d18:1" and cer[282.2790][0]["ion_type"] == "[Sph-H2O+H]+"
+    assert cer[312.3261][0]["chain"] == "20:0" and cer[312.3261][0]["ion_type"] == "[FAA+H]+"
+    assert cer[340.3574][0]["chain"] == "22:0" and cer[340.3574][0]["ion_type"] == "[FAA+H]+"
+
+    # On Cer 38:2;O2 (sum_db=2), d19:2 IS feasible and wins on 264.2686 when corroborated by 276.2686 ([d19:2-2H2O+H]+)
+    d19_spec = _ann_map("Cer 38:2;O2", [276.2686, 264.2686, 294.2791], positive=True, adduct="[M+H]+")
+    assert d19_spec[276.2686][0]["chain"] == "d19:2"
+    assert d19_spec[264.2686][0]["chain"] == "d19:2" and d19_spec[264.2686][0]["ion_type"] == "[Sph-CH4O2+H]+"
+    assert d19_spec[264.2686][1]["chain"] == "d18:1"
+    d18_spec = _ann_map("Cer 38:2;O2", [264.2686, 252.2686, 282.2791], positive=True, adduct="[M+H]+")
+    assert d18_spec[264.2686][0]["chain"] == "d18:1" and d18_spec[264.2686][1]["chain"] == "d19:2"
+
+
+def test_trihydroxy_t_lcb_and_sum_level_cer_o3_cover_both_cer_ap_and_cer_as():
+    # 1. Cer-AP (Cer 18:1;O3/24:0;O): emits full t18:1 quartet including [Sph+H]+ (316.2846) and [Sph-3H2O+H]+ (262.2529)
+    ap = _ann_map("Cer 18:1;O3/24:0;O", [316.2846, 298.2741, 280.2635, 262.2529, 384.3836], positive=True, adduct="[M+H]+")
+    assert [ap[m][0]["ion_type"] for m in (316.2846, 298.2741, 280.2635, 262.2529)] == [
+        "[Sph+H]+", "[Sph-H2O+H]+", "[Sph-2H2O+H]+", "[Sph-3H2O+H]+",
+    ]
+    assert all(ap[m][0]["role"] == "tail_input" and ap[m][0]["chain"] == "t18:1" for m in (316.2846, 298.2741, 280.2635, 262.2529))
+    assert ap[384.3836][0]["role"] == "tail_input" and ap[384.3836][0]["chain"] == "24:0;O"
+
+    # 2. Cer 18:0;O3/16:0 (explicit t18:0): emits [Sph-3H2O+H]+ (264.2686) without spurious DB=1 chains
+    np_cer = _ann_map("Cer 18:0;O3/16:0", [318.3003, 300.2897, 282.2791, 264.2686], positive=True, adduct="[M+H]+")
+    assert all(np_cer[m][0]["role"] == "tail_input" and np_cer[m][0]["chain"] == "t18:0" for m in (318.3003, 300.2897, 282.2791, 264.2686))
+    assert [a["chain"] for a in np_cer[282.2791]] == ["t18:0"]
+
+    # 3. Sum-level Cer 42:1;O3 covers BOTH Cer-AS (d18:1 + 24:0;O) and Cer-NP (t18:0)
+    as_spec = _ann_map("Cer 42:1;O3", [264.2686, 252.2686, 282.2791, 384.3836], positive=True, adduct="[M+H]+")
+    assert as_spec[264.2686][0]["chain"] == "d18:1"
+    assert as_spec[282.2791][0]["chain"] == "d18:1"
+    assert as_spec[384.3836][0]["chain"] == "24:0;O"
+
+    np_spec = _ann_map("Cer 42:1;O3", [318.3003, 300.2897, 282.2791, 264.2686], positive=True, adduct="[M+H]+")
+    assert np_spec[318.3003][0]["chain"] == "t18:0"
+    assert np_spec[300.2897][0]["chain"] == "t18:0"
+    assert np_spec[282.2791][0]["chain"] == "t18:0"
+
+
+def test_1_deoxy_sphingolipids_m_lcb_parsing_and_annotations():
+    # Cer 18:1;O/16:0 (m18:1/16:0): m18:1 parsed as input_lcb, NO d18:0 misassignment, NO -2H2O diagnostic
+    deoxy = _ann_map("Cer 18:1;O/16:0", [266.2842, 284.2948, 256.2635], positive=True, adduct="[M+H]+")
+    assert [(a["role"], a["chain"], a["ion_type"]) for a in deoxy[266.2842]] == [("tail_input", "m18:1", "[Sph-H2O+H]+")]
+    assert deoxy[284.2948][0]["role"] == "tail_input" and deoxy[284.2948][0]["chain"] == "m18:1" and deoxy[284.2948][0]["ion_type"] == "[Sph+H]+"
+    assert deoxy[256.2635][0]["role"] == "tail_input" and deoxy[256.2635][0]["chain"] == "16:0"
+    assert [r["label"] for r in fr._diagnostic_rules(fr._parse_input_context(_norm("Cer 18:1;O/16:0")), True, "[M+H]+")] == ["-H2O"]
+
+    # Sum-level Cer 34:1;O: m18:1 corroborated on 266/284, uncorroborated m16:1 stays behind FA 16:0 amide on 256
+    deoxy_l1 = _ann_map("Cer 34:1;O", [266.2842, 284.2948, 256.2635], positive=True, adduct="[M+H]+")
+    assert deoxy_l1[266.2842][0]["chain"] == "m18:1"
+    assert deoxy_l1[284.2948][0]["chain"] == "m18:1"
+    assert deoxy_l1[256.2635][0]["chain"] == "16:0"
+
+    # Single-chain SPB 18:1;O: m18:1 [Sph-H2O+H]+ and -H2O only (no -2H2O / -H2O-CH2O)
+    spb_m = _ann_map("SPB 18:1;O", [266.2842], positive=True, adduct="[M+H]+")[266.2842]
+    assert any(a["role"] == "tail_input" and a["chain"] == "m18:1" for a in spb_m)
+    assert [r["label"] for r in fr._diagnostic_rules(fr._parse_input_context(_norm("SPB 18:1;O")), True, "[M+H]+")] == ["-H2O"]
 

@@ -388,12 +388,12 @@ def test_a_name_runs_end_to_end():
     assert [s["status"] for s in r["steps"]] == ["done", "done", "done"]
     assert r["answer"]["statement"] == (
         "The illustrative structure of PG 18:1/18:1 explains 4 of 13 peaks (91.6 % of the intensity); "
-        "2 additional peaks match other class tail chains (18:0, 24:6)."
+        "1 additional peak matches other class tail chains (18:0)."
     )
     assert r["answer"]["level"] == "Assumed parts"
     assert dict(r["answer"]["facts"]) == {
         "Lipid": "PG 18:1/18:1", "Formula": "C42H79O10P", "Adduct": "[M-H]- (Auto)",
-        "Tree depth": "3", "Other class tails": "2 (18:0, 24:6)",
+        "Tree depth": "3", "Other class tails": "1 (18:0)",
     }
     assert [b["id"] for b in r["blocks"]] == ["lipid_plus", "lipid_maps", "structure", "summary", "spectrum", "peaks", "assumptions"]
     blocks = {b["id"]: b for b in r["blocks"]}
@@ -401,7 +401,7 @@ def test_a_name_runs_end_to_end():
     assert summary_vals["Explained peaks"] == "4 / 13" and blocks["summary"]["title"] == "Fragment explanation"
     assert summary_vals["Diagnostic ions"]["value"] == "1" and "G3P-H2O" in summary_vals["Diagnostic ions"]["note"]
     assert summary_vals["Input tail fragments"]["value"] == "2" and "18:1" in summary_vals["Input tail fragments"]["note"]
-    assert summary_vals["Other class tails"]["value"] == "2" and "18:0" in summary_vals["Other class tails"]["note"]
+    assert summary_vals["Other class tails"]["value"] == "1" and "18:0" in summary_vals["Other class tails"]["note"]
     assert len(blocks["peaks"]["columns"]) == 8                                          # table columns stay unchanged
     rows = blocks["peaks"]["data"]["rows"]
     assert len(rows) == 13 and all(len(row) == 8 for row in rows)
