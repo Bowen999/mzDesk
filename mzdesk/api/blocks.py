@@ -56,8 +56,8 @@ def table_data(rows, count=None, help=None, fragments=None):
     return {"rows": list(rows), **_keep({"count": count, "help": help, "fragments": fragments})}
 
 
-def group(title, rows, meta=None, help=None):
-    return {"title": title, "rows": list(rows), **_keep({"meta": meta, "help": help})}
+def group(title, rows, meta=None, help=None, smiles=None):
+    return {"title": title, "rows": list(rows), **_keep({"meta": meta, "help": help, "smiles": smiles})}
 
 
 def grouptable_data(groups, count=None, help=None):
@@ -98,11 +98,12 @@ def step(from_, reagent, to, count=1):
     return _keep({"from": from_, "reagent": reagent, "to": to, "count": count if count and count > 1 else None})
 
 
-def reaction_option(label, steps, formula=None, mass=None, heavy=None, help=None, svg=None, product_svg=None):
+def reaction_option(label, steps, formula=None, mass=None, heavy=None, help=None, svg=None, product_svg=None, product_smiles=None, expected_ion=None):
     steps = list(steps)
     if not steps:
         raise ValueError("a reaction option needs at least one step")
-    return _keep({"label": label, "steps": steps, "formula": formula, "mass": mass, "heavy": heavy, "help": help, "svg": svg, "product_svg": product_svg})
+    return _keep({"label": label, "steps": steps, "formula": formula, "mass": mass, "heavy": heavy, "help": help,
+                  "svg": svg, "product_svg": product_svg, "product_smiles": product_smiles, "expected_ion": expected_ion})
 
 
 def reaction_data(options, svg=None, help=None):

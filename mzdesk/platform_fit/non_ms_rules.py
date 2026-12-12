@@ -48,8 +48,14 @@ class Thresholds:
 TH = Thresholds()
 LAMBDA_ERROR = "±10–20 nm"
 # mobile phase hint -> UV cutoff (nm) of the solvent / additive
-MOBILE_PHASES = {"Water/acetonitrile + phosphate": 200.0, "Water/methanol + formic acid": 215.0}
-DEFAULT_MOBILE_PHASE = "Water/acetonitrile + phosphate"
+MOBILE_PHASES = {
+    "Water/acetonitrile + formic acid": 210.0,
+    "Water/acetonitrile + phosphate": 200.0,
+    "Water/acetonitrile + TFA": 205.0,
+    "Water/methanol + formic acid": 215.0,
+}
+NONVOLATILE_MOBILE_PHASES = frozenset({"Water/acetonitrile + phosphate"})
+DEFAULT_MOBILE_PHASE = "Water/acetonitrile + formic acid"
 STRONG, WEAK, NONE = "strong", "weak", "none"
 RANK = {NONE: 0, WEAK: 1, STRONG: 2}
 
@@ -135,7 +141,8 @@ CLASSES = [
     ("Biaryl", "a-!@a", 255, STRONG, "~250-260 nm"),
     ("Benzene ring", "c1ccccc1", 255, STRONG, "~255 nm (weak band; strong band ~205)"),
     # isolated groups (weak)
-    ("Biguanide (metformin type)", "[CX3](=[NX2])([NX3])[NX2]=[CX3]([NX3])[NX3]", 232, STRONG, "~232 nm"),
+    ("Biguanide (metformin type)",
+     ("[CX3](=[NX2])([NX3])[NX2]=[CX3]([NX3])[NX3]", "[CX3](=[NX2])([NX3])[NX3][CX3](=[NX2])[NX3]"), 232, STRONG, "~232 nm"),
     ("Thiocarbonyl / thioamide (C=S, thiourea, thiobarbiturate)", ("[#6]=[SX1]", "[#6](=[NX2])[SX2H1,SX1-]"), 265, STRONG, "~235-290 nm (also weak n→π* ~330+)"),
     ("Aliphatic azo", "[CX4]N=N[CX4]", 350, WEAK, "~350 nm (very weak)"),
     ("Aliphatic nitro", "[CX4][NX3+](=O)[O-]", 270, WEAK, "~270 nm (very weak)"),
@@ -846,12 +853,15 @@ def _detector_rows(a: Analysis, top: str, reagents: dict) -> List[list]:
                       POSSIBLE: f"Native fluorescence possible: {a.fluor_reason} ({a.fluor_note}).",
                       UNLIKELY: f"Native fluorescence unlikely: {a.fluor_reason}."}[a.fluor] + (deriv_text if a.fluor != LIKELY else "")]
     volatile = a.gc == "yes"
+    nonvolatile_buffer = a.mobile_phase in NONVOLATILE_MOBILE_PHASES
     if volatile:
         cad = ["poor", f"GC verdict yes ({a.gc_volatility}): it evaporates in the CAD / ELSD drying step, so the response is very low."]
+    elif nonvolatile_buffer:
+        cad = ["poor", f"Incompatible with {a.mobile_phase}: non-volatile phosphate salts clog the nebulizer and ruin CAD / ELSD baseline; switch to a volatile mobile phase (formic acid / ammonium formate)."]
     elif a.mw >= TH.mw_cad_min:
-        cad = ["good", f"Non-volatile (GC verdict {a.gc}), MW {a.mw:.0f} ≥ {TH.mw_cad_min:.0f}: no chromophore needed; use a volatile mobile phase."]
+        cad = ["good", f"Non-volatile (GC verdict {a.gc}), MW {a.mw:.0f} ≥ {TH.mw_cad_min:.0f}: no chromophore needed; compatible with this volatile mobile phase."]
     else:
-        cad = ["possible", f"Non-volatile but small (MW {a.mw:.0f} < {TH.mw_cad_min:.0f}): low response and baseline noise; use a volatile mobile phase."]
+        cad = ["possible", f"Non-volatile but small (MW {a.mw:.0f} < {TH.mw_cad_min:.0f}): low response and baseline noise; compatible with this volatile mobile phase."]
     elsd = [cad[0], cad[1].replace("no chromophore needed", "no chromophore needed, less sensitive than CAD")
             if cad[0] == "good" else cad[1]]
     ri_extra = " UV or FLD is far more sensitive." if a.strength == STRONG else ""
@@ -888,8 +898,14 @@ def _notes(a: Analysis, top: str, reagents: dict, sugar: bool) -> List[str]:
     elif a.strength == STRONG and near_cutoff:
         notes.append(f"Low-UV rule: λmax ~{a.lam:.0f} nm is near the cutoff of {a.mobile_phase} (~{a.cutoff:.0f} nm).")
     notes.append(f"Fluorescence rule: {a.fluor}" + (f" — {a.fluor_reason}" if a.fluor_reason else "") + (f" ({a.fluor_note})." if a.fluor_note else "."))
-    verdict = "volatile as is, so poor" if a.gc == "yes" else ("non-volatile and MW ≥ " + format(TH.mw_cad_min, ".0f") + ", so good" if a.mw >= TH.mw_cad_min
-                                                             else "non-volatile but MW < " + format(TH.mw_cad_min, ".0f") + ", so possible")
+    if a.mobile_phase in NONVOLATILE_MOBILE_PHASES:
+        verdict = "incompatible with non-volatile phosphate buffer (switch to formic acid / ammonium formate)"
+    elif a.gc == "yes":
+        verdict = "volatile as is, so poor"
+    elif a.mw >= TH.mw_cad_min:
+        verdict = "non-volatile and MW ≥ " + format(TH.mw_cad_min, ".0f") + ", so good"
+    else:
+        verdict = "non-volatile but MW < " + format(TH.mw_cad_min, ".0f") + ", so possible"
     notes.append(f"CAD / ELSD rule: GC verdict “{a.gc}” ({a.gc_volatility}), MW {a.mw:.0f}: {verdict}.")
     notes.append("RI rule: universal but insensitive (µg range); isocratic only, no gradient.")
     if a.strength in (NONE, WEAK):

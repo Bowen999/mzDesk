@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from mzdesk import __version__
 from mzdesk.annotation import pipeline as annotation_pipeline
 from mzdesk.api import admin, reports, security, seo
+from mzdesk.api import batch as batch_api
 from mzdesk.api import feedback as feedback_api
 from mzdesk.api import local as local_api
 from mzdesk.api import release as release_api
@@ -51,6 +52,7 @@ app.add_middleware(security.SecurityHeaders)
 app.add_middleware(GZipMiddleware, minimum_size=1000)   # plotly.js is 4.8 MB raw, 1.5 MB gzipped
 app.include_router(fragments_api.router)
 app.include_router(reference_api.router)     # a clicked row of Reference Spectra
+app.include_router(batch_api.router)         # Detectability batch screening
 app.include_router(local_api.router)        # the local version: first-use downloads, update notice (mzdesk/local/)
 app.include_router(release_api.router)      # mzdesk.com only: install scripts, version.json, the release wheel
 reports.install_log_handler()                           # log.exception(...) anywhere in mzdesk also files a crash report
@@ -65,7 +67,7 @@ def health():
 
 @app.get("/api/spec")
 def get_spec():
-    return {**spec(), "version": __version__, "hosted": HOSTED}
+    return {**spec(), "version": __version__, "hosted": HOSTED, "batch_limits": batch_api.current_limits()}
 
 
 @app.get("/api/versions")

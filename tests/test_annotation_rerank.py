@@ -17,7 +17,7 @@ from mzdesk.annotation import rerank as rr
 from mzdesk.annotation.merge import merge_candidates
 from mzdesk.annotation.rerank import RerankConfig, rerank
 from mzdesk.annotation.schema import Candidate, LayerResult
-from mzdesk.platform_fit import adduct_rules as ar
+from mzdesk.annotation import _rerank_adducts as ar
 from mzdesk.platform_fit import pka_engine as pe
 
 needs_pka = pytest.mark.skipif(not Path(pe.weights_path()).is_file(), reason="MolGpKa weights not installed (python -m mzdesk.platform_fit.pka_setup)")
@@ -540,6 +540,15 @@ def test_real_rules_never_offer_an_adduct_under_an_additive_the_search_skips():
             for name in skipped:
                 assert adduct not in {i.adduct for i in ar.predict(smiles, "Both", name, True).all_ions}, (adduct, smiles, name)
     assert rr._additives_for("[M+NH4]+") == ["Ammonium formate", "Ammonium acetate"] and rr._additives_for("[M+H]+") == ALL_ADDITIVES
+
+
+def test_rerank_is_decoupled_from_detectability_engines():
+    """Rerank keeps its own frozen v1.2.x ionization/adduct rules so Detectability scoring updates never shift CASMI 2022 benchmarks."""
+    from mzdesk.platform_fit import adduct_rules as detect_ar
+    from mzdesk.platform_fit import ionization_rules as detect_ir
+    assert rr.ar is not detect_ar and rr.ir is not detect_ir
+    assert list(rr.ar.ADDITIVES) == ["Formic acid", "Ammonium formate", "Ammonium acetate", "Acetic acid", "None"]
+    assert len(detect_ar.ADDITIVES) > len(rr.ar.ADDITIVES)
 
 
 # ---------------------------------------------------------------- the MolGpKa pass is shared

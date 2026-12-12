@@ -224,7 +224,13 @@ def test_setup_yes_installs_without_asking_and_streams_the_log(monkeypatch, caps
 def test_setup_all_with_yes_and_already_installed(monkeypatch, capsys):
     ran = fake_registry(monkeypatch, installed=["ccs"])
     assert cli.main(["setup", "--yes", "all"]) == 0
-    assert "ccs" not in ran and set(ran) == set(components.REGISTRY) - {"ccs"} and "ccs: already installed." in capsys.readouterr().out
+    expected = {cid for cid, c in components.REGISTRY.items() if not c.opt_in} - {"ccs"}
+    assert "ccs" not in ran and "phint" not in ran and set(ran) == expected and "ccs: already installed." in capsys.readouterr().out
+    # Opt-in non-commercial phint requires explicit naming and prints its CC BY-NC-SA 3.0 IGO notice
+    ran2 = fake_registry(monkeypatch)
+    assert cli.main(["setup", "--yes", "phint"]) == 0
+    out2 = capsys.readouterr().out
+    assert ran2 == ["molgpka", "phint"] and "CC BY-NC-SA 3.0 IGO" in out2
 
 
 def test_setup_yes_without_names_does_nothing(monkeypatch, capsys):

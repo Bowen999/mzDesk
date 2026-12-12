@@ -38,13 +38,14 @@ from dataclasses import dataclass
 
 MINUS = "−"
 VERDICT_YES, VERDICT_POSSIBLE, VERDICT_UNLIKELY = "Yes", "Possible", "Unlikely"
-ROUTE_LC, ROUTE_GC, ROUTE_NONMS, ROUTE_NONE = "LC-MS", "GC-MS", "non-MS", "none"
+ROUTE_LC, ROUTE_APCI, ROUTE_GC, ROUTE_NONMS, ROUTE_NONE = "LC-MS", "LC-APCI / APPI", "GC-MS", "non-MS", "none"
 ESI_WORKABLE = ("strong", "moderate")            # an ESI response at least this good counts as measurable by LC-MS
 ESI_RANK = {"weak": 0, "moderate": 1, "strong": 2}
 LEVEL_RANK = {"good": 2, "possible": 1, "poor": 0}
-MODE_ORDER = ("RP", "HILIC", "Mixed-mode / ion exchange", "Ion-pair RP")
+MODE_ORDER = ("RP", "Polar-RP", "HILIC", "Mixed-mode / ion exchange", "Ion-pair RP")
 TYPICAL_COLUMN = {
     "RP": "C18 (reversed phase)",
+    "Polar-RP": "Polar-embedded RP (HSS T3 / PFP)",
     "HILIC": "Amide or zwitterionic HILIC",
     "Ion-pair RP": "C18 with an ion-pair reagent (not MS-friendly)",
     "Mixed-mode / ion exchange": "Mixed-mode reversed-phase / ion-exchange",
@@ -55,8 +56,17 @@ MIN_RETAINED_RT = 2.0                            # min: a published retention ti
 PRACTICAL_PH = (2.0, 10.0)                       # pH range silica-based LC-MS columns tolerate
 MIN_HINT_WIDTH = 0.5                             # a robust pH window narrower than this (pH units) is not worth suggesting
 PH_TOLERANCE = 0.5                               # an additive within this of the used pH is "consistent" with it
-ADDITIVE_TEXT = {"Formic acid": "0.1 % formic acid", "Acetic acid": "0.1 % acetic acid", "Ammonium formate": "5-10 mM ammonium formate",
-                 "Ammonium acetate": "5-10 mM ammonium acetate", "None": "no additive"}
+ADDITIVE_TEXT = {
+    "Formic acid": "0.1 % formic acid",
+    "Ammonium formate + Formic acid": "10 mM ammonium formate + 0.1 % formic acid",
+    "Ammonium formate": "5–10 mM ammonium formate",
+    "Ammonium acetate + Acetic acid": "10 mM ammonium acetate + 0.1 % acetic acid",
+    "Ammonium acetate": "5–10 mM ammonium acetate",
+    "Acetic acid": "0.1 % acetic acid",
+    "Ammonium bicarbonate / NH4OH": "10 mM ammonium bicarbonate / NH4OH",
+    "TFA (0.1%)": "0.1 % TFA (suppresses ESI−)",
+    "None": "no additive",
+}
 NON_MS_ORDER = ("UV/PDA", "FLD", "CAD", "ELSD", "RI")
 NOT_AVAILABLE = "not available"
 
@@ -113,21 +123,37 @@ def _lc_label(omics):
     return f"LC-MS ({omics})" if omics else "LC-MS"
 
 
-def decide(instrument, esi, gc, non_ms=None, omics=""):
+def decide(instrument, esi, gc, non_ms=None, omics="", apci=None):
     """Can it be measured, and on which platform. esi: best ESI level or None; gc: 'yes' / 'after derivatization' / 'no' or None;
-    non_ms: (detector, suitability) of the best non-MS detector or None; omics: omics_label()."""
+    non_ms: (detector, suitability) of the best non-MS detector or None; omics: omics_label();
+    apci: (status 'yes'|'partial'|'no', mode 'APCI+'|'APCI−'|'APCI±'|'APPI'|'none', expected_ion) or None."""
     lc = None if esi is None else esi in ESI_WORKABLE
     gc_text = {"yes": "volatile as is", "after derivatization": "needs derivatization", "no": "not GC-amenable"}.get(gc)
     other_gc = f"GC-MS would be {gc_text}" if gc_text else ""
     other_lc = f"LC-MS would suit (ESI {esi})" if lc else ""
+    apci_st = apci[0] if apci else None
+    apci_mode = apci[1] if apci else "APCI+"
+    apci_ion = apci[2] if apci and len(apci) > 2 else ""
+    other_apci = f"LC-{apci_mode} suits it ({apci_ion})" if apci_st == "yes" else (f"LC-{apci_mode} is possible" if apci_st == "partial" else "")
 
-    if instrument == "LC-MS":
+    if instrument in ("LC-MS", "LC-MS (ESI)"):
         if lc is None:
             return Decision(None, ROUTE_LC, NOT_AVAILABLE, "ESI response not available", ROUTE_LC)
         if lc:
-            return Decision(VERDICT_YES, ROUTE_LC, _lc_label(omics), f"ESI response {esi}; judged on LC-MS only", ROUTE_LC)
+            return Decision(VERDICT_YES, ROUTE_LC, _lc_label(omics), f"ESI response {esi}; judged on LC-MS (ESI) only", ROUTE_LC)
+        hint = other_apci or "consider APCI / APPI"
         return Decision(VERDICT_UNLIKELY, ROUTE_LC, "LC-MS (ESI weak)",
-                        "; ".join(x for x in ("ESI response weak on LC-MS; consider APCI", other_gc) if x), ROUTE_LC)
+                        "; ".join(x for x in (f"ESI response weak on LC-MS; {hint}", other_gc) if x), ROUTE_LC)
+
+    if instrument == "LC-MS (APCI / APPI)":
+        if apci_st is None:
+            return Decision(None, ROUTE_APCI, NOT_AVAILABLE, "APCI / APPI assessment not available", ROUTE_APCI)
+        if apci_st == "yes":
+            return Decision(VERDICT_YES, ROUTE_APCI, f"LC-{apci_mode}", f"{apci_mode} suitable ({apci_ion}); judged on APCI / APPI only", ROUTE_APCI)
+        if apci_st == "partial":
+            return Decision(VERDICT_POSSIBLE, ROUTE_APCI, f"LC-{apci_mode}", f"{apci_mode} possible ({apci_ion}); judged on APCI / APPI only", ROUTE_APCI)
+        return Decision(VERDICT_UNLIKELY, ROUTE_APCI, "LC-APCI / APPI (not suited)",
+                        "; ".join(x for x in ("too polar or thermally labile for APCI / APPI", other_lc, other_gc) if x), ROUTE_APCI)
 
     if instrument == "GC-MS":
         if gc is None:
@@ -137,21 +163,31 @@ def decide(instrument, esi, gc, non_ms=None, omics=""):
         if gc == "after derivatization":
             return Decision(VERDICT_POSSIBLE, ROUTE_GC, "GC-MS (derivatized)", "GC-MS works after derivatization; judged on GC-MS only", ROUTE_GC)
         return Decision(VERDICT_UNLIKELY, ROUTE_GC, "GC-MS (not GC-amenable)",
-                        "; ".join(x for x in ("not volatile or thermally labile", other_lc) if x), ROUTE_GC)
+                        "; ".join(x for x in ("not volatile or thermally labile", other_lc, other_apci) if x), ROUTE_GC)
 
-    # Any: the best platform overall
+    # Any: the best platform overall (ESI -> GC direct -> APCI/APPI yes -> GC deriv -> APCI partial -> non-MS)
     if lc:
-        also = {"yes": "; GC-MS also works", "after derivatization": "; GC-MS needs derivatization"}.get(gc, "")
+        extras = [x for x in (
+            f"LC-{apci_mode} also works" if apci_st == "yes" else "",
+            {"yes": "GC-MS also works", "after derivatization": "GC-MS needs derivatization"}.get(gc, ""),
+        ) if x]
+        also = ("; " + "; ".join(extras)) if extras else ""
         return Decision(VERDICT_YES, ROUTE_LC, _lc_label(omics), f"ESI response {esi}{also}", ROUTE_LC)
     if gc == "yes":
-        return Decision(VERDICT_YES, ROUTE_GC, "GC-MS", "ESI response weak; volatile as is" if lc is False else "volatile as is; ESI response not available", ROUTE_GC)
+        also = f"; LC-{apci_mode} also works" if apci_st == "yes" else ""
+        return Decision(VERDICT_YES, ROUTE_GC, "GC-MS", ("ESI response weak; volatile as is" if lc is False else "volatile as is; ESI response not available") + also, ROUTE_GC)
+    if apci_st == "yes":
+        also = "; GC-MS needs derivatization" if gc == "after derivatization" else ""
+        return Decision(VERDICT_YES, ROUTE_APCI, f"LC-{apci_mode}", f"ESI response weak; {apci_mode} suitable ({apci_ion}){also}", ROUTE_APCI)
     if gc == "after derivatization":
         return Decision(VERDICT_POSSIBLE, ROUTE_GC, "GC-MS (derivatized)", "ESI response weak; GC-MS works after derivatization" if lc is False
                         else "GC-MS works after derivatization; ESI response not available", ROUTE_GC)
+    if apci_st == "partial":
+        return Decision(VERDICT_POSSIBLE, ROUTE_APCI, f"LC-{apci_mode}", f"ESI response weak; {apci_mode} possible ({apci_ion})", ROUTE_APCI)
     if non_ms and non_ms[1] == "good" and non_ms[0] != "RI":
         return Decision(VERDICT_POSSIBLE, ROUTE_NONMS, f"HPLC-{non_ms[0]} (no MS)", f"no MS route (ESI weak, not GC-amenable); {non_ms[0]} is suitable", ROUTE_LC)
     if lc is False and gc == "no":
-        return Decision(VERDICT_UNLIKELY, ROUTE_NONE, "None suitable by ESI or GC", "ESI response weak and not GC-amenable; consider APCI", ROUTE_LC)
+        return Decision(VERDICT_UNLIKELY, ROUTE_NONE, "None suitable by ESI, APCI or GC", "ESI response weak, not APCI- or GC-amenable", ROUTE_LC)
     return Decision(None, ROUTE_NONE, NOT_AVAILABLE, "ESI response or GC verdict not available", ROUTE_LC)
 
 
@@ -173,7 +209,7 @@ _GC = re.compile(r"^GC\b|^GC-", re.I)
 _CHIRAL = re.compile(r"chiral|crownpak|cyclobond", re.I)
 _IEX = re.compile(r"exchange|mixed[- ]mode|\b(?:WAX|WCX|SAX|SCX)\b", re.I)
 _HILIC = re.compile(r"HILIC|\bamide\b|\bZIC\b|\(L(?:3|68|109|114|122)\)", re.I)
-_RP = re.compile(r"\bC(?:18|8|4)\b|phenyl|polymer-RP|\bT3\b|\bPFP\b|\(L(?:1|7|10|11|43)\)", re.I)
+_RP = re.compile(r"\bC(?:18|8|4)\b|\bODS\b|\bRP-?(?:18|8)\b|phenyl|polymer-RP|\bT3\b|\bPFP\b|\(L(?:1|7|10|11|43)\)", re.I)
 CLASS_MODE = {"RP": "RP", "HILIC": "HILIC", "IEX": "Mixed-mode / ion exchange"}
 
 
@@ -199,11 +235,14 @@ ColumnChoice = namedtuple("ColumnChoice", "text kind source method note")      #
 
 
 def _is_ms(m):
-    return (getattr(m, "detector", "") or "").strip().upper().startswith("MS")
+    det = (getattr(m, "detector", "") or "").strip().upper()
+    return det.startswith("MS") or det.startswith("HRMS")
 
 
 def retention_min(m):
-    """Longest retention time (min) of a published method ('20.37', '1.06 / 1.33'), None when it has none (JP18)."""
+    """Longest LC retention time (min) of a published method ('20.37', '1.06 / 1.33'), None when absent or not LC minutes."""
+    if getattr(m, "is_lc_rt_min", None) is False:
+        return None
     times = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", str(getattr(m, "rt", None) or ""))]
     return max(times) if times else None
 
@@ -235,9 +274,10 @@ def choose_column(route, levels, exact_methods, gc_direct=True, n_stereo=0):
         return ColumnChoice(m.column, column_kind(cls, m.column), "published", m, chiral.lstrip("; "))
     if mode is None:
         return ColumnChoice(None, "", None, None, "")
-    cls = {"RP": "RP", "Ion-pair RP": "RP", "HILIC": "HILIC", "Mixed-mode / ion exchange": "IEX"}[mode]
+    cls = {"RP": "RP", "Polar-RP": "RP", "Ion-pair RP": "RP", "HILIC": "HILIC", "Mixed-mode / ion exchange": "IEX"}[mode]
+    kind = "polar-RP" if mode == "Polar-RP" else ("C18" if cls == "RP" else column_kind(cls))
     note = ("no mode is rated well; reversed phase is the default" if level == "poor" else "") + chiral
-    return ColumnChoice(TYPICAL_COLUMN[mode], "C18" if cls == "RP" else column_kind(cls), "rule", None, note.lstrip("; "))
+    return ColumnChoice(TYPICAL_COLUMN[mode], kind, "rule", None, note.lstrip("; "))
 
 
 # ---------------------------------------------------------------- pH
@@ -322,13 +362,14 @@ def best_non_ms(rows):
 
 
 # ---------------------------------------------------------------- published methods
-def methods_count_text(n_jp, n_report, n_similar=0):
-    """'151 exact (JP18 1, RepoRT 150)'. n_jp / n_report: the true totals of the search (known_methods Result.exact_totals), not only the listed rows.
+def methods_count_text(n_jp, n_report, n_similar=0, extra=None):
+    """'151 exact (JP18 1, RepoRT 150)' (or including any additional sources in ``extra``).
     No exact match -> 'None for this compound' (+ the number of similar compounds that have methods)."""
-    n = n_jp + n_report
+    extra_items = [(k, v) for k, v in (extra or {}).items() if v]
+    n = n_jp + n_report + sum(v for _, v in extra_items)
     if not n:
         return "None for this compound" + (f"; methods of {n_similar} similar compound{'s' if n_similar != 1 else ''}" if n_similar else "")
-    parts = ([f"JP18 {n_jp}"] if n_jp else []) + ([f"RepoRT {n_report}"] if n_report else [])
+    parts = ([f"JP18 {n_jp}"] if n_jp else []) + ([f"RepoRT {n_report}"] if n_report else []) + [f"{k} {v}" for k, v in extra_items]
     return f"{n} exact ({', '.join(parts)})"
 
 

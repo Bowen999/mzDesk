@@ -3,6 +3,7 @@ import type { Field, FieldCondition } from "../types";
 import { t, useT } from "../i18n";
 import { countPeaks } from "../peakCount";
 import { ensureSetup } from "../setup";
+import { PH_PRESETS } from "./SeparationInteractive";
 
 // Ketcher 很大，只在选 Draw 时才下载
 const StructureEditor = lazy(() => import("./StructureEditor"));
@@ -233,12 +234,30 @@ export function FieldInput({ field, value, onChange, error }: P) {
         <Note text={help} error={error} id={`${inputId}-help`} />
       </label>);
     case "slider": return (
-      <label className="field" htmlFor={inputId}><span className="field-label-text">{f.label}{required && <Req />}</span>
-        <span className="slider-label"><span /> <b>{value}</b></span>
-        <input {...common} type="range" min={f.min} max={f.max} step={f.step ?? 1} value={value}
-          aria-valuetext={String(value)} onChange={e => onChange(Number(e.target.value))} />
+      <div className="field">
+        <label htmlFor={inputId}><span className="field-label-text">{f.label}{required && <Req />}</span></label>
+        <div className="slider-row">
+          <input {...common} type="range" min={f.min} max={f.max} step={f.step ?? 1} value={value}
+            aria-valuetext={String(value)} onChange={e => onChange(Number(e.target.value))} />
+          <input type="number" className="slider-num" min={f.min} max={f.max} step={f.step ?? 1} value={value}
+            aria-label={f.label} onChange={e => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v)) {
+                const lo = f.min ?? -Infinity, hi = f.max ?? Infinity;
+                onChange(Math.min(hi, Math.max(lo, v)));
+              }
+            }} />
+        </div>
+        {f.id === "ph" && (
+          <div className="ph-presets">
+            {PH_PRESETS.map(p => (
+              <button key={p.ph} type="button" className={"ph-preset" + (Math.abs(Number(value) - p.ph) < 0.05 ? " on" : "")}
+                onClick={() => onChange(p.ph)}>{p.label}</button>
+            ))}
+          </div>
+        )}
         <Note text={help} error={error} id={`${inputId}-help`} />
-      </label>);
+      </div>);
     case "file": return <FileInput field={f} value={value} onChange={onChange} error={error} inputId={inputId} required={required} />;
     case "table": return (
       <label className="field wide" htmlFor={inputId}><span className="field-label-text">{f.label}{required && <Req />}</span>

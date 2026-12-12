@@ -18,6 +18,8 @@ def test_phases_and_unknown_lines():
     assert progress.parse("Extracting DLM.ckpt from DLM.tar.gz")["step"] == "Unpacking"
     assert progress.parse("Compiling /x/MsfinderConsoleApp.exe")["step"] == "Compiling"
     assert progress.parse("Installing the pinned wheels (about 2 GB)")["step"] == "Installing Python packages"
+    assert progress.parse("Building the MassBank index (11,098 entries, 152 methods) ...")["step"] == "Building the search index"
+    assert progress.parse("Building the WHO Ph.Int. index (340 entries) ...")["step"] == "Building the search index"
     assert progress.parse("nothing to see") is None
     assert progress.parse("  5 / 0 MB") is None
 

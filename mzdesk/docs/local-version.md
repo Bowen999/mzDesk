@@ -58,6 +58,10 @@ The first time you run a page that needs a missing component, mzDesk downloads i
 | `molgpka`: MolGpKa weights | Separation, Ionization, Adducts, Known Methods, Targeted Method, MS/MS Annotation | 0.2 GB | No | macOS, Linux, Windows |
 | `ccs`: CCSbase data and model | CCS; MS/MS Annotation when you give an observed CCS | 8 MB | No | macOS, Linux, Windows |
 | `repo`: RepoRT retention data | Known Methods, Targeted Method | 0.2 GB | No | macOS, Linux, Windows |
+| `massbank`: MassBank chromatography methods | Known Methods, Targeted Method | 60 MB (3 MB kept on disk) | No | macOS, Linux, Windows |
+| `gcms`: GC-MS metabolomics methods (FiehnLib + FukusakiLab) | Known Methods, Targeted Method | 3 MB | No | macOS, Linux, Windows |
+| `food`: Open food & pesticide methods (Zenodo CC BY 4.0) | Known Methods, Targeted Method | 5 MB | No | macOS, Linux, Windows |
+| `phint`: WHO Ph.Int. 13th ed. (CC BY-NC-SA 3.0 IGO, non-commercial only) | Known Methods (only when **WHO Ph.Int.** is ticked; excluded from `mzdesk setup all`) | 4 MB | Always (confirms non-commercial use) | macOS, Linux, Windows |
 | `redu`: Pan-ReDU sample metadata from GNPS2 | Dataset Finder; Spectrum in Which Set adds sample types, organisms and body parts when it is there, and runs without it | 1.7 GB (8 MB kept on disk) | Yes | macOS, Linux, Windows |
 
 - On Windows, `msfinder` needs no Mono: it runs MS-FINDER with the .NET Framework 4.7.2 or newer that comes with Windows 10 (version 1803 and later) and Windows 11. `cfmid` needs Docker Desktop in Linux-container mode. `frigid` builds a 6 GB Python environment; if its setup stops on a very long file path, turn on long paths in Windows or install mzDesk closer to the drive root.

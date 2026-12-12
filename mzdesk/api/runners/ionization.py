@@ -32,17 +32,21 @@ def run_ionization(inputs):
     ion_value = a.ion.level or a.ion.value
     if a.ion.value in (ir.NEIMS_MISSING, "not available"):
         ion_value += " (rule of thumb)"                     # not a NEIMS prediction: say so on the chip
-    if a.gc["gc"] != "yes":
-        ion_value += " (underivatized)" if a.gc["gc"] == "after derivatization" else " (hypothetical)"      # not the molecule the detector sees
+    if a.gc["gc"] == "after derivatization":
+        ion_value += f" ({a.ion.derivative})" if a.ion.derivative else " (underivatized)"
+    elif a.gc["gc"] != "yes":
+        ion_value += " (hypothetical)"                      # not the molecule the detector sees
     why = {ir.POS: "ESI+ responds better than ESI−", ir.NEG: "ESI− responds better than ESI+",
            ir.BOTH: "both modes respond at least moderately", ir.POOR: "both modes respond weakly"}[a.polarity]
     solution = a.polarity_note.partition("; ")[2]          # for "both": which mode the chosen pH favours, or "try both modes"
+    apci_val = a.apci.mode if (a.apci and a.apci.status != "no" and a.apci.mode != "none") else "not suited"
     chips = B.chips_data([
         B.chip("Polarity", "poor" if a.polarity == ir.POOR else "good", a.polarity, _lines(why, solution)),
         B.chip("ESI+", ESI_LEVEL[a.pos.level], a.pos.level, a.pos.reason),
         B.chip(f"ESI{ir.MINUS}", ESI_LEVEL[a.neg.level], a.neg.level, a.neg.reason),
+        B.chip("APCI / APPI", a.apci.level if a.apci else "poor", apci_val, a.apci.reasons if a.apci else []),
         B.chip("EI", EI_LEVEL[a.gc["gc"]], EI_VALUE[a.gc["gc"]], [r.removeprefix("Rule: ") for r in a.gc["reasons"]]),
-        B.chip("M+•", ion_levels.get(a.ion.level, "poor"), ion_value, _lines(a.ion.note, ir.ion_caveat(a.gc))),
+        B.chip("M+•", ion_levels.get(a.ion.level, "poor"), ion_value, _lines(a.ion.note, ir.ion_caveat(a.gc, a.ion))),
     ])
 
     outputs = {

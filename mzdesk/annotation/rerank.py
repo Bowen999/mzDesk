@@ -39,10 +39,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from mzdesk.adducts import canonical
+from mzdesk.annotation import _rerank_adducts as ar
+from mzdesk.annotation import _rerank_ionization as ir
 from mzdesk.annotation.merge import has_structure
-from mzdesk.platform_fit import adduct_rules as ar
 from mzdesk.platform_fit import display_en as en
-from mzdesk.platform_fit import ionization_rules as ir
 from mzdesk.platform_fit import lipid_metabolite_classifier as clf
 
 

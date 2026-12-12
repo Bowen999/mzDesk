@@ -22,7 +22,7 @@ mzDesk starts and opens `http://localhost:8731` in your browser. If port 8731 is
 mzdesk setup <component> ...
 ```
 
-This downloads components ahead of time, for example before you work offline. The ids are `libraries`, `msfinder`, `frigid`, `cfmid`, `neims`, `molgpka`, `ccs` and `repo`. For sizes and the pages that use them, see [First-use downloads](/docs/local-version#first-use-downloads).
+This downloads components ahead of time, for example before you work offline. The ids are `libraries`, `msfinder`, `frigid`, `cfmid`, `neims`, `molgpka`, `ccs`, `repo`, `massbank`, `gcms`, `food` and `redu` (plus opt-in non-commercial `phint`, excluded from `mzdesk setup all`). For sizes and the pages that use them, see [First-use downloads](/docs/local-version#first-use-downloads).
 
 ```bash
 mzdesk setup libraries msfinder
@@ -72,6 +72,10 @@ To keep a setting, add a line such as `export MZDESK_FRIGID_DEVICE=cpu` to your 
 | `MZDESK_CCS_DIR` | CCSbase data and model | `~/.mzdesk/data/ccs` |
 | `MZDESK_METHODS_DIR` | Known Methods data | `~/.mzdesk/data/methods` |
 | `MZDESK_REPORT_DIR` | RepoRT retention data | `report/` in the Known Methods folder |
+| `MZDESK_MASSBANK_DIR` | MassBank chromatography methods | `massbank/` in the Known Methods folder |
+| `MZDESK_GCMS_DIR` | GC-MS metabolomics methods | `gcms/` in the Known Methods folder |
+| `MZDESK_FOOD_DIR` | Open food & pesticide methods | `food/` in the Known Methods folder |
+| `MZDESK_PHINT_DIR` | WHO Ph.Int. methods (opt-in non-commercial) | `phint/` in the Known Methods folder |
 | `MZDESK_NEIMS_DIR` | NEIMS weights | `~/.mzdesk/models/neims` |
 | `MZDESK_NEIMS_WEIGHTS` | The NEIMS weights file | `neims_weights.npz` in the NEIMS folder |
 | `MZDESK_MOLGPKA_DIR` | MolGpKa weights | `~/.mzdesk/models/molgpka` |

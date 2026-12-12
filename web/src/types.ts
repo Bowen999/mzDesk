@@ -46,7 +46,8 @@ export type Pipeline = { id: string; title: string; one_liner: string; inputs: F
   network?: string };        // what the workflow sends online whatever the inputs (Module.network); absent when only some inputs do
 export type Group = { id: string; title: string };
 /** hosted: the public website (MZDESK_HOSTED on the server), which has no "Internet search" switch. */
-export type Spec = { groups: Group[]; subgroups: Group[]; pipelines: Pipeline[]; modules: Module[]; version?: string; hosted?: boolean };
+export type BatchLimits = { smiles: number; names: number };
+export type Spec = { groups: Group[]; subgroups: Group[]; pipelines: Pipeline[]; modules: Module[]; version?: string; hosted?: boolean; batch_limits?: BatchLimits };
 
 /** 后端结果：按输出块 id 填数据（形状见 mzdesk/api/common.py）。 */
 /** Table cell: plain text, a structure image/SVG (optionally clickable for PeakModal), structured kind tags, a Fragment View button,
@@ -86,8 +87,25 @@ export type CardValue = string | { value: string; note?: string; help?: Help };
 export type Tile = { label: string; status: "yes" | "partial" | "no" | string; value?: string; chips?: string[]; help?: Help };
 export type StatusChip = { label: string; level: string; value?: string; help?: Help };
 export type RxStep = { from: string; reagent?: string; to: string; count?: number };
-export type RxOption = { label: string; steps: RxStep[]; formula?: string; mass?: string | number; heavy?: string | number; help?: Help; svg?: string; product_svg?: string };
-export type RowGroup = { title: string; meta?: string; url?: string; help?: Help; rows: Row[] };
+export type RxOption = {
+  label: string; steps: RxStep[]; formula?: string; mass?: string | number; heavy?: string | number;
+  help?: Help; svg?: string; product_svg?: string; product_smiles?: string; expected_ion?: string;
+};
+export type RowGroup = { title: string; meta?: string; url?: string; help?: Help; smiles?: string; rows: Row[] };
+export type PhProfile = {
+  ph: number[]; logd: (number | null)[]; charge: number[]; mean_charge: number[]; p_charge: number[]; f_neutral: number[];
+  logp: number; tpsa: number; mw: number; permanent: boolean; fixed_charge: number; aromatic: boolean;
+};
+export type BatchRow = {
+  index: number; status: "ok" | "error"; smiles: string; inchikey: string; label: string;
+  verdict: string; platform: string; cells: string[];
+};
+export type BatchResult = {
+  status: "ok"; target: string; columns: string[]; rows: BatchRow[];
+  summary: { total: number; succeeded: number; failed: number; elapsed_s: number; limits: BatchLimits; yes?: number; possible?: number; unlikely?: number };
+  downloads: { name: string; content: string; mime?: string }[];
+  options: Record<string, any>;
+};
 /** color / ink / label: a peak drawn in its fragment's colour with its own label in the spectrum (Figure.tsx); ink = the darker hue for text on a white page. */
 export type PeakCard = {
   mz: number; rel: number; on: boolean; kind: string; rows: [string, string][];
@@ -135,6 +153,7 @@ export type BlockData = {
   rows?: Row[]; values?: Record<string, CardValue>; text?: string; formats?: Record<string, string>; items?: string[];
   files?: { name: string; content: string; mime?: string }[];
   plotly?: { data: any[]; layout: any }; peaks?: PeakCard[]; only_colored_labels?: boolean; svg?: string; img?: string; mol3d?: string;
+  ph_profile?: PhProfile;                                      // separation: precomputed pH grid for live client-side pH scrubbing
   legend?: FigureLegendItem[];                                 // figure (SVG): colour swatches + labels rendered beneath the drawing
   help?: Help; count?: number | string;                       // any block: runtime "?" text; table / grouptable: count pill next to the title
   fragments?: FragmentQuery;                                   // table: the spectrum behind its "View" (fragment) cells

@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type React from "react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import { useT } from "../i18n";
 import { useReportMode } from "../report/mode";
+import { queueCompoundTransfer, smilesStructureValue } from "../transfer";
 import type { Cell, Help, KindTagsCell, PeakCard, Row, RowGroup, RxOption, StatusChip, StructureCell, Tile } from "../types";
 import { FragmentButton } from "./FragmentDialog";
 import { HelpButton, RichText, helpLines, useHelpPopover } from "./Help";
@@ -459,6 +461,11 @@ function GroupItem({ group, columns, numeric, nowrap, rowHelp, compact, open, on
           <span className="gt-caret" aria-hidden="true" />
           <span className="gt-title"><RichText text={group.title} /></span>
         </button>
+        {group.smiles && (
+          <span className="gt-struct" onClick={e => e.stopPropagation()}>
+            <StructureHover smiles={group.smiles}><span className="gt-2d-pill">{t("2D")}</span></StructureHover>
+          </span>
+        )}
         <GroupLink url={group.url} title={group.title} />
         <HelpButton lines={helpLines(group.help)} label={t("Help: {name}", { name: group.title })} />
         <GroupMeta group={group} />
@@ -574,13 +581,52 @@ export function Chips({ chips }: { chips: StatusChip[] }) {
 }
 
 // ---------------------------------------------------------------- reaction
+function ProductSendButtons({ smiles }: { smiles: string }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const send = (path: string) => {
+    queueCompoundTransfer(path, { structure: smilesStructureValue(smiles) });
+    navigate(path);
+  };
+  return (
+    <>
+      <span className="rx-send-label">{t("Send product to:")}</span>
+      <button type="button" className="rx-action-btn" onClick={() => send("/modules/adducts")}>{t("Adducts")}</button>
+      <button type="button" className="rx-action-btn" onClick={() => send("/modules/ms1_theory")}>{t("Theoretical")}</button>
+      <button type="button" className="rx-action-btn" onClick={() => send("/modules/ms2_ei")}>{t("EI-MS Prediction")}</button>
+    </>
+  );
+}
+
+function ProductActions({ smiles }: { smiles: string }) {
+  const t = useT();
+  const inRouter = useInRouterContext();
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(smiles).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => undefined);
+  };
+  return (
+    <div className="rx-actions">
+      <button type="button" className="rx-action-btn" onClick={copy}>
+        {copied ? t("Copied") : t("Copy product SMILES")}
+      </button>
+      {inRouter && <ProductSendButtons smiles={smiles} />}
+    </div>
+  );
+}
+
 export function Reaction({ svg, options }: { svg?: string; options: RxOption[] }) {
   const t = useT();
+  const report = useReportMode();
   const [sel, setSel] = useState(0);
   const cur = options[Math.min(sel, options.length - 1)];
   const meta: ReactNode[] = [];
   if (cur.formula) meta.push(<span key="f" className="rx-formula"><RichText text={cur.formula} /></span>);
   if (cur.mass !== undefined && cur.mass !== null) meta.push(<span key="m"><span className="rx-k">{t("mass")}</span> {asText(cur.mass)}</span>);
+  if (cur.expected_ion) meta.push(<span key="ion"><span className="rx-k">{t("ion")}</span> {cur.expected_ion}</span>);
   if (cur.heavy !== undefined && cur.heavy !== null) meta.push(<span key="h"><span className="rx-k">{t("heavy mass")}</span> {asText(cur.heavy)}</span>);
   const help = helpLines(cur.help);
   const currentSvg = cur.svg ?? svg;
@@ -632,6 +678,7 @@ export function Reaction({ svg, options }: { svg?: string; options: RxOption[] }
             {meta.map((m, i) => <span key={i} className="rx-item">{m}{i < meta.length - 1 && <span className="rx-dot" aria-hidden="true">·</span>}</span>)}
             <HelpButton lines={help} label={t("Help: {name}", { name: cur.label })} />
           </div>)}
+        {!report && cur.product_smiles && <ProductActions smiles={cur.product_smiles} />}
       </div>
     </div>
   );

@@ -50,6 +50,7 @@ class Component:
     first: tuple = field(default=())  # components that are installed before this one when they can be (ordering, see plan())
     blocked: tuple = field(default=())  # (sys.platform, machine) pairs where it cannot run although the platform is listed
     blocked_message: str = ""
+    opt_in: bool = False            # excluded from `mzdesk setup all` and default workflows (e.g. non-commercial licences)
 
     def installed(self):
         try:
@@ -133,6 +134,26 @@ def _repo_installed():
     return report.installed()
 
 
+def _massbank_installed():
+    from mzdesk.methods import massbank_methods
+    return massbank_methods.installed()
+
+
+def _gcms_installed():
+    from mzdesk.methods import gcms_methods
+    return gcms_methods.installed()
+
+
+def _food_installed():
+    from mzdesk.methods import fda_food
+    return fda_food.food_installed()
+
+
+def _phint_installed():
+    from mzdesk.methods import phint
+    return phint.installed()
+
+
 def _redu_installed():
     from mzdesk.gnps import compound_db_check as g
     return g.redu_installed()
@@ -213,6 +234,23 @@ def _install_repo(ctx):
     run_setup(ctx, "mzdesk.methods.report_setup", what="The RepoRT setup")
 
 
+def _install_massbank(ctx):
+    run_setup(ctx, "mzdesk.methods.massbank_setup", what="The MassBank methods setup")
+
+
+def _install_gcms(ctx):
+    run_setup(ctx, "mzdesk.methods.gcms_setup", what="The GC-MS Metabolomics setup")
+
+
+def _install_food(ctx):
+    run_setup(ctx, "mzdesk.methods.food_setup", what="The Open Food methods setup")
+
+
+def _install_phint(ctx):
+    # Reached only after explicit user confirmation (ask=True in SetupDialog or explicit `mzdesk setup phint`).
+    run_setup(ctx, "mzdesk.methods.phint_setup", args=("--accept-non-commercial-license",), what="The WHO Ph.Int. setup")
+
+
 def _install_redu(ctx):
     run_setup(ctx, "mzdesk.gnps.redu_setup", what="The Pan-ReDU download")
 
@@ -251,6 +289,14 @@ REGISTRY = {c.id: c for c in (
               note="Downloads the data files of one commit (4 MB) and trains the prediction model, a few minutes."),
     Component("repo", "RepoRT retention data", "0.2 GB", False, ALL_PLATFORMS, _repo_installed, _install_repo, first=("molgpka",),
               note="100 MB with git, 190 MB as a GitHub archive without it; builds a 40 MB index."),
+    Component("massbank", "MassBank chromatography methods", "60 MB", False, ALL_PLATFORMS, _massbank_installed, _install_massbank, first=("molgpka",),
+              note="Streams the pinned MassBank-data archive (59 MB, permissive CC0 / CC BY / CC BY-SA records) and builds a 3 MB index."),
+    Component("gcms", "GC-MS metabolomics methods", "3 MB", False, ALL_PLATFORMS, _gcms_installed, _install_gcms, first=("molgpka",),
+              note="Downloads MoNA FiehnLib and Osaka Univ. FukusakiLab libraries (CC BY 4.0 / CC BY-SA, 3 MB) and builds a 0.7 MB index."),
+    Component("food", "Open food & pesticide methods", "5 MB", False, ALL_PLATFORMS, _food_installed, _install_food, first=("molgpka",),
+              note="Downloads Identificands QuEChERS LC-HRMS and AAFC Mycotoxins S26 from Zenodo (CC BY 4.0, 5 MB)."),
+    Component("phint", "WHO Ph.Int. (non-commercial)", "4 MB", True, ALL_PLATFORMS, _phint_installed, _install_phint, first=("molgpka",), opt_in=True,
+              note="WHO Ph.Int. 13th ed. uses CC BY-NC-SA 3.0 IGO (non-commercial use only). Downloading confirms non-commercial use."),
     Component("redu", "Pan-ReDU dataset metadata (GNPS2)", "1.7 GB", True, ALL_PLATFORMS, _redu_installed, _install_redu,
               note="Streams the 1.7 GB Pan-ReDU table from GNPS2 and keeps the 16 columns the pages use, about 8 MB on disk."),
 )}

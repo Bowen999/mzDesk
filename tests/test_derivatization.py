@@ -72,28 +72,35 @@ def test_opa_delta_and_no_group_row():
 
 def test_platform_tiles_for_caffeine_glucose_pc_and_glycine():
     caffeine = _tiles(CAFFEINE)
-    assert list(caffeine) == ["Lipidomics", "Metabolomics", "CIL Metabolomics", "GC-MS"]
-    assert [caffeine[k]["status"] for k in caffeine] == ["no", "yes", "no", "yes"] and caffeine["GC-MS"]["value"] == "Volatile as is"
+    assert list(caffeine) == ["RP LC-MS", "HILIC LC-MS", "Lipidomics", "CIL Metabolomics", "LC-APCI / APPI", "GC-MS"]
+    assert caffeine["RP LC-MS"]["status"] == "yes" and caffeine["Lipidomics"]["status"] == "no"
+    assert caffeine["CIL Metabolomics"]["status"] == "no" and caffeine["GC-MS"]["status"] == "yes" and caffeine["GC-MS"]["value"] == "Volatile as is"
     glucose = _tiles(GLUCOSE)
+    assert glucose["HILIC LC-MS"]["status"] == "yes" and glucose["RP LC-MS"]["status"] == "no"
     assert glucose["GC-MS"]["status"] == "partial" and glucose["GC-MS"]["value"] == "After derivatization" and glucose["GC-MS"]["chips"] == ["MeOx + TMS"]
     assert glucose["CIL Metabolomics"]["status"] == "yes" and glucose["CIL Metabolomics"]["chips"] == ["hydroxyl"]
     pc = _tiles(PC)
-    assert [pc[k]["status"] for k in pc] == ["yes", "no", "no", "no"] and pc["Lipidomics"]["value"] == "Glycerophospholipid"
+    assert pc["Lipidomics"]["status"] == "yes" and pc["Lipidomics"]["value"] == "Glycerophospholipid"
+    assert pc["RP LC-MS"]["status"] == "no" and pc["CIL Metabolomics"]["status"] == "no" and pc["GC-MS"]["status"] == "no"
     assert pc["GC-MS"]["value"] == "Not volatile" and "quaternary ammonium" in _help(pc["GC-MS"])
     gly = _tiles("NCC(=O)O")
-    assert gly["CIL Metabolomics"]["status"] == "yes" and gly["CIL Metabolomics"]["chips"] == ["amine / phenol", "carboxyl"]
+    assert gly["HILIC LC-MS"]["status"] == "yes" and gly["CIL Metabolomics"]["status"] == "yes"
+    assert gly["CIL Metabolomics"]["chips"] == ["amine / phenol", "carboxyl"]
     assert "amine / phenol (dansyl)" in _help(gly["CIL Metabolomics"]) and "carboxyl (DmPA)" in _help(gly["CIL Metabolomics"])
+    # Low-polarity sterol lights up LC-APCI / APPI
+    chol = _tiles("C[C@H](CCCC(C)C)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CC=C4[C@@]3(CC[C@@H](C4)O)C)C")
+    assert chol["LC-APCI / APPI"]["status"] == "yes" and chol["LC-APCI / APPI"]["chips"] == ["APCI+"]
 
 
 def test_platform_tile_help_has_the_rule_hits_and_the_lipid_features():
     pc = _tiles(PC)
-    lipid, metab = _help(pc["Lipidomics"]), _help(pc["Metabolomics"])
+    lipid, rp = _help(pc["Lipidomics"]), _help(pc["RP LC-MS"])
     assert "Glycerophospholipid backbone → Lipidome" in lipid and "≥C12 tail: C16 of C16; acyl-linked" in lipid and "phosphocholine" in lipid
-    assert "logP 10.61" in metab and "MW within" in metab and "≥C12" not in metab
-    both = _tiles("C[C@]12CC[C@H]3[C@@H](CCC4=CC(=O)CC[C@]34C)[C@@H]1CC[C@@H]2O")          # testosterone: both platforms report it
-    assert both["Lipidomics"]["status"] == both["Metabolomics"]["status"] == "yes" and both["Lipidomics"]["value"] == "Sterol lipid"
+    assert "Lipidomics" in rp
+    both = _tiles("C[C@]12CC[C@H]3[C@@H](CCC4=CC(=O)CC[C@]34C)[C@@H]1CC[C@@H]2O")          # testosterone: both RP LC-MS and Lipidomics
+    assert both["Lipidomics"]["status"] == both["RP LC-MS"]["status"] == "yes" and both["Lipidomics"]["value"] == "Sterol lipid"
     neither = _tiles("[Na+].[Cl-]")
-    assert neither["Lipidomics"]["status"] == neither["Metabolomics"]["status"] == "no" and "Neither" in _help(neither["Metabolomics"])
+    assert neither["Lipidomics"]["status"] == neither["RP LC-MS"]["status"] == neither["HILIC LC-MS"]["status"] == "no"
 
 
 def test_platform_reaction_block_for_tyrosine_glucose_caffeine_and_pc():
@@ -239,7 +246,7 @@ def test_full_product_svgs_on_the_platform_and_derivatization_pages():
 def test_platform_lipid_with_an_amine_keeps_cil_yes_and_says_lipidomics():
     pe = "CCCCCCCCCCCCCCCC(=O)OC[C@H](COP(=O)(O)OCCN)OC(=O)CCCCCCCCCCCCCCC"
     tiles = _tiles(pe)
-    assert tiles["Lipidomics"]["status"] == "yes" and tiles["CIL Metabolomics"]["status"] == "yes"
+    assert tiles["Lipidomics"]["status"] == "yes" and tiles["CIL Metabolomics"]["status"] == "partial"
     assert "usually measured by lipidomics" in _help(tiles["CIL Metabolomics"])
     assert "CIL · Dansyl chloride" in _options(pe)
 
@@ -260,17 +267,39 @@ def test_derivatization_page_outputs():
     assert out["deriv_rows"]["count"] == 2 and len(rows) == 2                                       # DmPA has no carboxyl to react with
     cells = rows[0]["cells"]
     assert cells[0] == {"badge": "GC · TMS", "tone": "jp"} and cells[1] == "5" and cells[2] == "C₂₁H₅₂O₆Si₅"
-    assert cells[3] == "540.2610" and cells[4] == "—"
+    assert cells[3] == "540.2610" and "M+• 540.2605" in cells[4] and cells[5] == "—"
     assert any("alcohol OH ×5" in h for h in rows[0]["help"]) and any("EI key ions" in h for h in rows[0]["help"])
     base = rows[1]["cells"]
-    assert base[0] == {"badge": "CIL · Dansyl chloride (base)", "tone": "report"} and base[1] == "5" and float(base[4]) - float(base[3]) == pytest.approx(10.0335, abs=0.001)
+    assert base[0] == {"badge": "CIL · Dansyl chloride (base)", "tone": "report"} and base[1] == "5" and float(base[5]) - float(base[3]) == pytest.approx(10.0335, abs=0.001)
     assert "DmPA" in out["deriv_rows"]["help"] and "No reactive group" in out["deriv_rows"]["help"]
     rx = out["deriv_reactions"]
     assert rx["svg"] and [o["label"] for o in rx["options"]] == ["GC · TMS", "CIL · Dansyl chloride (base)"]
-    assert all(o.get("svg") for o in rx["options"])
+    assert all(o.get("svg") and o.get("product_smiles") and o.get("expected_ion") for o in rx["options"])
     assert all("formula" not in o and "mass" not in o and "heavy" not in o for o in rx["options"])                  # the table has them
     assert rx["options"][0]["steps"] == [{"from": "R–OH", "reagent": "MSTFA / BSTFA", "to": "R–O–TMS", "count": 5}]
     assert rx["help"] == "Reactive groups found: alcohol OH ×5."
+
+
+def test_new_reagents_fame_3nph_girard_bzcl_nem_and_boronic():
+    # Palmitic acid -> FAME methyl ester (C17H34O2) and 3-NPH (ESI-)
+    fa = "CCCCCCCCCCCCCCCC(=O)O"
+    fame = _row(fa, "GC · Methylation (BF3-MeOH / FAME)")
+    assert fame["n"] == 1 and fame["formula"] == "C17H34O2" and "M+•" in fame["expected_ion"]
+    nph = _row(fa, "LC · 3-NPH (carboxyl / carbonyl)")
+    assert nph["n"] == 1 and nph["formula"] == "C22H37N3O3" and "[M−H]−" in nph["expected_ion"]
+    # Testosterone -> Girard's T carries permanent +1 charge -> [M]+
+    testo = "C[C@]12CC[C@H]3[C@H]([C@@H]1CC[C@@H]2O)CCC4=CC(=O)CC[C@]34C"
+    gt = _row(testo, "LC · Girard's T (carbonyl)")
+    assert gt["n"] == 1 and gt["charge"] == 1 and "[M]+" in gt["expected_ion"]
+    # Dopamine -> BzCl labels amine + 2 phenols (3 labels)
+    bz = _row("NCCc1ccc(O)c(O)c1", "LC · BzCl (amine / phenol)")
+    assert bz["n"] == 3 and "[M+H]+" in bz["expected_ion"]
+    # Cysteine -> NEM labels thiol (1 label)
+    nem = _row("NC(CS)C(=O)O", "LC · NEM (thiol)")
+    assert nem["n"] == 1 and nem["formula"] == "C9H14N2O4S"
+    # Crisaborole B-OH reacts with TMS
+    cris_tms = _row("B1(C2=C(CO1)C=C(C=C2)OC3=CC=C(C=C3)C#N)O", "GC · TMS (MSTFA / BSTFA)")
+    assert cris_tms["n"] == 1 and "boronic" in cris_tms["labels"]
 
 
 def test_derivatization_page_without_a_reactive_group_or_reagent():
@@ -374,7 +403,7 @@ def test_zwitterion_is_neutralized():
 def test_quaternary_ammonium_stays_charged_and_lipid_cil_note():
     tiles = _tiles(PC)
     assert tiles["GC-MS"]["status"] == "no" and tiles["CIL Metabolomics"]["status"] == "no"
-    assert "Lipid: usually measured by lipidomics, not CIL." in tiles["CIL Metabolomics"]["help"]
+    assert "Canonical lipid: usually measured by lipidomics, not CIL." in tiles["CIL Metabolomics"]["help"]
     assert "quaternary ammonium" in _help(tiles["GC-MS"]) and "formal charge" in _help(tiles["GC-MS"])
 
 

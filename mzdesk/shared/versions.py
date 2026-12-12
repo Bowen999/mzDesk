@@ -397,6 +397,20 @@ def _jp18():
     return _entry("JP18", "data", f"Japanese Pharmacopoeia 18th edition with Supplements I and II, {n:,} LC/GC methods, bundled with mzDesk")
 
 
+def _epa_fda_jp18():
+    from mzdesk.methods import epa_niosh, fda_food, jp18
+    parts = []
+    if epa_niosh.DATA_FILE.is_file():
+        parts.append("US EPA & NIOSH NMAM (Public Domain)")
+    if fda_food.DATA_FILE.is_file():
+        parts.append("US FDA CAM / LIB 4422 / PAM I (Public Domain)")
+    if jp18.DATA_FILE.is_file():
+        parts.append("JP18 (Ministerial Notification)")
+    if not parts:
+        return _absent("data")
+    return _entry("bundled", "data", "; ".join(parts))
+
+
 def _nist_asd():
     return _entry(None, "data", "unknown (first ionization energies copied into mzDesk; the ASD release is not recorded)")
 
@@ -442,6 +456,7 @@ RESOLVERS = {
     "CCSbase": ("data", _ccsbase),
     "RepoRT": ("data", _report),
     "Japanese Pharmacopoeia": ("data", _jp18),
+    "EPA / FDA / JP18": ("data", _epa_fda_jp18),
     "NIST ASD": ("data", _nist_asd),
     "fastMASST": ("online", _online),
     "Pan-ReDU": ("online", _pan_redu),

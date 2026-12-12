@@ -135,14 +135,19 @@ def _reaction_options(results, *, detail, mol=None, groups=None):
         steps = [bl.step(frm, reagent, to, n) for frm, reagent, to, n in r["steps"]]
         abbr = deriv.SCHEMES[r["name"]]["abbr"]
         label = deriv.reagent_label(r["reagent"])
-        svg = product_svg = None
+        svg = product_svg = product_smiles = None
         if mol is not None and groups is not None:
             svg = deriv.highlight_svg(mol, deriv.reacting_groups([r], groups))
             product_svg = deriv.reaction_product_svg(mol, r, groups)
+            product_smiles = deriv.reaction_product_smiles(mol, r, groups)
+        expected_ion = r.get("expected_ion") or None
         if not detail:
-            options.append(bl.reaction_option(label, steps, help=abbr, svg=svg, product_svg=product_svg))
+            options.append(bl.reaction_option(label, steps, help=abbr, svg=svg, product_svg=product_svg,
+                                              product_smiles=product_smiles, expected_ion=expected_ion))
             continue
         help_ = []
+        if expected_ion:
+            help_.append("Expected ion: " + expected_ion + ".")
         if r["ions"]:
             help_.append("EI key ions: " + "; ".join(r["ions"]) + ".")
         help_ += [_cap(w) + "." for w in r["warns"]]
@@ -150,64 +155,41 @@ def _reaction_options(results, *, detail, mol=None, groups=None):
             help_.append(f"Heavy mass: ¹³C₂-labelled reagent, +{2 * deriv.C13_SHIFT:.4f} Da per label ({r['n']} label{'s' if r['n'] > 1 else ''}).")
         help_.append(abbr + ".")
         options.append(bl.reaction_option(label, steps, formula=_formula_text(r["formula"], r["charge"]), mass=round(r["mass"], 4),
-                                          heavy=round(r["heavy"], 4) if r["heavy"] is not None else None, help=help_, svg=svg, product_svg=product_svg))
+                                          heavy=round(r["heavy"], 4) if r["heavy"] is not None else None, help=help_, svg=svg,
+                                          product_svg=product_svg, product_smiles=product_smiles, expected_ion=expected_ion))
     return options
 
 
 def run_platform_fit(inputs):
-    """Platform 页：脂质组 / 代谢组分类、CIL Metabolomics、GC-MS 四个 tile；CIL 或 GC 适用时再给一个官能团反应块（衍生化引擎）。"""
+    """Platform page: 6 real-world lab platforms (RP LC-MS, HILIC LC-MS, Lipidomics, CIL Metabolomics, LC-APCI / APPI, GC-MS)
+    plus the Why and how reaction block when CIL or GC-MS applies."""
     from mzdesk.platform_fit import derivatization as deriv
-    from mzdesk.platform_fit import display_en as en
-    from mzdesk.platform_fit import lipid_metabolite_classifier as clf
+    from mzdesk.platform_fit import platform_engine as pe_plat
 
     smiles = common.structure(inputs)["smiles"]
-    res = clf.analyze(smiles)
-    f = res.features
-    if not f.valid:
-        raise InputError("Structure: the classifier could not parse it.")
-    category = en.category_en(res.category)
-    lipid_help, metab_help = en.tile_reasons_en(res)
-    lipid_on, metab_on = category in ("Lipidome", "Both"), category in ("Metabolome", "Both")
-    tiles = [bl.tile("Lipidomics", "yes" if lipid_on else "no", value=en.lipid_class_en(f) if lipid_on and f.lipid_class else None, help=lipid_help),
-             bl.tile("Metabolomics", "yes" if metab_on else "no", help=metab_help)]
+    try:
+        res = pe_plat.assess(smiles)
+    except ValueError as exc:
+        raise InputError(f"Structure: {exc}") from None
 
-    mol, n_parts, neutralized = deriv.prepare(Chem.MolFromSmiles(smiles))         # the neutral form of the largest fragment, as on the other pages
-    warnings = [deriv.parts_note(n_parts)] if n_parts > 1 else []
-    if neutralized:
-        warnings.append("Input neutralized (charges removed) for the CIL / GC-MS rules.")
-    groups = deriv.find_groups(mol)
-    cil = deriv.cil_assess(groups)
-    gc = deriv.gc_assess(mol, groups, f.n_glycosyl)
-    cil_help = [("CIL rule: labelable via " + "; ".join(cil["channels"]) + ".") if cil["cil"]
-                else "CIL rule: no amine, phenol, hydroxyl, carboxyl or carbonyl group."]
-    if category == "Lipidome":
-        cil_help.append("Lipid: usually measured by lipidomics, not CIL.")
-    tiles.append(bl.tile("CIL Metabolomics", "yes" if cil["cil"] else "no", chips=cil["short"], help=cil_help))
+    warnings = list(res.warnings)
+    outputs = {"platform": bl.portal_data(res.tiles)}
 
-    gc_option = deriv.gc_option(mol, groups)
-    status = {"yes": "yes", "after derivatization": "partial", "no": "no"}[gc["gc"]]
-    value = {"yes": "Volatile as is", "partial": "After derivatization"}.get(status) or _cap(gc["volatility"])
-    gc_help = [x.replace(" -> ", " → ") for x in gc["reasons"]]
-    if status != "no" and gc["stability"] != "OK":
-        gc_help.append(f"Thermal stability: {gc['stability']}.")
-    tiles.append(bl.tile("GC-MS", status, value=value, chips=[deriv.REAGENTS[gc_option][0]] if status == "partial" else None, help=gc_help))
-    outputs = {"platform": bl.portal_data(tiles)}
-
-    # why and how: one option per CIL channel that applies, plus the GC route (TMS, or MeOx + TMS when there is a carbonyl or a reducing-sugar ring)
-    wanted = list(cil["options"]) + ([gc_option] if gc["gc"] != "no" else [])
+    # Why and how: open CIL channels plus the GC route (TMS or MeOx + TMS)
+    wanted = list(res.cil["options"]) + ([res.gc_option] if res.gc["gc"] != "no" else [])
     options = []
     if wanted:
         derived = deriv.derive(smiles, wanted)
         options = _reaction_options(derived["results"], detail=True, mol=derived["mol"], groups=derived["groups"])
-        if options and Chem.GetFormalCharge(mol):
-            warnings.append(_ion_note(Chem.GetFormalCharge(mol)))
-        if gc["gc"] == "yes" and options and options[-1]["label"].startswith("GC"):
+        if options and Chem.GetFormalCharge(res.mol):
+            warnings.append(_ion_note(Chem.GetFormalCharge(res.mol)))
+        if res.gc["gc"] == "yes" and options and options[-1]["label"].startswith("GC"):
             options[-1]["help"] = ["Optional: the molecule is volatile enough to run directly."] + options[-1].get("help", [])
     if options:
-        common.note_isotope_labels(warnings, smiles, "The derivative formulas and masses are")       # the molecular weight of the tiles follows the labels
+        common.note_isotope_labels(warnings, smiles, "The derivative formulas and masses are")
         svg = deriv.highlight_svg(derived["mol"], deriv.reacting_groups(derived["results"], derived["groups"]))
         outputs["reactions"] = bl.reaction_data(options, svg=svg)
-    else:             # nothing reacts: the block is still returned, with no options (the page hides an empty reaction block)
+    else:
         outputs["reactions"] = {"options": []}
     return {"outputs": outputs, "warnings": warnings}
 
@@ -235,14 +217,16 @@ def run_derivatization(inputs):
     else:
         common.note_isotope_labels(warnings, smiles, "The derivative formulas and masses are")
 
-    tones = {"GC": "jp", "CIL": "report", "UV/FLD": "neutral"}         # badge colours by platform (blue / violet / grey)
+    tones = {"GC": "jp", "CIL": "report", "LC": "good", "UV/FLD": "neutral"}   # badge colours by platform
     rows = []
     for r in shown:
         help_ = [f"Groups labelled: {r['text']}."]
         if r["ions"]:
             help_.append("EI key ions: " + "; ".join(r["ions"]) + ".")
         help_ += [_cap(w) + "." for w in r["warns"]]
-        rows.append(bl.row([bl.badge(deriv.reagent_label(r["reagent"]), tones[r["platform"]]), str(r["n"]), _formula_text(r["formula"], r["charge"]), f"{r['mass']:.4f}",
+        rows.append(bl.row([bl.badge(deriv.reagent_label(r["reagent"]), tones.get(r["platform"], "neutral")), str(r["n"]),
+                            _formula_text(r["formula"], r["charge"]), f"{r['mass']:.4f}",
+                            r.get("expected_ion") or common.MISSING,
                             f"{r['heavy']:.4f}" if r["heavy"] is not None else common.MISSING], help=help_))
     skipped = [deriv.reagent_label(r["reagent"]) for r in res["results"] if not r["n"]]
     outputs = {"deriv_rows": bl.table_data(rows, count=len(rows), help=("No reactive group for: " + ", ".join(skipped) + ".") if skipped else None)}
@@ -273,11 +257,15 @@ def run_separation(inputs):
     q, f = st["charge"], st["f_neutral"]
 
     if st["logd"] is None:
-        logd_card = {"value": common.MISSING, "note": "permanent charge: no neutral form"}
+        logd_card = {"value": common.MISSING, "note": "not defined"}
     else:
         shift = st["logd"] - a.logp
-        logd_card = {"value": sr.logd_text(st["logd"]),
-                     "note": f"pH {ph:g}, logP {sr.logd_text(a.logp)}" + (f" ({sr.logd_text(shift)} from ionization)" if abs(shift) >= 0.05 else ", no ionization")}
+        if a.permanent:
+            logd_card = {"value": sr.logd_text(st["logd"]),
+                         "note": f"pH {ph:g}, ionic-partition estimate from logP {sr.logd_text(a.logp)}"}
+        else:
+            logd_card = {"value": sr.logd_text(st["logd"]),
+                         "note": f"pH {ph:g}, logP {sr.logd_text(a.logp)}" + (f" ({sr.logd_text(shift)} from ionization)" if abs(shift) >= 0.05 else ", no ionization")}
     zwitterion = q == 0 and f < 0.5 * st["p_charge"]
     charge_note = f"{100 * st['p_charge']:.0f} % of molecules" + ("; mostly zwitterion" if zwitterion else "")
     if f >= 0.001:
@@ -288,18 +276,43 @@ def run_separation(inputs):
         f_text = "0 %"
 
     sites = sorted(a.sites, key=lambda s: (s.pka, s.atom))
+    aromatic = any(at.GetIsAromatic() for at in a.mol.GetAtoms())
     rows = sr.mode_rows(ph=ph, logd=st["logd"], tpsa=a.tpsa, mw=a.mw, charge=q, f_neutral=f, permanent=a.permanent,
-                        fixed_charge=a.fixed_charge, n_stereo=a.n_stereo, n_unassigned=a.n_unassigned, meso=a.meso)
-    # details behind the "?" of the Notes block (the logD formula itself is the "?" of the logD card)
+                        fixed_charge=a.fixed_charge, n_stereo=a.n_stereo, n_unassigned=a.n_unassigned, meso=a.meso, aromatic=aromatic)
+    # details behind the "?" of the Notes block
     hits = [f"{s.label} {why}: not basic, base site ignored (MolGpKa predicted pKa {s.pka:.1f})" for s, why in a.ignored]
+    hits += list(a.adjustments)
     hits += sr.ph_notes(sites, ph, a.ph, a.f_neutral, a.logp, a.permanent)
     if zwitterion and st["logd"] is not None:
         hits.append(sr.ZWITTERION_NOTE)
+    cnote = sr.chiral_note(a.n_stereo, a.n_unassigned, a.meso)
+    if cnote:
+        hits.append(cnote)
+
+    # Compact grid profile so the frontend can scrub / click pH interactively with zero round-trip
+    dom_idx = a.dist.argmax(axis=1)
+    ph_profile = {
+        "ph": [round(float(x), 1) for x in a.ph],
+        "logd": [round(float(x), 3) if float(x) == float(x) else None for x in a.logd],
+        "charge": [int(a.charges[k]) for k in dom_idx],
+        "mean_charge": [round(float(x), 3) for x in a.mean_charge],
+        "p_charge": [round(float(a.dist[i, k]), 4) for i, k in enumerate(dom_idx)],
+        "f_neutral": [round(float(x), 5) for x in a.f_neutral],
+        "logp": round(float(a.logp), 3),
+        "tpsa": round(float(a.tpsa), 2),
+        "mw": round(float(a.mw), 2),
+        "permanent": bool(a.permanent),
+        "fixed_charge": int(a.fixed_charge),
+        "aromatic": bool(aromatic),
+    }
+
+    curve_block = common.plotly(viz.ph_figure(a, ph, st))
+    curve_block["ph_profile"] = ph_profile
 
     outputs = {
         "ph_summary": {"values": {"logD at pH": logd_card, "Dominant charge state": {"value": sr.charge_text(q), "note": charge_note},
                                   "Fraction neutral": {"value": f_text}}},
-        "ph_curves": common.plotly(viz.ph_figure(a, ph, st)),
+        "ph_curves": curve_block,
         "modes": bl.chips_data([bl.chip(label, level, help=reason) for label, level, reason in sr.mode_chips(rows)]),
         "sites": bl.table_data([[s.label, f"{s.pka:.1f}", s.kind] for s in sites], count=len(sites)),
         "rule_hits": {"items": hits},
@@ -311,12 +324,12 @@ def run_separation(inputs):
 
 
 def run_known_methods(inputs):
-    """Known methods 页：同一化合物的已发表色谱方法（JP18、RepoRT），再加结构 / 性质最相近化合物的方法（引擎见 mzdesk/methods/known_methods.py）。"""
+    """Known methods 页：同一化合物的已发表色谱方法（JP18、RepoRT、MassBank、EPA/NIOSH、GC-MS、FDA/Food 及可选 WHO Ph.Int.），再加结构 / 性质最相近化合物的方法。"""
     from mzdesk.methods import known_methods as km
 
     smiles = common.structure(inputs)["smiles"]
     chosen = inputs.get("sources")
-    chosen = list(km.SOURCES) if chosen is None else [chosen] if isinstance(chosen, str) else list(chosen)
+    chosen = list(km.DEFAULT_SOURCES) if chosen is None else [chosen] if isinstance(chosen, str) else list(chosen)
     unknown = [s for s in chosen if s not in km.SOURCES]
     if unknown:
         raise InputError(f"Unknown source: {', '.join(map(str, unknown))}.")

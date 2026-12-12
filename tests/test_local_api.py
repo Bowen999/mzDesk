@@ -56,7 +56,9 @@ def wait_done(client, job_id, seconds=30):
 def test_status_shape(client):
     body = client.get("/api/local/status").json()
     assert body["local"] is True and body["platform"] in ("darwin", "linux", "win32")
-    assert [c["id"] for c in body["components"]] == ["libraries", "msfinder", "frigid", "cfmid", "neims", "molgpka", "ccs", "repo", "redu"]
+    assert [c["id"] for c in body["components"]] == [
+        "libraries", "msfinder", "frigid", "cfmid", "neims", "molgpka", "ccs", "repo", "massbank", "gcms", "food", "phint", "redu",
+    ]
     for c in body["components"]:
         assert set(c) == {"id", "title", "size", "installed", "supported", "ask", "note"}
         assert isinstance(c["installed"], bool) and isinstance(c["supported"], bool) and isinstance(c["ask"], bool) and isinstance(c["note"], str)
@@ -86,6 +88,11 @@ def test_needs_shape_and_ask(client, monkeypatch):
     monkeypatch.setattr(prereq, "docker_state", lambda image, use_cache=True: "no-docker")
     blocked = client.post("/api/local/needs", json={"target": "module:ms2_esi", "inputs": {}}).json()["blocked"]
     assert blocked == [{"id": "cfmid", "title": components.REGISTRY["cfmid"].title, "message": blocked[0]["message"], "link": "https://docs.docker.com/get-docker/"}]
+    # Known Methods asks only for ticked sources and forces confirmation for WHO Ph.Int.
+    km_default = client.post("/api/local/needs", json={"target": "module:known_methods", "inputs": {}}).json()["missing"]
+    assert [m["id"] for m in km_default] == ["repo", "massbank", "gcms", "food", "molgpka"] and not any(m["ask"] for m in km_default)
+    km_phint = client.post("/api/local/needs", json={"target": "module:known_methods", "inputs": {"sources": ["WHO Ph.Int."]}}).json()["missing"]
+    assert [(m["id"], m["ask"]) for m in km_phint] == [("phint", True), ("molgpka", False)]
 
 
 def test_needs_rejects_bad_requests(client):

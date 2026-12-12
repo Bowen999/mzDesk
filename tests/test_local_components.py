@@ -18,7 +18,7 @@ from mzdesk.shared import procgroup
 
 posix_only_test = pytest.mark.skipif(sys.platform == "win32", reason="Mono, shell scripts and the macOS git stub exist on macOS / Linux only (Windows has its own tests)")
 
-IDS = ["libraries", "msfinder", "frigid", "cfmid", "neims", "molgpka", "ccs", "repo", "redu"]
+IDS = ["libraries", "msfinder", "frigid", "cfmid", "neims", "molgpka", "ccs", "repo", "massbank", "gcms", "food", "phint", "redu"]
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +56,8 @@ def test_registry_has_the_nine_components_in_install_order():
 
 def test_ask_flags_and_platforms_follow_the_contract():
     reg = components.REGISTRY
-    assert [cid for cid in IDS if reg[cid].ask] == ["libraries", "msfinder", "frigid", "cfmid", "neims", "redu"]
+    assert [cid for cid in IDS if reg[cid].ask] == ["libraries", "msfinder", "frigid", "cfmid", "neims", "phint", "redu"]
+    assert [cid for cid in IDS if reg[cid].opt_in] == ["phint"]
     assert [cid for cid in IDS if "win32" in reg[cid].platforms] == IDS            # every component has a Windows path (verified by the Windows CI job)
     assert all(set(reg[cid].platforms) == {"darwin", "linux", "win32"} for cid in IDS)
 
@@ -74,8 +75,10 @@ def test_unsupported_platform_is_reported_with_the_reason(monkeypatch):
 def test_plan_orders_by_the_registry_and_adds_molgpka_before_repo(monkeypatch):
     with_installed(monkeypatch)
     assert components.plan(["repo", "libraries"]) == ["libraries", "molgpka", "repo"]
+    assert components.plan(["massbank", "gcms", "food", "phint"]) == ["molgpka", "massbank", "gcms", "food", "phint"]
     with_installed(monkeypatch, molgpka=True)
     assert components.plan(["repo"]) == ["repo"]
+    assert components.plan(["massbank", "food"]) == ["massbank", "food"]
     with pytest.raises(InstallError, match="Unknown component"):
         components.plan(["nope"])
 
@@ -92,7 +95,7 @@ def touch(path, size=0, text=""):
 
 def test_simple_components_follow_their_folders(home, monkeypatch):
     reg = components.REGISTRY
-    assert not any(reg[c].installed() for c in ("libraries", "neims", "molgpka", "ccs", "repo"))
+    assert not any(reg[c].installed() for c in ("libraries", "neims", "molgpka", "ccs", "repo", "massbank", "gcms", "food", "phint"))
     touch(home / ".mzdesk/models/molgpka/molgpka_weights.npz")
     touch(home / ".mzdesk/models/neims/neims_weights.npz")
     assert reg["molgpka"].installed() and reg["neims"].installed()
@@ -103,12 +106,30 @@ def test_simple_components_follow_their_folders(home, monkeypatch):
     touch(home / ".mzdesk/data/methods/report/report_index.npz")
     touch(home / ".mzdesk/data/methods/report/report_datasets.json")
     assert reg["repo"].installed()
+    touch(home / ".mzdesk/data/methods/massbank/massbank_index.npz")
+    touch(home / ".mzdesk/data/methods/massbank/massbank_methods.json")
+    assert not reg["massbank"].installed()
+    touch(home / ".mzdesk/data/methods/massbank/massbank_entries.npz")
+    assert reg["massbank"].installed()
+    touch(home / ".mzdesk/data/methods/gcms/gcms_index.npz")
+    touch(home / ".mzdesk/data/methods/gcms/gcms_methods.json")
+    assert reg["gcms"].installed()
+    touch(home / ".mzdesk/data/methods/food/food_index.npz")
+    touch(home / ".mzdesk/data/methods/food/food_methods.json")
+    assert reg["food"].installed()
+    touch(home / ".mzdesk/data/methods/phint/phint_index.npz")
+    touch(home / ".mzdesk/data/methods/phint/phint_methods.json")
+    assert reg["phint"].installed()
     touch(home / ".mzdesk/data/libraries/MassBank/meta.json")
     assert not reg["libraries"].installed() and components.library_installed("MassBank") and not components.library_installed("GNPS")
     touch(home / ".mzdesk/data/libraries/GNPS/meta.json")
     assert reg["libraries"].installed()
     monkeypatch.setenv("MZDESK_CCS_DIR", str(home / "elsewhere"))
     assert not reg["ccs"].installed()                                           # the environment variable moves the folder
+    monkeypatch.setenv("MZDESK_MASSBANK_DIR", str(home / "elsewhere"))
+    assert not reg["massbank"].installed()
+    monkeypatch.setenv("MZDESK_PHINT_DIR", str(home / "elsewhere"))
+    assert not reg["phint"].installed()
 
 
 def test_msfinder_needs_mono_exe_databases_the_parameter_file_and_the_thread_fix(home, monkeypatch):
@@ -241,7 +262,7 @@ def test_every_module_and_workflow_target_is_known():
 def test_module_targets(monkeypatch):
     with_installed(monkeypatch)
     expected = {"ms2_library": ["libraries"], "ms2_reference": ["libraries"], "ms2_structure": ["msfinder"], "ms2_denovo": ["frigid"], "ms2_esi": [], "ms2_ei": ["neims"], "ccs": ["ccs"],
-                "known_methods": ["repo", "molgpka"], "separation": ["molgpka"], "ionization": ["molgpka"], "adducts": ["molgpka"],
+                "known_methods": ["repo", "massbank", "gcms", "food", "molgpka"], "separation": ["molgpka"], "ionization": ["molgpka"], "adducts": ["molgpka"],
                 "gnps_redu": ["redu"], "gnps_fastmasst": [], "platform_fit": [], "non_ms": [], "derivatization": [], "ms2_fragments": [], "ms1_formula": [], "exclusivity": [], "identity": []}
     for module, want in expected.items():
         got = targets.needs(f"module:{module}", {})
@@ -249,6 +270,23 @@ def test_module_targets(monkeypatch):
         assert all(m["ask"] is components.REGISTRY[m["id"]].ask and m["title"] and m["size"] and m["why"] for m in got["missing"]), module
     with_installed(monkeypatch, msfinder=True, molgpka=True)
     assert targets.needs("module:ms2_structure", {}) == {"missing": [], "blocked": [], "unsupported": []}
+
+
+def test_known_methods_asks_only_for_ticked_sources_and_gates_who_phint(monkeypatch):
+    with_installed(monkeypatch)
+    # Bundled sources (JP18, EPA & NIOSH) never trigger method downloads (only MolGpKa if missing)
+    assert ids(targets.needs("module:known_methods", {"sources": ["Japanese Pharmacopoeia", "EPA & NIOSH"]})["missing"]) == ["molgpka"]
+    assert ids(targets.needs("module:known_methods", {"sources": []})["missing"]) == []
+    # Single commercial on-demand source pulls itself + MolGpKa, both ask=False
+    mb = targets.needs("module:known_methods", {"sources": ["MassBank"]})["missing"]
+    assert [(m["id"], m["ask"]) for m in mb] == [("massbank", False), ("molgpka", False)]
+    # Ticking WHO Ph.Int. triggers ask=True with explicit CC BY-NC-SA 3.0 IGO confirmation text
+    phi = targets.needs("module:known_methods", {"sources": ["WHO Ph.Int."]})["missing"]
+    assert [(m["id"], m["ask"]) for m in phi] == [("phint", True), ("molgpka", False)]
+    assert "CC BY-NC-SA 3.0 IGO" in phi[0]["why"] and "non-commercial" in phi[0]["why"].lower()
+    # Installed commercial sources need nothing
+    with_installed(monkeypatch, molgpka=True, massbank=True, gcms=True, food=True)
+    assert ids(targets.needs("module:known_methods", {"sources": ["MassBank", "GC-MS Metabolomics", "FDA & Food"]})["missing"]) == []
 
 
 def test_redu_is_a_file_in_the_cache(tmp_path, monkeypatch):
@@ -341,7 +379,8 @@ def test_other_workflows(monkeypatch):
     got = targets.needs("workflow:ei_ms_annotation", {})
     assert [(m["id"], m["ask"]) for m in got["missing"]] == [("libraries", True), ("neims", True)]
     got = targets.needs("workflow:targeted_method", {})
-    assert ids(got["missing"]) == ["molgpka", "repo"] and not any(m["ask"] for m in got["missing"])
+    assert ids(got["missing"]) == ["molgpka", "repo", "massbank", "gcms", "food"] and not any(m["ask"] for m in got["missing"])
+    assert "phint" not in ids(got["missing"])
 
 
 def test_repo_brings_molgpka_along(monkeypatch):

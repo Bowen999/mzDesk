@@ -75,9 +75,12 @@ function ResultTable({ block, data, empty }: { block: Block; data?: BlockData; e
   const rows = data?.rows ?? [];
   const columns = data?.columns ?? block.columns ?? [];
   const size = block.page_size && block.page_size > 0 ? block.page_size : 0;
+  const isMethodTable = block.id === "exact" && columns.length === 6;
   const [page, setPage] = useState(0);
   const [filter, setFilter] = useState("");
-  useEffect(() => { setPage(0); setFilter(""); }, [data]);
+  const [methodQuick, setMethodQuick] = useState<"all" | "ms" | "rp" | "hilic" | "gc">("all");
+  const [hideVoid, setHideVoid] = useState(false);
+  useEffect(() => { setPage(0); setFilter(""); setMethodQuick("all"); setHideVoid(false); }, [data]);
   // which columns are numbers (right-aligned) is decided over every preview row, so paging or filtering never moves a column
   const { numeric, nowrap } = useMemo(() => {
     const numeric = numericColumns(columns.length, rows);
@@ -96,27 +99,51 @@ function ResultTable({ block, data, empty }: { block: Block; data?: BlockData; e
   }
   const searchable = rowSearchText;
   const needle = filter.trim().toLocaleLowerCase();
-  const filtered = needle ? rows.filter(row => searchable(row).includes(needle)) : rows;
+  const filtered = rows.filter(row => {
+    const txt = searchable(row);
+    if (needle && !txt.includes(needle)) return false;
+    if (isMethodTable) {
+      if (hideVoid && txt.includes("(void?)")) return false;
+      if (methodQuick === "ms" && !/\b(ms|hrms|esi|apci|qtof|orbitrap|tof|qqq|mass)\b/.test(txt)) return false;
+      if (methodQuick === "rp" && !/\b(c18|c8|rp|ods|t3|pfp|phenyl|biphenyl|l1\b|l7\b|l11\b)\b/.test(txt)) return false;
+      if (methodQuick === "hilic" && !/\b(hilic|amide|zic|amino|silica|diol|l3\b|l8\b|l114)\b/.test(txt)) return false;
+      if (methodQuick === "gc" && !/\b(gc|fid|ei|db-|hp-|rtx-|inertcap|ov-101|ov-17|ov-225|wax|capillary|kovats|fame)\b/.test(txt)) return false;
+    }
+    return true;
+  });
   const pages = Math.max(1, Math.ceil(filtered.length / size));
   const current = Math.min(page, pages - 1);
   const start = current * size;
   const total = typeof data?.count === "number" ? data.count : rows.length;
   const limited = total > rows.length;
-  const controls = rows.length > size;
+  const controls = rows.length > size || (isMethodTable && rows.length > 1);
+  const hasActiveFilter = !!needle || methodQuick !== "all" || hideVoid;
   const range = { from: start + 1, to: Math.min(start + size, filtered.length), total: filtered.length };
   return <div className="result-table">
     {controls && <div className="result-table-tools">
       <FilterField label={t("Filter preview")} placeholder={t("Search these rows")} ariaLabel={block.title ? t("Filter {name} preview", { name: block.title }) : t("Filter table preview")}
         value={filter} onChange={v => { setFilter(v); setPage(0); }} />
+      {isMethodTable && (
+        <div className="quick-pills method-quick">
+          {([["all", t("All")], ["ms", t("MS only")], ["rp", "RP"], ["hilic", "HILIC"], ["gc", "GC"]] as const).map(([key, label]) => (
+            <button key={key} type="button" className={"quick-pill" + (methodQuick === key ? " on" : "")}
+              onClick={() => { setMethodQuick(key); setPage(0); }}>{label}</button>
+          ))}
+          <label className="quick-check">
+            <input type="checkbox" checked={hideVoid} onChange={e => { setHideVoid(e.target.checked); setPage(0); }} />
+            {t("Hide void RT")}
+          </label>
+        </div>
+      )}
       <span className="result-table-count" aria-live="polite">
-        {filtered.length ? (needle ? t("{from}–{to} of {total} matching preview rows", range) : t("{from}–{to} of {total} preview rows", range))
-          : needle ? t("No matching preview rows") : t("No preview rows")}
+        {filtered.length ? (hasActiveFilter ? t("{from}–{to} of {total} matching preview rows", range) : t("{from}–{to} of {total} preview rows", range))
+          : hasActiveFilter ? t("No matching preview rows") : t("No preview rows")}
       </span>
     </div>}
     {limited && <p className="result-table-note">{t("Preview: first {shown} of {total} results. Filtering only searches this preview.", { shown: rows.length, total: total.toLocaleString() })}</p>}
-    <RowsTable key={`${current}:${needle}`} columns={columns} rows={filtered.slice(start, start + size)} rowHelp={block.row_help} columnHelp={block.column_help}
-      empty={needle ? t("No preview rows match this filter.") : empty} compact={block.compact} numeric={numeric} nowrap={nowrap} />
-    {controls && <PageNav current={current} pages={pages} label={block.title ? t("{name} pages", { name: block.title }) : t("Table pages")} onPage={setPage} />}
+    <RowsTable key={`${current}:${needle}:${methodQuick}:${hideVoid}`} columns={columns} rows={filtered.slice(start, start + size)} rowHelp={block.row_help} columnHelp={block.column_help}
+      empty={hasActiveFilter ? t("No preview rows match this filter.") : empty} compact={block.compact} numeric={numeric} nowrap={nowrap} />
+    {rows.length > size && <PageNav current={current} pages={pages} label={block.title ? t("{name} pages", { name: block.title }) : t("Table pages")} onPage={setPage} />}
   </div>;
 }
 

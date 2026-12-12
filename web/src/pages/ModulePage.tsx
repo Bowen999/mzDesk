@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, runModule } from "../api";
+import { BatchPanel, type BatchTarget } from "../components/BatchPanel";
+import { CompoundTransferBar } from "../components/CompoundTransferBar";
 import { FieldInput, initialValues, missingRequired, summarizeInputs, visibleFields } from "../components/Fields";
 import { RichText } from "../components/Help";
 import { moduleIcon } from "../components/Icon";
 import { useNetworkGuard } from "../components/NetworkDialog";
 import { OutputList, coveredCards } from "../components/Outputs";
 import { PageFoot, PageHead } from "../components/PageHead";
+import { SeparationPhBar, applyLivePh } from "../components/SeparationInteractive";
 import { useT } from "../i18n";
 import { RunBar } from "../components/RunBar";
 import { networkUses } from "../network";
 import { dropRun, recordRun } from "../report/log";
 import { ensureSetup } from "../setup";
+import { smilesStructureValue, useIncomingTransfer, type CompoundTransfer } from "../transfer";
 import type { Field, Module, RunResult, Spec } from "../types";
+
+const BATCH_MODULES = new Set<BatchTarget>(["platform_fit", "separation", "adducts"]);
 
 type Run = { busy: boolean; result: RunResult | null; error: string; log: string; seconds: number | null; signature: string };
 const IDLE: Run = { busy: false, result: null, error: "", log: "", seconds: null, signature: "" };
@@ -55,10 +61,15 @@ export function ModuleHead({ mod }: { mod: Module; spec?: Spec }) {
 
 /** Everything under the inputs once a run has a result: the verdict, the warnings and the output blocks.
  *  The Session report draws it with ok = true. */
-export function ModuleResults({ mod, result, ok, stale }:
-  { mod: Module; result: RunResult | null; ok: boolean; busy: boolean; seconds?: number | null; stale: boolean }) {
+export function ModuleResults({ mod, result, ok, stale, livePh, onLivePh }:
+  { mod: Module; result: RunResult | null; ok: boolean; busy: boolean; seconds?: number | null; stale: boolean; livePh?: number | null; onLivePh?: (ph: number) => void }) {
   const t = useT();
-  if (!ok || !result) return null;
+  const hasLivePh = mod.id === "separation" && !!result?.outputs?.ph_curves?.ph_profile && livePh !== null && livePh !== undefined;
+  const shownOutputs = useMemo(
+    () => (result && hasLivePh ? applyLivePh(result.outputs, livePh!) : result?.outputs ?? null),
+    [result, hasLivePh, livePh],
+  );
+  if (!ok || !result || !shownOutputs) return null;
   const gnps = mod.subgroup === "gnps";
   return (
     <>
@@ -72,7 +83,8 @@ export function ModuleResults({ mod, result, ok, stale }:
         <ul>{result.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
       </div>}
       {!gnps && result.warnings?.map((w, i) => <div className="alert warn" key={i}>{w}</div>)}
-      <OutputList blocks={mod.outputs} outputs={result.outputs} hide={coveredCards(mod.outputs, result.outputs, result.verdict)} live={mod.live} busy={false} />
+      {hasLivePh && onLivePh && <SeparationPhBar ph={livePh!} onChange={onLivePh} />}
+      <OutputList blocks={mod.outputs} outputs={shownOutputs} hide={coveredCards(mod.outputs, shownOutputs, result.verdict)} live={mod.live} busy={false} />
     </>
   );
 }
@@ -87,6 +99,8 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
   const [formError, setFormError] = useState("");
   const [netNote, setNetNote] = useState("");       // "cancelled" note under the Run button
   const [formVersion, setFormVersion] = useState(0); // reset uncontrolled file inputs as well
+  const [batchMode, setBatchMode] = useState(false);
+  const [livePh, setLivePh] = useState<number | null>(null);
   const guard = useNetworkGuard();                 // asks before an online run while Internet search is off
   const ticket = useRef(0);       // Clear or a newer run invalidates an older response
   const confirming = useRef(false);
@@ -96,10 +110,32 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
   const errorRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const elapsed = useElapsed(run.busy);
-  useEffect(() => { ticket.current++; runSourceRef.current = "own"; dropRun("module", id); if (mod) { setValues(initialValues(mod.inputs)); setRun(IDLE); setEditing(true); setErrors({}); setFormError(""); } }, [id]);
+  useEffect(() => {
+    ticket.current++; runSourceRef.current = "own"; dropRun("module", id);
+    if (mod) { setValues(initialValues(mod.inputs)); setRun(IDLE); setEditing(true); setErrors({}); setFormError(""); setBatchMode(false); setLivePh(null); }
+  }, [id]);
   useEffect(() => { if (!active) guard.cancel(); }, [active, guard.cancel]);
   useEffect(() => { if (run.error) errorRef.current?.focus(); }, [run.error]);
+
+  const handleTransfer = useCallback((payload: CompoundTransfer) => {
+    if (!mod) return;
+    const structField = mod.inputs.find(f => f.type === "structure" && f.id);
+    if (!structField?.id) return;
+    ticket.current++;
+    runSourceRef.current = "own";
+    setBatchMode(false);
+    setValues(prev => ({ ...prev, [structField.id!]: payload.structure, ...(payload.extra ?? {}) }));
+    setRun(IDLE);
+    setEditing(true);
+    setErrors({});
+    setFormError("");
+    setNetNote("");
+    setLivePh(null);
+  }, [mod]);
+  useIncomingTransfer(`/modules/${id}`, handleTransfer);
+
   if (!mod) return <p className="page">{t("Unknown module.")}</p>;
+  const supportsBatch = BATCH_MODULES.has(mod.id as BatchTarget);
 
   const subgroup = spec.subgroups.find(s => s.id === mod.subgroup)?.title;
   const exampleLabel = (mod as Module & { example_label?: string }).example_label;
@@ -185,6 +221,7 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
       if (ticket.current !== mine) return;
       const seconds = (performance.now() - t0) / 1000;
       setRun({ ...IDLE, result, seconds, signature: started });
+      if (mod.id === "separation") setLivePh(Number(payload.ph ?? 2.7));
       // The session report lists the pages that show a result right now.
       if (result.status === "ok") recordRun({ kind: "module", id: mod.id, title: mod.title, section: subgroup ?? "Modules", inputs: payload, result, seconds });
       else dropRun("module", mod.id);
@@ -202,63 +239,93 @@ export function ModulePage({ id, spec, active }: { id: string; spec: Spec; activ
     </div>
   );
 
+  const openFromBatch = (smiles: string) => {
+    setBatchMode(false);
+    setValues(prev => ({ ...prev, structure: smilesStructureValue(smiles) }));
+    setRun(IDLE);
+    setEditing(true);
+    setErrors({});
+    setFormError("");
+    setLivePh(null);
+  };
+
   return (
     <div ref={pageRef} className={modulePageClass(mod)} data-module={mod.id}>
       <ModuleHead mod={mod} />
-
-      {folded ? (
-        <div className="panel input-summary">
-          <div className="input-summary-text">
-            {summary.lead && <span className="input-summary-lead">{summary.lead}</span>}
-            {summary.items.map((t, i) => <span key={i} className="input-summary-item">{t}</span>)}
-          </div>
-          <div className="input-summary-actions">
-            {netNote && <span className="msg">{netNote}</span>}
-            {run.seconds !== null && <span className="msg">{run.seconds.toFixed(1)} s</span>}
-            <button type="button" className="btn secondary" onClick={() => setEditing(true)}>{t("Edit inputs")}</button>
-            <button type="button" className="btn ghost" onClick={go} disabled={run.busy}>{t("Run again")}</button>
-            <button type="button" className="btn ghost" onClick={clear}>{t("Clear")}</button>
-          </div>
-        </div>
-      ) : (
-        <div key={formVersion} className={"panel" + (run.busy ? " is-running" : "")}>
-          {formError && <div className="alert error" role="alert">{formError}</div>}
-          {groups.map((g, gi) => {
-            // A run of checkboxes at the end of a section reads better as one row; a checkbox
-            // in the middle of number/select fields stays next to them.
-            const firstCheck = g.fields.findIndex(f => f.type === "checkbox");
-            const checkRun = firstCheck >= 0 && g.fields.length - firstCheck >= 2 && g.fields.slice(firstCheck).every(f => f.type === "checkbox");
-            const body = checkRun ? <>
-              {firstCheck > 0 && <div className="fields">{g.fields.slice(0, firstCheck).map(field)}</div>}
-              <div className="check-row">{g.fields.slice(firstCheck).map(field)}</div>
-            </> : <div className="fields">{g.fields.map(field)}</div>;
-            // a section title stays English in the spec (localizeSpec "lookup"): the dictionary translates it where it is drawn, t(g.title)
-            if (gnps && g.title === "Optional verification") return (
-              <details className="gnps-advanced" key={g.title}>
-                <summary>{t(g.title)}</summary>
-                <fieldset className="form-section"><legend className="sr-only">{t(g.title)}</legend>{body}</fieldset>
-              </details>);
-            return <div className="form-section" key={g.title || gi}>{body}</div>;
-          })}
-          <div className="actions">
-            <button className="btn" onClick={go} disabled={run.busy} aria-busy={run.busy}>{runLabel}</button>
-            <button className="btn ghost" type="button" onClick={clear}>{t("Clear")}</button>
-            {mod.example && <button className="btn secondary" type="button" disabled={run.busy} onClick={loadExample}>{exampleLabel ? t("example: {name}", { name: exampleLabel }) : t("Load example")}</button>}
-            {ok && !stale && <button className="btn ghost" type="button" onClick={() => setEditing(false)}>{t("Hide inputs")}</button>}
-            <span className="msg" aria-live="polite">
-              {netNote || (run.result?.status === "placeholder" && t("Not connected yet: nothing computes on this page."))}
-            </span>
-          </div>
+      {supportsBatch && (
+        <div className="mode-tabs" role="tablist" aria-label={t("Input mode")}>
+          <button type="button" role="tab" aria-selected={!batchMode} className={"mode-tab" + (!batchMode ? " on" : "")} onClick={() => setBatchMode(false)}>
+            {t("Single compound")}
+          </button>
+          <button type="button" role="tab" aria-selected={batchMode} className={"mode-tab" + (batchMode ? " on" : "")} onClick={() => setBatchMode(true)}>
+            {t("Batch list")}
+          </button>
         </div>
       )}
 
-      <RunBar busy={run.busy} />
-      {run.error && (
-        <div className="alert error" role="alert" tabIndex={-1} ref={errorRef}>{run.error}
-          {run.log && <details><summary>{t("Tool log")}</summary><pre className="code">{run.log}</pre></details>}
-        </div>)}
+      {supportsBatch && batchMode ? (
+        <BatchPanel target={mod.id as BatchTarget} spec={spec} onOpenSingle={openFromBatch} />
+      ) : (
+        <>
+          {folded ? (
+            <div className="panel input-summary">
+              <div className="input-summary-text">
+                {summary.lead && <span className="input-summary-lead">{summary.lead}</span>}
+                {summary.items.map((t, i) => <span key={i} className="input-summary-item">{t}</span>)}
+              </div>
+              <div className="input-summary-actions">
+                {netNote && <span className="msg">{netNote}</span>}
+                {run.seconds !== null && <span className="msg">{run.seconds.toFixed(1)} s</span>}
+                <button type="button" className="btn secondary" onClick={() => setEditing(true)}>{t("Edit inputs")}</button>
+                <button type="button" className="btn ghost" onClick={go} disabled={run.busy}>{t("Run again")}</button>
+                <button type="button" className="btn ghost" onClick={clear}>{t("Clear")}</button>
+              </div>
+            </div>
+          ) : (
+            <div key={formVersion} className={"panel" + (run.busy ? " is-running" : "")}>
+              {formError && <div className="alert error" role="alert">{formError}</div>}
+              {groups.map((g, gi) => {
+                // A run of checkboxes at the end of a section reads better as one row; a checkbox
+                // in the middle of number/select fields stays next to them.
+                const firstCheck = g.fields.findIndex(f => f.type === "checkbox");
+                const checkRun = firstCheck >= 0 && g.fields.length - firstCheck >= 2 && g.fields.slice(firstCheck).every(f => f.type === "checkbox");
+                const body = checkRun ? <>
+                  {firstCheck > 0 && <div className="fields">{g.fields.slice(0, firstCheck).map(field)}</div>}
+                  <div className="check-row">{g.fields.slice(firstCheck).map(field)}</div>
+                </> : <div className="fields">{g.fields.map(field)}</div>;
+                // a section title stays English in the spec (localizeSpec "lookup"): the dictionary translates it where it is drawn, t(g.title)
+                if (gnps && g.title === "Optional verification") return (
+                  <details className="gnps-advanced" key={g.title}>
+                    <summary>{t(g.title)}</summary>
+                    <fieldset className="form-section"><legend className="sr-only">{t(g.title)}</legend>{body}</fieldset>
+                  </details>);
+                return <div className="form-section" key={g.title || gi}>{body}</div>;
+              })}
+              <div className="actions">
+                <button className="btn" onClick={go} disabled={run.busy} aria-busy={run.busy}>{runLabel}</button>
+                <button className="btn ghost" type="button" onClick={clear}>{t("Clear")}</button>
+                {mod.example && <button className="btn secondary" type="button" disabled={run.busy} onClick={loadExample}>{exampleLabel ? t("example: {name}", { name: exampleLabel }) : t("Load example")}</button>}
+                {ok && !stale && <button className="btn ghost" type="button" onClick={() => setEditing(false)}>{t("Hide inputs")}</button>}
+                <span className="msg" aria-live="polite">
+                  {netNote || (run.result?.status === "placeholder" && t("Not connected yet: nothing computes on this page."))}
+                </span>
+              </div>
+            </div>
+          )}
 
-      {ok && <ModuleResults mod={mod} result={run.result} ok={ok} busy={run.busy} stale={stale} />}
+          {mod.subgroup === "detectability" && (
+            <CompoundTransferBar currentId={mod.id} structure={values.structure} spec={spec} />
+          )}
+
+          <RunBar busy={run.busy} />
+          {run.error && (
+            <div className="alert error" role="alert" tabIndex={-1} ref={errorRef}>{run.error}
+              {run.log && <details><summary>{t("Tool log")}</summary><pre className="code">{run.log}</pre></details>}
+            </div>)}
+
+          {ok && <ModuleResults mod={mod} result={run.result} ok={ok} busy={run.busy} stale={stale} livePh={livePh} onLivePh={setLivePh} />}
+        </>
+      )}
       <PageFoot id={mod.id} basedOn={mod.based_on} />
       {guard.dialog}
     </div>

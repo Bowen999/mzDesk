@@ -20,6 +20,7 @@ from mzdesk.shared import colors as _theme, depict as _depict
 
 C13_SHIFT = 1.0033548          # 13C - 12C
 ELECTRON = 0.00054857990946    # 阳离子 m/z = 原子质量和 - 电子质量（与 ms1.isotopes 一致）
+PROTON = 1.007276466621        # H+ 质量
 PT = Chem.GetPeriodicTable()
 
 # 基团：key -> (名称, SMARTS, 代表原子在 SMARTS 里的序号)
@@ -27,6 +28,7 @@ GROUPS = {
     "acid": ("carboxylic acid", "[CX3](=O)[OX2H1]", 2),
     "phenol": ("phenol OH", "[OX2H1][c]", 0),
     "alcohol": ("alcohol OH", "[OX2H1][CX4]", 0),
+    "boronic": ("boronic acid / borole OH", "[OX2H1][#5]", 0),
     "amine1": ("primary amine", "[NX3;H2;!$(N[#6]=[O,S,N]);!$(NS(=O)=O)]", 0),
     "amine2": ("secondary amine", "[NX3;H1;!$(N[#6]=[O,S,N]);!$(NS(=O)=O);!$(N=*)]", 0),
     "amide": ("amide / imide NH", "[NX3;H1,H2;$(N[#6]=[O,S,N])]", 0),
@@ -39,19 +41,24 @@ GROUPS = {
     "ketone_ar": ("ketone (aromatic C=O)", "[#6][cX3](=O)[#6]", 1),
 }
 _PATTERNS = {k: Chem.MolFromSmarts(v[1]) for k, v in GROUPS.items()}
-_HEAD = ("acid", "phenol", "alcohol", "enol", "amine1", "amine2", "amide", "arom_nh", "arom_nh_cil", "thiol",
+_HEAD = ("acid", "phenol", "alcohol", "boronic", "enol", "amine1", "amine2", "amide", "arom_nh", "arom_nh_cil", "thiol",
          "aldehyde", "ketone", "ketone_ar")
 # TMS 取代的 H；每个原子只属于其中一类，arom_nh_cil 是 arom_nh 的子集，所以不放进来
-ACTIVE_H = ("acid", "phenol", "alcohol", "enol", "amine1", "amine2", "amide", "arom_nh", "thiol")
+ACTIVE_H = ("acid", "phenol", "alcohol", "boronic", "enol", "amine1", "amine2", "amide", "arom_nh", "thiol")
 CARBONYL = ("aldehyde", "ketone", "ketone_ar")
 _TERTIARY_AMINE = Chem.MolFromSmarts("[NX3;H0;!$(N[#6]=[O,S,N]);!$(NS(=O)=O);!$(N-[a])]")
 _HEMIACETAL = Chem.MolFromSmarts("[OX2H1][CX4;R][OX2;R]")
 
 TMS, MEOX, TBDMS = {"C": 3, "H": 8, "Si": 1}, {"C": 1, "H": 3, "N": 1}, {"C": 6, "H": 14, "Si": 1}
 TFAA = {"C": 2, "H": -1, "F": 3, "O": 1}                    # CF3CO 取代 H
+FAME = {"C": 1, "H": 2}                                     # CH3 取代 H (R-COOH -> R-COOCH3)
 DANSYL = {"C": 12, "H": 11, "N": 1, "O": 2, "S": 1}         # Dns(C12H12NO2S) 取代 H
 DMPA = {"C": 10, "H": 11, "N": 1, "O": 1}
 DNS_HYDRAZINE = {"C": 12, "H": 13, "N": 3, "O": 1, "S": 1}  # C12H15N3O2S - H2O
+NPH3 = {"C": 6, "H": 5, "N": 3, "O": 1}                     # 3-NPH (C6H7N3O2) - H2O
+GIRARD_T = {"C": 5, "H": 12, "N": 3}                        # Girard's T cation (C5H14N3O+) - H2O (adds +1 charge per label)
+BZCL = {"C": 7, "H": 4, "O": 1}                             # C6H5CO 取代 H
+NEM = {"C": 6, "H": 7, "N": 1, "O": 2}                      # N-ethylmaleimide Michael addition to R-SH
 # OPA(C8H6O2) + 2-巯基乙醇(C2H6OS) + RNH2 - 2 H2O：净增 C10H12O3S - H4O2 = C10H8OS（异吲哚）
 OPA = {"C": 10, "H": 8, "O": 1, "S": 1}
 FMOC = {"C": 15, "H": 10, "O": 2}                           # C15H11ClO2 - HCl
@@ -64,20 +71,26 @@ REAGENTS = {
     "GC · MeOx + TMS": ("MeOx + TMS", _ALL_H, TMS, False),
     "GC · TBDMS (MTBSTFA)": ("TBDMS", _ALL_H, TBDMS, False),
     "GC · Acylation (TFAA)": ("TFAA", {"alcohol": "atom", "phenol": "atom", "amine1": 1, "amine2": "atom", "thiol": "atom"}, TFAA, False),
+    "GC · Methylation (BF3-MeOH / FAME)": ("FAME / Methyl ester", {"acid": "atom"}, FAME, False),
     "CIL · Dansyl chloride (amine / phenol)": ("Dansyl chloride", {"amine1": 1, "amine2": "atom", "phenol": "atom", "arom_nh_cil": "atom"}, DANSYL, True),
     "CIL · Dansyl chloride, base-activated (hydroxyl)": ("Dansyl chloride (base)", {"alcohol": "atom", "enol": "atom", "thiol": "atom", "phenol": "atom",
                                                                               "amine1": 1, "amine2": "atom", "arom_nh_cil": "atom"}, DANSYL, True),
     "CIL · DmPA bromide (carboxyl)": ("DmPA bromide", {"acid": "atom"}, DMPA, True),
     "CIL · Dansylhydrazine (carbonyl)": ("Dansylhydrazine", {k: "atom" for k in CARBONYL}, DNS_HYDRAZINE, True),
+    "LC · 3-NPH (carboxyl / carbonyl)": ("3-NPH", {"acid": "atom", **{k: "atom" for k in CARBONYL}}, NPH3, False),
+    "LC · Girard's T (carbonyl)": ("Girard's T", {k: "atom" for k in CARBONYL}, GIRARD_T, False),
+    "LC · BzCl (amine / phenol)": ("BzCl", {"amine1": 1, "amine2": "atom", "phenol": "atom", "thiol": "atom"}, BZCL, False),
+    "LC · NEM (thiol)": ("NEM", {"thiol": "atom"}, NEM, False),
     "UV/FLD · OPA + 2-mercaptoethanol (primary amine)": ("OPA + 2-ME", {"amine1": 1}, OPA, False),
     "UV/FLD · FMOC-Cl (amine)": ("FMOC-Cl", {"amine1": 1, "amine2": "atom", "phenol": "atom"}, FMOC, False),
     "UV/FLD · DNPH (carbonyl)": ("DNPH", {k: "atom" for k in CARBONYL}, DNPH, False),
 }
+CHARGE_PER_LABEL = {"Girard's T": 1}
 DEFAULT_REAGENTS = [k for k in REAGENTS if k.startswith("CIL")] + list(REAGENTS)[:2]
 
 
 def platform_of(option: str) -> str:
-    """"GC" / "CIL" / "UV/FLD": the part of the reagent key before the first " · "."""
+    """"GC" / "CIL" / "LC" / "UV/FLD": the part of the reagent key before the first " · "."""
     return option.split(" · ", 1)[0]
 
 
@@ -87,15 +100,11 @@ def reagent_label(option: str) -> str:
 
 
 # ---------------------------------------------------------------- functional-group reaction schemes
-# SCHEMES[reagent name] = {"abbr": what the abbreviations on the right stand for, "steps": [(group key, reagent label, from, to), ...]} in display order.
-# Functional groups only, never full product structures. Group keys are the GROUPS keys plus "carbonyl" (aldehyde + ketone + aromatic ketone
-# together) and "hemiacetal" (cyclic hemiacetal of a reducing sugar, opened by MeOx). reaction_steps() keeps the steps whose group the reagent
-# labels (the REAGENTS rule) and attaches the group counts; one step = one group type. Counts are numbers of groups, not of labels
-# (a primary amine counts once but takes two TMS: "R–NH₂ → R–N(TMS)₂").
 def _silyl(tag):
     return [("acid", "R–COOH", f"R–COO–{tag}"), ("phenol", "Ar–OH", f"Ar–O–{tag}"), ("alcohol", "R–OH", f"R–O–{tag}"),
-            ("enol", "C=C–OH", f"C=C–O–{tag}"), ("amine1", "R–NH₂", f"R–N({tag})₂"), ("amine2", "R₂NH", f"R₂N–{tag}"),
-            ("amide", "R–CO–NH–", f"R–CO–N({tag})–"), ("arom_nh", "Ar–NH", f"Ar–N–{tag}"), ("thiol", "R–SH", f"R–S–{tag}")]
+            ("boronic", "B–OH", f"B–O–{tag}"), ("enol", "C=C–OH", f"C=C–O–{tag}"), ("amine1", "R–NH₂", f"R–N({tag})₂"),
+            ("amine2", "R₂NH", f"R₂N–{tag}"), ("amide", "R–CO–NH–", f"R–CO–N({tag})–"), ("arom_nh", "Ar–NH", f"Ar–N–{tag}"),
+            ("thiol", "R–SH", f"R–S–{tag}")]
 
 
 def _with(reagent, rows):
@@ -115,10 +124,20 @@ SCHEMES = {
     "TFAA": {"abbr": "COCF₃ = trifluoroacetyl",
              "steps": _with("TFAA", [("phenol", "Ar–OH", "Ar–O–COCF₃"), ("alcohol", "R–OH", "R–O–COCF₃"), ("amine1", "R–NH₂", "R–NH–COCF₃"),
                                      ("amine2", "R₂NH", "R₂N–COCF₃"), ("thiol", "R–SH", "R–S–COCF₃")])},
+    "FAME / Methyl ester": {"abbr": "BF₃–MeOH / TMS-diazomethane methylates carboxylic acids (fatty acid methyl esters)",
+                            "steps": _with("BF₃–MeOH", [("acid", "R–COOH", "R–COOCH₃")])},
     "Dansyl chloride": {"abbr": _DNS_DEF, "steps": _with("Dns-Cl", _DNS)},
     "Dansyl chloride (base)": {"abbr": _DNS_DEF + "; the base also lets it label amines and phenols", "steps": _with("Dns-Cl + base", _DNS_BASE)},
     "DmPA bromide": {"abbr": "DmPA = –CH₂–CO–C₆H₄–N(CH₃)₂ (4-dimethylaminophenacyl ester)", "steps": _with("DmPA-Br", [("acid", "R–COOH", "R–COO–DmPA")])},
     "Dansylhydrazine": {"abbr": _DNS_DEF, "steps": _with("Dns-NHNH₂", [("carbonyl", "R₂C=O", "R₂C=N–NH–Dns")])},
+    "3-NPH": {"abbr": "3-NPH = 3-nitrophenylhydrazine (with EDC/pyridine for acids); strong ESI− response",
+              "steps": _with("3-NPH", [("acid", "R–COOH", "R–CONH–NH–Ar"), ("carbonyl", "R₂C=O", "R₂C=N–NH–Ar")])},
+    "Girard's T": {"abbr": "Girard's T = –N–NH–CO–CH₂–N⁺(CH₃)₃; adds a permanent positive charge for ESI+",
+                   "steps": _with("Girard's T", [("carbonyl", "R₂C=O", "R₂C=N–NH–CO–CH₂–N⁺Me₃")])},
+    "BzCl": {"abbr": "Bz = benzoyl (–CO–C₆H₅); boosts RP retention and ESI+ response for amines / phenols",
+             "steps": _with("BzCl", [("amine1", "R–NH₂", "R–NH–Bz"), ("amine2", "R₂NH", "R₂N–Bz"), ("phenol", "Ar–OH", "Ar–O–Bz"), ("thiol", "R–SH", "R–S–Bz")])},
+    "NEM": {"abbr": "NEM = N-ethylmaleimide; blocks oxidation and adds an ESI+ tag to free thiols",
+            "steps": _with("NEM", [("thiol", "R–SH", "R–S–NEM")])},
     "OPA + 2-ME": {"abbr": "OPA = o-phthalaldehyde, 2-ME = 2-mercaptoethanol; the product is a fluorescent isoindole",
                    "steps": _with("OPA + 2-ME", [("amine1", "R–NH₂", "R–N–isoindole")])},
     "FMOC-Cl": {"abbr": "Fmoc = 9-fluorenylmethoxycarbonyl",
@@ -390,6 +409,91 @@ def _opa_product(mol, result, groups):
     return _clean_product(product)
 
 
+def _fame_product(mol, result, groups):
+    """GC Methylation (FAME): every R-COOH becomes R-COOCH3."""
+    targets = _product_sites(result, groups, "FAME / Methyl ester")
+    product = _without_site_hydrogens(mol, targets, "FAME / Methyl ester")
+    product = _attach_at_sites(product, targets, Chem.MolFromSmiles("C"), 0, Chem.BondType.SINGLE)
+    return _clean_product(product)
+
+
+def _bzcl_product(mol, result, groups):
+    """Benzoyl chloride: replaces one H on amine / phenol / thiol with -C(=O)Ph."""
+    return _acyl_product(mol, result, groups, "BzCl", "C(=O)c1ccccc1")
+
+
+def _nem_product(mol, result, groups):
+    """N-ethylmaleimide Michael addition to free thiols (R-SH -> R-S-succinimide-Et)."""
+    targets = _product_sites(result, groups, "NEM")
+    product = _without_site_hydrogens(mol, targets, "NEM")
+    # 1-ethylpyrrolidine-2,5-dione with open valence on ring C3 (atom index 4 in CCN1C(=O)CCC1=O)
+    tag = Chem.MolFromSmiles("CCN1C(=O)CCC1=O")
+    anchor = next(a.GetIdx() for a in tag.GetAtoms() if a.GetAtomicNum() == 6 and a.IsInRing()
+                  and not any(b.GetBondType() == Chem.BondType.DOUBLE for b in a.GetBonds()))
+    product = _attach_at_sites(product, targets, tag, anchor, Chem.BondType.SINGLE)
+    return _clean_product(product)
+
+
+def _girard_t_product(mol, result, groups):
+    """Girard's T hydrazone on carbonyls: adds permanent quaternary ammonium charge (+1 per carbonyl)."""
+    return _hydrazone_product(mol, result, groups, "Girard's T", "C[N+](C)(C)CC(=O)NN")
+
+
+def _nph3_product(mol, result, groups):
+    """3-NPH: carboxyl R-COOH -> R-CO-NH-NH-C6H4NO2; carbonyl R2C=O -> R2C=N-NH-C6H4NO2."""
+    nph_smiles = "NNC1=CC(=CC=C1)[N+](=O)[O-]"
+    acid_atoms = [i for i in groups.get("acid", {"atoms": []})["atoms"]] if "acid" in result["labels"] else []
+    carb_atoms = [i for k in CARBONYL if k in result["labels"] for i in groups[k]["atoms"]]
+    product = Chem.AddHs(mol)
+    remove_atoms = []
+    # Carboxyl OH -> remove O and its H, bond carbonyl C to terminal NH of 3-NPH (single bond)
+    acid_carbons = []
+    for o_idx in acid_atoms:
+        o_atom = product.GetAtomWithIdx(o_idx)
+        c_nb = [n.GetIdx() for n in o_atom.GetNeighbors() if n.GetAtomicNum() == 6]
+        if len(c_nb) != 1:
+            raise ValueError(f"3-NPH acid site {o_idx} is not attached to carbonyl C.")
+        acid_carbons.append(c_nb[0])
+        remove_atoms.append(o_idx)
+        remove_atoms += [n.GetIdx() for n in o_atom.GetNeighbors() if n.GetAtomicNum() == 1]
+    # Carbonyl C=O -> remove O, bond C to terminal N of 3-NPH (double bond)
+    for c_idx in carb_atoms:
+        oxy = [n.GetIdx() for n in product.GetAtomWithIdx(c_idx).GetNeighbors()
+               if n.GetAtomicNum() == 8 and product.GetBondBetweenAtoms(c_idx, n.GetIdx()).GetBondType() == Chem.BondType.DOUBLE]
+        if len(oxy) != 1:
+            raise ValueError(f"3-NPH carbonyl site {c_idx} is not a C=O carbon.")
+        remove_atoms.append(oxy[0])
+
+    if acid_carbons:
+        tag1 = Chem.RWMol(Chem.AddHs(Chem.MolFromSmiles(nph_smiles)))
+        term1 = next(a for a in tag1.GetAtoms() if a.GetAtomicNum() == 7
+                     and sum(n.GetAtomicNum() == 1 for n in a.GetNeighbors()) == 2
+                     and any(n.GetAtomicNum() == 7 for n in a.GetNeighbors()))
+        anchor1 = term1.GetIdx()
+        h1 = next(n.GetIdx() for n in term1.GetNeighbors() if n.GetAtomicNum() == 1)
+        tag1.RemoveAtom(h1)
+        if h1 < anchor1:
+            anchor1 -= 1
+        product = _attach_at_sites(product, acid_carbons, tag1.GetMol(), anchor1, Chem.BondType.SINGLE)
+    if carb_atoms:
+        tag2 = Chem.RWMol(Chem.AddHs(Chem.MolFromSmiles(nph_smiles)))
+        term2 = next(a for a in tag2.GetAtoms() if a.GetAtomicNum() == 7
+                     and sum(n.GetAtomicNum() == 1 for n in a.GetNeighbors()) == 2
+                     and any(n.GetAtomicNum() == 7 for n in a.GetNeighbors()))
+        anchor2 = term2.GetIdx()
+        hs2 = sorted((n.GetIdx() for n in term2.GetNeighbors() if n.GetAtomicNum() == 1), reverse=True)
+        for h in hs2:
+            tag2.RemoveAtom(h)
+            if h < anchor2:
+                anchor2 -= 1
+        product = _attach_at_sites(product, carb_atoms, tag2.GetMol(), anchor2, Chem.BondType.DOUBLE)
+
+    edit = Chem.RWMol(product)
+    for idx in sorted(set(remove_atoms), reverse=True):
+        edit.RemoveAtom(idx)
+    return _clean_product(edit.GetMol())
+
+
 def _silyl_product(mol, result, groups):
     """GC TMS / MeOx + TMS / TBDMS: the derivative that derivatize() builds."""
     return Chem.MolFromSmiles(derivatize(Chem.MolToSmiles(mol), result["reagent"])["smiles"])
@@ -397,15 +501,24 @@ def _silyl_product(mol, result, groups):
 
 _PRODUCTS = {"Dansyl chloride": _dansyl_chloride_product, "Dansyl chloride (base)": _dansyl_chloride_product, "DmPA bromide": _dmpa_product,
              "Dansylhydrazine": _dansylhydrazine_product, "TMS": _silyl_product, "MeOx + TMS": _silyl_product, "TBDMS": _silyl_product,
-             "TFAA": _tfaa_product, "OPA + 2-ME": _opa_product, "FMOC-Cl": _fmoc_product, "DNPH": _dnph_product}
+             "TFAA": _tfaa_product, "FAME / Methyl ester": _fame_product, "3-NPH": _nph3_product, "Girard's T": _girard_t_product,
+             "BzCl": _bzcl_product, "NEM": _nem_product, "OPA + 2-ME": _opa_product, "FMOC-Cl": _fmoc_product, "DNPH": _dnph_product}
 assert set(_PRODUCTS) == set(SCHEMES)
 
 
 def reaction_product(mol, result, groups):
-    """Complete product of any reagent (CIL, GC, UV / FLD); None when nothing reacts."""
+    """Complete product of any reagent (CIL, GC, LC, UV / FLD); None when nothing reacts."""
     if not result["n"]:
         return None
     return _PRODUCTS[result["name"]](mol, result, groups)
+
+
+def reaction_product_smiles(mol, result, groups) -> Optional[str]:
+    """Canonical SMILES of the complete derivative product (None if nothing reacts or formula check fails)."""
+    product = reaction_product(mol, result, groups)
+    if product is None or formula_string(parent_formula(product)) != result["formula"]:
+        return None
+    return Chem.MolToSmiles(product)
 
 
 def reaction_product_svg(mol, result, groups, size=(640, 480)) -> Optional[str]:
@@ -448,6 +561,14 @@ def _notes(name, labels, groups, mol, n_carbonyl, n_h_labels):
         n.append("m/z 69 (CF3+)")
         if "acid" in groups:
             notes.append("COOH not acylated")
+    elif name == "FAME / Methyl ester":
+        n.append("m/z 74 (McLafferty); M−31 (OCH3 loss)")
+    elif name == "3-NPH":
+        notes.append("typically detected as [M−H]− in negative ESI")
+    elif name == "Girard's T":
+        notes.append("carries a permanent +1 charge per carbonyl ([M]+ / [M]2+ in ESI+)")
+    elif name in ("BzCl", "NEM"):
+        notes.append("typically detected as [M+H]+ in positive ESI")
     else:
         if mol.HasSubstructMatch(_TERTIARY_AMINE):
             notes.append("tertiary amine not labelled")
@@ -460,17 +581,45 @@ def _notes(name, labels, groups, mol, n_carbonyl, n_h_labels):
     return n, notes
 
 
+def expected_ion_text(res) -> str:
+    """Short expected MS ion + m/z string for a derivative result (ESI+ / ESI- / EI)."""
+    if not res["n"] or res["mass"] is None:
+        return ""
+    name, plat, mass, charge, n = res["name"], res["platform"], res["mass"], res["charge"], res["n"]
+    if plat == "GC":
+        m_dot = mass - ELECTRON
+        if name in ("TMS", "MeOx + TMS"):
+            return f"M+• {m_dot:.4f}; M−15 {m_dot - 15.0235:.4f}"
+        if name == "TBDMS":
+            return f"M−57 {m_dot - 57.0704:.4f}; M+• {m_dot:.4f}"
+        if name == "FAME / Methyl ester":
+            return f"M+• {m_dot:.4f}; M−31 {m_dot - 31.0184:.4f}"
+        return f"M+• {m_dot:.4f}"
+    if charge > 0:
+        lbl = "[M]+" if charge == 1 else f"[M]{charge}+"
+        return f"{lbl} {mass:.4f}"
+    if name == "3-NPH":
+        return f"[M−H]− {mass - PROTON:.4f}"
+    if plat == "CIL":
+        mh = mass + PROTON
+        if n >= 2:
+            m2h = (mass + 2 * PROTON) / 2.0
+            heavy_shift2 = (2 * C13_SHIFT * n) / 2.0
+            return f"[M+H]+ {mh:.4f}; [M+2H]2+ {m2h:.4f} (Δheavy +{heavy_shift2:.4f})"
+        return f"[M+H]+ {mh:.4f}"
+    return f"[M+H]+ {mass + PROTON:.4f}"
+
+
 def derive(smiles, reagents=None) -> dict:
     """-> {"groups", "results", "n", "neutralized", "n_parts", "mol"}: of the neutral form of the largest fragment (a salt or mixture: prepare();
     ``n_parts`` is how many parts the input had). ``results`` has one dict per known reagent, in order (``n`` is the list of their label counts):
-    reagent (key), name, platform, n (labels), labels, formula / mass / heavy (None when n = 0), charge (net charge of the derivative: a quaternary N+
-    stays, and then formula is the cation's and mass / heavy are its m/z), text (groups labelled), ions (EI key ions), warns (caveats),
-    steps (functional-group scheme, reaction_steps)."""
+    reagent (key), name, platform, n (labels), labels, formula / mass / heavy (None when n = 0), charge (net charge of the derivative),
+    expected_ion (formatted m/z string), text (groups labelled), ions (EI key ions), warns (caveats), steps (functional-group scheme)."""
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError("RDKit could not parse the structure.")
     mol, n_parts, neutralized = prepare(mol)
-    charge = Chem.GetFormalCharge(mol)
+    base_charge = Chem.GetFormalCharge(mol)
     groups = find_groups(mol)
     base = parent_formula(mol)
     n_carbonyl = sum(len(groups[k]["atoms"]) for k in CARBONYL if k in groups)
@@ -482,8 +631,9 @@ def derive(smiles, reagents=None) -> dict:
         name, rule, delta, cil = REAGENTS[option]
         labels = _labels(rule, groups)
         n = sum(labels.values())
+        charge = base_charge + CHARGE_PER_LABEL.get(name, 0) * n
         res = {"reagent": option, "name": name, "platform": platform_of(option), "n": n, "labels": labels, "formula": None, "mass": None, "heavy": None,
-               "charge": charge, "text": "", "ions": [], "warns": [], "steps": []}
+               "charge": charge, "expected_ion": "", "text": "", "ions": [], "warns": [], "steps": []}
         text = "; ".join(f"{GROUPS[k][0]} ×{v}" for k, v in labels.items())
         if name == "MeOx + TMS":
             n_meox = n_carbonyl + n_hemi        # 开环后的活泼氢数不变：异头 OH 变 C=O，环 O 变 OH
@@ -502,6 +652,14 @@ def derive(smiles, reagents=None) -> dict:
             res.update(formula=formula_string(f), mass=m, heavy=heavy, text=text,
                        steps=reaction_steps(name, rule, groups, n_hemi if name == "MeOx + TMS" else 0))
             res["ions"], res["warns"] = _notes(name, labels, groups, mol, n_carbonyl + (n_hemi if name == "MeOx + TMS" else 0), res.get("n_tms", n))
+            res["expected_ion"] = expected_ion_text(res)
+            # Partial GC silylation note (common N-1 TMS / TBDMS side peak for primary amines / amides / aromatic NH)
+            n_h_labels = res.get("n_tms", n)
+            if name in ("TMS", "MeOx + TMS", "TBDMS") and n_h_labels >= 2 and any(k in labels for k in ("amine1", "amide", "arom_nh")):
+                f_partial = _add(f, {k: -v for k, v in delta.items()}, 1)
+                m_partial = ion_mass(f_partial, charge)
+                tag = "TBDMS" if name == "TBDMS" else "TMS"
+                res["warns"].append(f"common incomplete derivative (−1 {tag}): {formula_string(f_partial)}, {m_partial:.4f} Da")
         ns.append(res["n"])
         results.append(res)
     return {"groups": groups, "results": results, "n": ns, "neutralized": neutralized, "n_parts": n_parts, "mol": mol}

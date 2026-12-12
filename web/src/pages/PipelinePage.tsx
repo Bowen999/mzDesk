@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getJob, startPipeline } from "../api";
 import { AnswerCard } from "../components/AnswerCard";
+import { BatchPanel } from "../components/BatchPanel";
 import { CandidateTable } from "../components/CandidateTable";
+import { CompoundTransferBar } from "../components/CompoundTransferBar";
 import { FieldInput, initialValues, missingRequired, visibleFields } from "../components/Fields";
 import { pipelineIcon } from "../components/Icon";
 import { FragmentProvider } from "../components/FragmentDialog";
@@ -17,6 +19,7 @@ import { WorkflowProgress } from "../components/WorkflowProgress";
 import { networkUses } from "../network";
 import { dropRun, recordRun } from "../report/log";
 import { ensureSetup } from "../setup";
+import { smilesStructureValue, useIncomingTransfer, type CompoundTransfer } from "../transfer";
 import type { AnnotationResult, Field, Job, JobStep, Pipeline, Spec, WorkflowResult } from "../types";
 
 const POLL_MS = 1500;
@@ -111,17 +114,32 @@ export function PipelinePage({ id, spec, active }: { id: string; spec: Spec; act
   const [requestedAdduct, setRequestedAdduct] = useState<string | null>(null);
   const [netNote, setNetNote] = useState("");     // "cancelled" note under the Run button
   const [formVersion, setFormVersion] = useState(0);
+  const [batchMode, setBatchMode] = useState(false);
   const guard = useNetworkGuard();               // asks before an online run while Internet search is off
   const ticket = useRef(0);                      // Clear, a newer run or unmount ends polling of an older job
   const confirming = useRef(false);
   const runSourceRef = useRef<"own" | "example">("own");
   useEffect(() => {
     ticket.current++; runSourceRef.current = "own"; dropRun("workflow", id);
-    setValues(initialValues(pipe ? pipe.inputs : [])); setJob(null); setBusy(false); setHasStartedJob(false); setError(""); setErrors({}); setRequestedAdduct(null);
+    setValues(initialValues(pipe ? pipe.inputs : [])); setJob(null); setBusy(false); setHasStartedJob(false); setError(""); setErrors({}); setRequestedAdduct(null); setBatchMode(false);
     return () => { ticket.current++; };
   }, [id]);
   useEffect(() => { if (!active) guard.cancel(); }, [active, guard.cancel]);
+
+  const handleTransfer = useCallback((payload: CompoundTransfer) => {
+    if (!pipe) return;
+    const structField = pipe.inputs.find(f => f.type === "structure" && f.id);
+    if (!structField?.id) return;
+    ticket.current++;
+    runSourceRef.current = "own";
+    setBatchMode(false);
+    setValues(prev => ({ ...prev, [structField.id!]: payload.structure, ...(payload.extra ?? {}) }));
+    setJob(null); setBusy(false); setHasStartedJob(false); setError(""); setErrors({}); setNetNote("");
+  }, [pipe]);
+  useIncomingTransfer(`/pipelines/${id}`, handleTransfer);
+
   if (!pipe) return <p className="page">{t("Unknown pipeline.")}</p>;
+  const isTargeted = pipe.id === "targeted_method";
 
   const shown = visibleFields(pipe.inputs, values);
   const update = (fid: string, v: any) => {
@@ -210,30 +228,55 @@ export function PipelinePage({ id, spec, active }: { id: string; spec: Spec; act
     <div className={"field-slot" + (f.new_row ? " new-row" : "")} data-field={f.id} key={f.id ?? i}>
       <FieldInput field={f} value={f.id ? values[f.id] : undefined} error={f.id ? errors[f.id] : undefined} onChange={v => f.id && update(f.id, v)} />
     </div>);
+  const openFromBatch = (smiles: string) => {
+    setBatchMode(false);
+    setValues(prev => ({ ...prev, structure: smilesStructureValue(smiles) }));
+    setJob(null); setBusy(false); setHasStartedJob(false); setError(""); setErrors({});
+  };
+
   return (
     <div className="page module-page" data-pipeline={pipe.id}>
       <PipelineHead pipe={pipe} />
-      <div key={formVersion} className={"panel" + (busy ? " is-running" : "")}>
-        {groupFields(shown).map(g => {
-          const body = g.fields.every(f => f.type === "checkbox")
-            ? <div className="check-row">{g.fields.map(field)}</div>
-            : <div className="fields">{g.fields.map(field)}</div>;
-          return g.collapsed
-            ? <details className="form-section" key={g.title}><summary>{t(g.title)}</summary>{body}</details>
-            : <div className="form-section" key={g.title || "plain"}>{body}</div>;
-        })}
-        <div className="actions">
-          <button className="btn" onClick={run} disabled={busy} aria-busy={busy}>{busy ? <><span className="spinner" aria-hidden="true" />{t("Running…")}</> : t("Run")}</button>
-          <button className="btn ghost" type="button" onClick={clear}>{t("Clear")}</button>
-          {(pipe.examples ?? []).map(ex => (
-            <button className="btn secondary" type="button" key={ex.label} disabled={busy} onClick={() => loadExample(ex.values)}>{t("example: {name}", { name: ex.label })}</button>))}
-          <span className="msg" aria-live="polite">{netNote}</span>
+      {isTargeted && (
+        <div className="mode-tabs" role="tablist" aria-label={t("Input mode")}>
+          <button type="button" role="tab" aria-selected={!batchMode} className={"mode-tab" + (!batchMode ? " on" : "")} onClick={() => setBatchMode(false)}>
+            {t("Single compound")}
+          </button>
+          <button type="button" role="tab" aria-selected={batchMode} className={"mode-tab" + (batchMode ? " on" : "")} onClick={() => setBatchMode(true)}>
+            {t("Batch list")}
+          </button>
         </div>
-      </div>
-      {error && <div className="alert error" role="alert">{error}</div>}
-      {(busy || job || (hasStartedJob && error)) && <WorkflowProgress job={job} awaitingFirstUpdate={hasStartedJob}
-        trackingStopped={!!error && !busy && hasStartedJob && (!job || job.status === "running" || job.status === "queued")} />}
-      <PipelineResults pipeId={pipe.id} jobResult={job?.result ?? null} job={job} requestedAdduct={requestedAdduct} />
+      )}
+      {isTargeted && batchMode ? (
+        <BatchPanel target="targeted_method" spec={spec} onOpenSingle={openFromBatch} />
+      ) : (
+        <>
+          <div key={formVersion} className={"panel" + (busy ? " is-running" : "")}>
+            {groupFields(shown).map(g => {
+              const body = g.fields.every(f => f.type === "checkbox")
+                ? <div className="check-row">{g.fields.map(field)}</div>
+                : <div className="fields">{g.fields.map(field)}</div>;
+              return g.collapsed
+                ? <details className="form-section" key={g.title}><summary>{t(g.title)}</summary>{body}</details>
+                : <div className="form-section" key={g.title || "plain"}>{body}</div>;
+            })}
+            <div className="actions">
+              <button className="btn" onClick={run} disabled={busy} aria-busy={busy}>{busy ? <><span className="spinner" aria-hidden="true" />{t("Running…")}</> : t("Run")}</button>
+              <button className="btn ghost" type="button" onClick={clear}>{t("Clear")}</button>
+              {(pipe.examples ?? []).map(ex => (
+                <button className="btn secondary" type="button" key={ex.label} disabled={busy} onClick={() => loadExample(ex.values)}>{t("example: {name}", { name: ex.label })}</button>))}
+              <span className="msg" aria-live="polite">{netNote}</span>
+            </div>
+          </div>
+          {isTargeted && (
+            <CompoundTransferBar currentId={pipe.id} structure={values.structure} spec={spec} />
+          )}
+          {error && <div className="alert error" role="alert">{error}</div>}
+          {(busy || job || (hasStartedJob && error)) && <WorkflowProgress job={job} awaitingFirstUpdate={hasStartedJob}
+            trackingStopped={!!error && !busy && hasStartedJob && (!job || job.status === "running" || job.status === "queued")} />}
+          <PipelineResults pipeId={pipe.id} jobResult={job?.result ?? null} job={job} requestedAdduct={requestedAdduct} />
+        </>
+      )}
       <PageFoot id={pipe.id} basedOn={pipe.based_on} />
       {guard.dialog}
     </div>

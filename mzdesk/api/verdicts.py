@@ -94,12 +94,14 @@ def platform_fit(i, o):
     yes = [t["label"] for t in tiles if t.get("status") == "yes"]
     partial = [t for t in tiles if t.get("status") == "partial"]
     if not yes and not partial:
-        return "None of the four workflows is expected to measure it."
-    yes = [x.lower() if x in ("Lipidomics", "Metabolomics") else x for x in yes]
-    text = ("Measurable by " + _join([_b(x) for x in yes]) + ".") if yes else "No workflow works as is."
-    for t in partial:
-        via = f" ({', '.join(t['chips'])})" if t.get("chips") else ""
-        text += f" {t['label']} only {_b('after derivatization')}{via}."
+        return "None of the six platforms is expected to measure it well."
+    text = ("Measurable by " + _join([_b(x) for x in yes]) + ".") if yes else "No platform works directly without extra steps."
+    if partial:
+        parts = []
+        for t in partial:
+            via = f" ({', '.join(t['chips'])})" if t.get("chips") else (f" ({t['value']})" if t.get("value") else "")
+            parts.append(f"{t['label']}{via}")
+        text += " Partial / conditional: " + _join(parts) + "."
     return text
 
 
@@ -143,6 +145,12 @@ def ionization(i, o):
         text = f"Best in {_b('ESI+')}" + (f"; ESI− {chips['ESI−'].get('value')}" if chips.get("ESI−", {}).get("value") else "") + "."
     else:
         text = f"Best in {_b('ESI−')}" + (f"; ESI+ {chips['ESI+'].get('value')}" if chips.get("ESI+", {}).get("value") else "") + "."
+    apci = chips.get("APCI / APPI")
+    if apci and apci.get("level") in ("good", "possible") and apci.get("value") and apci["value"] != "not suited":
+        if pol.get("level") == "poor":
+            text += f" {_b(apci['value'])} is recommended."
+        elif apci.get("level") == "good":
+            text += f" {_b(apci['value'])} also suits it."
     ei, mi = chips.get("EI"), chips.get("M+•")
     if ei and ei.get("value"):
         text += f" EI {ei['value']}" + (f", molecular ion {mi['value']}" if mi and mi.get("value") else "") + "."

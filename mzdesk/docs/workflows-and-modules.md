@@ -14,13 +14,13 @@ A module does one job on one page. A workflow runs several steps in order and en
 
 ### Detectability
 
-- [Platform](/docs/platform_fit): lipidomics, metabolomics, CIL Metabolomics or GC-MS.
-- [Separation](/docs/separation): charge, logD and separation modes at a pH.
-- [Ionization](/docs/ionization): ESI polarity and EI usability.
-- [Adducts](/docs/adducts): expected ions, strongest first.
-- [Non-MS Detection](/docs/non_ms): UV, fluorescence, CAD / ELSD / RI.
-- [Derivatization](/docs/derivatization): reactive groups, derivative formula and mass.
-- [Known Methods](/docs/known_methods): published methods, or those of similar compounds.
+- [Platform](/docs/platform_fit): RP LC-MS, HILIC LC-MS, Lipidomics, CIL Metabolomics, LC-APCI / APPI or GC-MS.
+- [Separation](/docs/separation): charge, logD curve and separation modes (including Polar-RP) at a pH.
+- [Ionization](/docs/ionization): ESI polarity, APCI / APPI suitability and EI usability.
+- [Adducts](/docs/adducts): expected ions across 9 mobile-phase additives, strongest first.
+- [Non-MS Detection](/docs/non_ms): UV/PDA, fluorescence, CAD / ELSD / RI.
+- [Derivatization](/docs/derivatization): 16 reagents (GC-MS, CIL, LC-MS, UV/FLD), derivative formula, expected ion and product SMILES.
+- [Known Methods](/docs/known_methods): published methods across 7 pharmacopoeia, regulatory, metabolomics and spectral libraries, or those of similar compounds.
 
 ### MS1
 
@@ -81,7 +81,7 @@ The library search comes first. MS-FINDER runs only if no library hit passes the
 
 ![The steps of Targeted Method](fig:workflow-targeted)
 
-- **You give**: one compound. Optional: pH, mobile-phase additive, instrument (Any, LC-MS, GC-MS).
+- **You give**: one compound (or a batch list). Optional: pH, mobile-phase additive, sodium/potassium toggle, instrument (Any, LC-MS ESI, LC-MS APCI / APPI, GC-MS).
 - **You get**: a method sheet with platform, column, mobile phase and pH, polarity, main ion, theoretical m/z, derivatization, non-MS alternative and published methods.
 
 [Notes](/docs/targeted_method)

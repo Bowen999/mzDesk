@@ -8,8 +8,8 @@ Usage:
   mzdesk --reload             development mode: restart when the backend code changes
   mzdesk setup [--list] [--check] [--yes] [id ... | all]
                               install, in the terminal, the components that are otherwise downloaded on first use
-                              (libraries msfinder frigid cfmid neims molgpka ccs repo); asks y/N for each one, --yes does not ask,
-                              --list / --check only show the status
+                              (libraries msfinder frigid cfmid neims molgpka ccs repo massbank gcms food redu; opt-in non-commercial: phint);
+                              asks y/N for each one, --yes does not ask, --list / --check only show the status (`all` excludes opt-in non-commercial components)
   mzdesk update [--check]     --check only shows the newest version; otherwise downloads $MZDESK_BASE_URL/install.sh (Windows: install.ps1) and runs it
   mzdesk version
 
@@ -118,7 +118,13 @@ def run_setup(args, ask=input, out=print):
     if unknown:
         out(f"Unknown component: {', '.join(unknown)}. Components: {', '.join(registry)}.")
         return 2
-    chosen = list(registry) if (not names or "all" in names) else list(dict.fromkeys(names))
+    default_ids = [cid for cid, comp in registry.items() if not comp.opt_in]
+    if args.list:
+        chosen = list(registry) if (not names or "all" in names) else list(dict.fromkeys(names))
+    elif not names or "all" in names:
+        chosen = default_ids
+    else:
+        chosen = list(dict.fromkeys(names))
     if args.list or args.check:
         out("Components (size is the download):")
         for cid in chosen:
@@ -137,10 +143,13 @@ def run_setup(args, ask=input, out=print):
             out(f"{cid}: not available on this computer ({comp.unsupported_message()}).")
         elif comp.installed():
             out(f"{cid}: already installed.")
-        elif args.yes or ask(f"Install {comp.title} ({comp.size} download)? [y/N] ").strip().lower() in ("y", "yes"):
-            todo.append(cid)
         else:
-            out(f"{cid}: skipped.")
+            if comp.opt_in and comp.note:
+                out(f"{cid}: {comp.note}")
+            if args.yes or ask(f"Install {comp.title} ({comp.size} download)? [y/N] ").strip().lower() in ("y", "yes"):
+                todo.append(cid)
+            else:
+                out(f"{cid}: skipped.")
     if not todo:
         return 0
     ui = terminal.Terminal(sys.stdout) if out is print else None

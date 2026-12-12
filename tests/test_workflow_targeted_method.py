@@ -153,14 +153,17 @@ def test_decide_names_the_lipid_or_metabolite_workflow_and_the_platform_label():
     assert tr.decide("Any", "strong", "yes").platform == "LC-MS"
     assert tr.decide("Any", "weak", "after derivatization").platform == "GC-MS (derivatized)"
     assert tr.decide("Any", "weak", "no", ("CAD", "good")).platform == "HPLC-CAD (no MS)"
-    assert tr.decide("Any", "weak", "no").platform == "None suitable by ESI or GC"
+    assert tr.decide("Any", "weak", "no").platform == "None suitable by ESI, APCI or GC"
+    assert tr.decide("Any", "weak", "after derivatization", apci=("yes", "APCI+", "[M+H−H2O]+")).platform == "LC-APCI+"
 
 
 def test_decide_judges_only_the_chosen_instrument_and_says_so():
     lc_weak = tr.decide("LC-MS", "weak", "yes")
     assert (lc_weak.verdict, lc_weak.route, lc_weak.ms_route) == ("Unlikely", "LC-MS", "LC-MS")
     assert "APCI" in lc_weak.reason and "GC-MS would be volatile as is" in lc_weak.reason          # unsuitable, and what would suit
-    assert tr.decide("LC-MS", "strong", "no").verdict == "Yes" and "judged on LC-MS only" in tr.decide("LC-MS", "strong", "no").reason
+    assert tr.decide("LC-MS", "strong", "no").verdict == "Yes" and "judged on LC-MS (ESI) only" in tr.decide("LC-MS", "strong", "no").reason
+    apci = tr.decide("LC-MS (APCI / APPI)", "weak", "yes", apci=("yes", "APPI", "[M]+•"))
+    assert (apci.verdict, apci.route, apci.ms_route) == ("Yes", "LC-APCI / APPI", "LC-APCI / APPI") and "judged on APCI / APPI only" in apci.reason
     # the same compound is "Yes" on Any (LC-MS) and only "Possible" when the instrument is GC-MS
     assert tr.decide("Any", "strong", "after derivatization").verdict == "Yes"
     gc = tr.decide("GC-MS", "strong", "after derivatization")
@@ -294,7 +297,10 @@ def test_ph_choice_edge_cases():
     assert none.inside is True and "no ionizable site" in none.text
     assert "more robust" not in tr.ph_choice(2.7, False, [(10.8, 14.0), (4.3, 4.4)]).text               # windows narrower than 0.5 or outside 2-10 are not suggested
     assert tr.ph_choice(2.0, False, [(0.0, 2.0)]).inside is True                                    # a range edge counts as inside
-    assert tr.ADDITIVE_TEXT["Formic acid"] == "0.1 % formic acid" and set(tr.ADDITIVE_TEXT) == {"Formic acid", "Acetic acid", "Ammonium formate", "Ammonium acetate", "None"}
+    assert tr.ADDITIVE_TEXT["Formic acid"] == "0.1 % formic acid" and set(tr.ADDITIVE_TEXT) == {
+        "Formic acid", "Ammonium formate + Formic acid", "Ammonium formate", "Ammonium acetate + Acetic acid",
+        "Ammonium acetate", "Acetic acid", "Ammonium bicarbonate / NH4OH", "TFA (0.1%)", "None",
+    }
 
 
 # ================================================================ rules: main ion, derivatization, detectors, methods
@@ -408,9 +414,11 @@ def test_an_empty_sheet_says_not_available_in_every_row():
 
 # ================================================================ end to end
 def assert_sheet_shape(result):
-    assert len(result["blocks"]) == 1
-    block = result["blocks"][0]
+    assert len(result["blocks"]) == 2
+    block, export = result["blocks"]
     assert (block["type"], block["id"], block["title"]) == ("table", "method_sheet", "Method sheet") and block["columns"] == ["Item", "Recommendation", "Basis"]
+    assert (export["type"], export["id"], export["title"]) == ("downloads", "method_export", "Export method sheet")
+    assert [f["name"].rsplit(".", 1)[-1] for f in export["data"]["files"]] == ["csv", "tsv"]
     rows = block["data"]["rows"]
     assert [r[0] for r in rows] == SHEET_ITEMS and all(len(r) == 3 and r[1] and r[2] for r in rows)
     assert result["answer"]["level"] is None and [f[0] for f in result["answer"]["facts"]] == ["Name", "Formula", "Monoisotopic mass", "InChIKey"]
@@ -514,15 +522,22 @@ def test_the_gc_main_ion_names_the_stronger_fragment_of_the_derivative(offline_m
 
 
 def test_on_the_gc_route_the_published_methods_are_the_gc_ones(offline_module):
-    glucose = cached(GLUCOSE, instrument="GC-MS")
-    cell, basis = sheet(glucose)["Published methods"]
-    assert re.fullmatch(r"None for GC \(\d+ LC methods exist\)", cell) and "exact matches are LC methods" in basis      # glucose is in JP18 / RepoRT, but only with LC columns
-    assert glucose["answer"]["statement"].endswith("; no published GC method.")
-    assert sheet(cached(TOLUENE))["Published methods"] == ("None for GC", "no exact match (step 8)")
-    # caffeine has a GC method in JP18: it is counted, named and its column is the one the sheet and the statement give
+    # captopril has LC methods (JP18 / RepoRT / MassBank) but no GC methods: GC route separates LC from GC counts
+    captopril = run("C[C@H](CS)C(=O)N1CCC[C@H]1C(=O)O", instrument="GC-MS")
+    cell, basis = sheet(captopril)["Published methods"]
+    assert re.fullmatch(r"None for GC \(\d+ LC methods? exist(?:s)?\)", cell) and "exact matches are LC methods" in basis
+    assert captopril["answer"]["statement"].endswith("; no published GC method.")
+    # an unlisted volatile alkane has no exact methods at all
+    unlisted = run("CCC(C)C(C)CC")
+    assert sheet(unlisted)["Published methods"] == ("None for GC", "no exact match (step 8)")
+    # toluene now has published GC methods (EPA / NIOSH, plus MassBank when installed) and picks a published GC column
+    tol = sheet(cached(TOLUENE))
+    assert re.match(r"[1-9]\d* GC exact", tol["Published methods"][0])
+    assert tr.column_class(tol["Column"][0]) == "GC" and tol["Column"][0] != tr.GC_COLUMN
+    # caffeine has published GC methods (JP18 + MassBank / GC-MS when installed): MS-coupled GC preferred, column used
     caffeine = cached(CAFFEINE, instrument="GC-MS")
     s = sheet(caffeine)
-    assert re.match(r"[1-9]\d* GC exact", s["Published methods"][0]) and s["Published methods"][1].startswith("top: JP18")
+    assert re.match(r"[1-9]\d* GC exact", s["Published methods"][0]) and s["Published methods"][1].startswith("top: ")
     assert tr.column_class(s["Column"][0]) == "GC" and s["Column"][0] != tr.GC_COLUMN
     assert "on the published GC column" in caffeine["answer"]["statement"] and "DB-5ms" not in caffeine["answer"]["statement"]
     assert re.search(r"; [1-9]\d* published GC methods?\.$", caffeine["answer"]["statement"])
@@ -531,32 +546,37 @@ def test_on_the_gc_route_the_published_methods_are_the_gc_ones(offline_module):
 
 
 def test_the_gc_column_basis_cites_the_step_it_rests_on(offline_module):
-    assert sheet(cached(TOLUENE))["Column"][1] == "no published GC column; default phase (steps 2, 8)"           # a volatile compound: the GC verdict of step 2
+    assert sheet(run("CCC(C)C(C)CC"))["Column"][1] == "no published GC column; default phase (steps 2, 8)"        # unlisted volatile: default phase (steps 2, 8)
+    assert sheet(cached(TOLUENE))["Column"][1].startswith("published GC method:")                                 # toluene has published EPA/NIOSH GC methods (step 8)
     assert sheet(cached(GLUCOSE, instrument="GC-MS"))["Column"][1].endswith("(steps 7, 8)")                       # a derivative: the derivatization of step 7
 
 
 def test_the_instrument_filter_judges_only_the_chosen_platform(offline_module):
     lc = cached(TOLUENE, instrument="LC-MS")
     s = sheet(lc)
-    assert s["Can it be measured"][0] == "Unlikely" and "APCI" in s["Can it be measured"][1] and "GC-MS would be volatile as is" in s["Can it be measured"][1]
+    assert s["Can it be measured"][0] == "Unlikely" and ("APCI" in s["Can it be measured"][1] or "APPI" in s["Can it be measured"][1]) and "GC-MS would be volatile as is" in s["Can it be measured"][1]
     assert s["Platform"][0] == "LC-MS (ESI weak)" and statuses(lc)[5] == "done" and "weak" in s["Polarity"][0] + s["Polarity"][1]
     assert lc["answer"]["statement"].startswith("Toluene: unlikely to be measured by LC-MS")
     # the derivatization row still answers for LC-MS: weak ESI and no labelable group
     assert s["Derivatization"][0] == "None available"
     gc = cached(CAFFEINE, instrument="GC-MS")
     assert sheet(gc)["Can it be measured"][0] == "Yes" and sheet(gc)["Platform"][0] == "GC-MS"
+    # Cholesterol goes to LC-APCI+ automatically when Any is selected (avoids GC derivatization)
+    chol = run(spec.CHOLESTEROL)
+    cs = sheet(chol)
+    assert cs["Can it be measured"][0] == "Yes" and cs["Platform"][0] == "LC-APCI+" and cs["Polarity"][0] == "APCI+"
+    assert cs["Main ion"][0] == "[M+H−H2O]+" and abs(float(cs["Theoretical m/z"][0]) - 369.3516) <= 0.0005
 
 
 @needs_molgpka
 def test_a_given_ph_and_additive_are_used_and_the_inside_or_outside_statement_follows(offline):
     result = run(CAFFEINE, ph="6.8", additive="Ammonium acetate")
     s = sheet(result)
-    assert s["Mobile phase / pH"][0] == "5-10 mM ammonium acetate, pH 6.8"
+    assert s["Mobile phase / pH"][0] == "5–10 mM ammonium acetate, pH 6.8"
     assert s["Mobile phase / pH"][1].startswith("pH 6.8 is inside the robust range") and not s["Mobile phase / pH"][1].startswith("default")
     assert result["warnings"] == []                                                          # a pH was given: nothing to warn about
-    blank = run(CAFFEINE, additive="Ammonium acetate")
-    assert sheet(blank)["Mobile phase / pH"][0].endswith("pH 2.7") and sheet(blank)["Mobile phase / pH"][1].startswith("default pH 2.7")
-    assert any("No pH was given" in w and "about pH 6.8" in w for w in blank["warnings"])
+    blank = run(CAFFEINE, additive="Ammonium acetate")                                       # blank pH now auto-matches the additive (6.8)
+    assert sheet(blank)["Mobile phase / pH"][0].endswith("pH 6.8") and blank["warnings"] == []
 
 
 # ---------------------------------------------------------------- identity
@@ -676,18 +696,19 @@ def test_isotope_labels_are_flagged_on_the_lc_route_only(offline_module):
 @pytest.mark.parametrize("ph, additive, instrument, expect", [
     ("7", "Formic acid", "LC-MS", "pH 7 does not match formic acid, which gives about pH 2.7."),
     ("2.7", "Ammonium acetate", "LC-MS", "pH 2.7 does not match ammonium acetate, which gives about pH 6.8."),
-    ("", "None", "LC-MS", "No pH was given, so pH 2.7 was used for the separation and ionization rules, but no additive (unbuffered) gives about pH 7."),
-    ("", "Ammonium formate", "LC-MS", "but ammonium formate gives about pH 6.5. Enter the pH to match.")])
+    ("3.0", "Ammonium bicarbonate / NH4OH", "LC-MS", "pH 3 does not match ammonium bicarbonate / nh4oh, which gives about pH 9.5.")])
 def test_a_ph_that_does_not_fit_the_additive_is_a_warning_whether_or_not_it_was_typed(ph, additive, instrument, expect):
     q = tm.parse_inputs(form("CCO", ph=ph, additive=additive, instrument=instrument))
     out = _warn(q, {}, tr.decide("Any", "strong", "yes"))
-    assert len(out) == 1 and expect in out[0] and "none" not in out[0].lower().split("but")[-1]
+    assert len(out) == 1 and expect in out[0]
 
 
 def test_a_ph_that_fits_the_additive_or_a_gc_route_gives_no_ph_warning():
     ok = tm.parse_inputs(form("CCO", ph="6.8", additive="Ammonium acetate"))
     assert _warn(ok, {}, tr.decide("Any", "strong", "yes")) == []
-    assert _warn(tm.parse_inputs(form("CCO")), {}, tr.decide("Any", "strong", "yes")) == []                    # blank pH with the default additive
+    assert _warn(tm.parse_inputs(form("CCO")), {}, tr.decide("Any", "strong", "yes")) == []                    # blank pH matches default additive
+    assert _warn(tm.parse_inputs(form("CCO", additive="Ammonium formate")), {}, tr.decide("Any", "strong", "yes")) == []  # blank pH auto-matches 6.5
+    assert _warn(tm.parse_inputs(form("CCO", additive="None")), {}, tr.decide("Any", "strong", "yes")) == []              # blank pH auto-matches 7.0
     assert _warn(tm.parse_inputs(form("CCO", ph="7")), {}, tr.decide("Any", "weak", "yes")) == []              # GC-MS: no mobile phase
 
 
@@ -756,7 +777,7 @@ def wait_done(job_id, timeout=120):
 
 
 def test_the_spec_has_two_examples_that_resolve_offline():
-    assert [e["label"] for e in TARGETED["examples"]] == ["Caffeine, any platform", "D-Glucose, GC-MS"]
+    assert [e["label"] for e in TARGETED["examples"]] == ["Caffeine"]
     ids = {f["id"] for f in TARGETED["inputs"] if f.get("id")}
     for example in TARGETED["examples"]:
         assert set(example["values"]) <= ids
@@ -767,10 +788,12 @@ def test_the_spec_has_two_examples_that_resolve_offline():
 
 
 @needs_molgpka
-@pytest.mark.parametrize("index, platform, ion", [(0, "LC-MS", "[M+H]+"), (1, "GC-MS", "M+•")])
-def test_both_examples_run_through_the_job_api_with_live_step_blocks(offline, index, platform, ion):
-    example = TARGETED["examples"][index]["values"]
-    r = client.post("/api/pipelines/targeted_method/run", json={"ph": "", **example})
+@pytest.mark.parametrize("payload, platform, ion", [
+    (TARGETED["examples"][0]["values"], "LC-MS", "[M+H]+"),
+    ({"structure": {"mode": "Name / ID / Formula", "value": "D-glucose"}, "additive": "Formic acid", "alkali": True, "instrument": "GC-MS"}, "GC-MS", "M+•"),
+])
+def test_both_examples_run_through_the_job_api_with_live_step_blocks(offline, payload, platform, ion):
+    r = client.post("/api/pipelines/targeted_method/run", json={"ph": "", **payload})
     assert r.status_code == 200
     body = wait_done(r.json()["job_id"])
     assert body["status"] == "done" and body["error"] is None
@@ -788,7 +811,7 @@ def test_both_examples_run_through_the_job_api_with_live_step_blocks(offline, in
     assert by_step[4] == ["ionization_chips", "ionization_notes"] and "derivatization" in by_step[7] and by_step[8][:2] == ["methods_summary", "methods_exact"]
     platform_block = next(b for b in blocks if b["id"] == "platform")
     assert (platform_block["type"], platform_block["title"]) == ("portal", "Platform") and [t["label"] for t in platform_block["data"]["tiles"]] == [
-        "Lipidomics", "Metabolomics", "CIL Metabolomics", "GC-MS"]
+        "RP LC-MS", "HILIC LC-MS", "Lipidomics", "CIL Metabolomics", "LC-APCI / APPI", "GC-MS"]
     assert_no_transitions(body)
     json.dumps(body)                                                                           # the whole job is plain JSON
 

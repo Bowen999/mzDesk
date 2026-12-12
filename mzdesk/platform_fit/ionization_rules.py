@@ -1,50 +1,14 @@
-"""Ionization page rules: ESI polarity and response for LC-MS, EI usability for GC-MS.
+"""Ionization page rules: ESI polarity and response (LC-MS), APCI / APPI suitability, and EI usability (GC-MS).
 
-Only ESI (+ / -) and EI. No APCI, APPI or CI, and no adduct lists (that is the Adducts page). All thresholds are in
-``Thresholds`` (one place). The rules are coarse and qualitative: a starting point, not a measurement.
-
-ESI+ response (first rule that fires wins)
-  strong    permanent positive charge (quaternary N+ ...), or a basic site with pKa >= pH + 1 (protonated in solution)
-  moderate  a basic site with pKa in [pH - 1, pH + 1) (partly protonated); or a basic site below pH - 1 (not protonated in
-            solution, can still take H+ in the droplet); or no basic site but >= 3 O/N atoms (Na+ / NH4+ adducts) or a weakly
-            basic group (amide, carbonyl, ether)
-  weak      only C / H / halogens; or a single O/N atom in a large non-polar molecule; or O/N atoms without any weakly basic group
-  Refinement A  the "no basic site" route is capped at weak when the molecule has an acidic site with pKa <= 10: an anion
-                former responds far better in ESI-, so its weak [M+H]+ / adduct signal does not count.
-
-ESI- response
-  strong    permanent negative charge, or an acidic site with pKa <= 6 (carboxylic, sulfonic / sulfate, phosphate, tetrazole ...:
-            these deprotonate in negative ESI even from an acidic mobile phase), or pKa <= pH - 1 (Refinement B)
-  moderate  strongest acid pKa in (6, 10] (phenols, imides, sulfonamides); or >= 3 alcohol OH (polyols, sugars: formate /
-            chloride adducts)
-  weak      otherwise
-  Refinement B  an acid that is deprotonated in solution at the chosen pH (pKa <= pH - 1) is strong whatever its pKa
-                (a phenol at pH 12), the mirror image of the ESI+ rule.
-  Refinement C  the polyol route is capped at weak when the molecule has a basic site (an amino sugar prefers ESI+).
-  Refinement D  with a permanent positive charge, the strongest acid sites (as many as the charge) are the counterions of that
-                charge (betaine, carnitine, phosphatidylcholine): there is no free acidic H, so they do not count for [M-H]-.
-
-pKa sites: MolGpKa (the Separation page's prediction, base sites on non-basic N already dropped); without its weights the textbook
-values of ``FG_BASES`` / ``FG_ACIDS`` (a note says so).
-  Refinement E  amine N-oxides (R3N+-O-, pyridine N-oxide) are not matched by the MolGpKa patterns, but the O takes a proton (pKa about
-                4.7 aliphatic, 0.8 aromatic): added as base sites with these textbook values (marked as not predicted).
-
-Polarity
-  both      ESI+ and ESI- both strong, or both at least moderate (with three levels the one-step condition always holds)
-  poor      both weak
-  + or -    otherwise, the stronger one
-  For "both" a note says which polarity the chosen pH favours (ions already formed in solution).
-
-EI
-  GC-amenable  derivatization.gc_assess(), the verdict the Platform page shows (largest fragment, neutralized)
-  M+•          NEIMS relative intensity at the nominal molecular mass: >= 5 % visible, 1-5 % weak, < 1 % not expected.
-               NEIMS predicts the underivatized molecule. Without NEIMS weights: textbook rule of thumb instead.
+All thresholds are in ``Thresholds`` (one place). Rules are qualitative starting points, not measurements.
+Note: MS/MS Annotation re-ranking uses its own frozen ruleset (mzdesk/annotation/_rerank_ionization.py).
 """
 from dataclasses import dataclass, field
 
 from rdkit import Chem
 from rdkit.Chem.MolStandardize import rdMolStandardize
 
+from mzdesk.platform_fit import apci_rules
 from mzdesk.platform_fit import derivatization as deriv
 from mzdesk.platform_fit import lipid_metabolite_classifier as clf
 from mzdesk.platform_fit import pka_engine as pe
@@ -104,6 +68,7 @@ FG_ACIDS = (
     ("sulfonamide NH", "[NX3;H1,H2]S(=O)(=O)", 0, 9.5),
     ("imide NH", "[$([NX3H1](C=O)C=O),$([nH](c=O)c=O)]", 0, 9.5),
     ("hydroxamic acid", "C(=O)[NX3][OX2H1]", 3, 9.0),
+    ("boronic acid / borole", "[OX2H1][#5]", 0, 7.0),
 )
 N_OXIDES = (                       # (name, SMARTS, index of the O, textbook pKa of the protonated N-oxide)
     ("amine N-oxide", "[NX4+]-[OX1-]", 1, 4.7),
@@ -162,11 +127,13 @@ def profile(smiles):
     try:
         a = pe.analyze(smiles)
         extra = n_oxide_sites(a.mol)
-        return Profile(a.mol, list(a.notes), sorted(a.sites + extra, key=lambda s: (s.pka, s.atom)), list(a.ignored), a.fixed_charge, a.permanent,
+        return Profile(a.mol, list(a.notes) + list(a.adjustments), sorted(a.sites + extra, key=lambda s: (s.pka, s.atom)), list(a.ignored), a.fixed_charge, a.permanent,
                        a.logp, METHOD_MOLGPKA, textbook=extra)
     except pe.PkaError as exc:
         prep = pe.prepare(smiles)
-        return Profile(prep.mol, list(prep.notes), group_sites(prep.mol), [], prep.fixed_charge, prep.permanent,
+        raw_sites = group_sites(prep.mol)
+        sites, extra_ignored, adjustments = pe.adjust_sites(prep.mol, raw_sites)
+        return Profile(prep.mol, list(prep.notes) + adjustments, sites, extra_ignored, prep.fixed_charge, prep.permanent,
                        pe.crippen_logp(prep.mol), METHOD_GROUPS, fallback=str(exc))
 
 
@@ -178,6 +145,8 @@ _WEAK_GROUPS = (
     ("carbonyl", Chem.MolFromSmarts("[CX3;!$(C-[OX2H1,OX1-]);!$(C-[NX3])]=[OX1]")),     # ketone, aldehyde, ester; not acid, not amide
     ("ether", Chem.MolFromSmarts("[OX2;H0]([#6])[#6]")),
 )
+_CONJ_ACCEPTOR = Chem.MolFromSmarts("[$([c;!$([c][#7])]=[OX1]),$([OX2]c:c:c[OX2]),$([#6X3;!$([#6][OX2H1]);!$([#6][OX1-]);!$([#6][#7])](=O)[$([#6X3]=[#6X3]),$(c)])]")
+_PHOSPHOCHOLINE = Chem.MolFromSmarts("[PX4](=O)(~[OX1,OX2])O[CH2][CH2][NX4+]([CH3])([CH3])[CH3]")
 
 
 def count_heteroatoms(mol):
@@ -240,9 +209,16 @@ def esi_positive(prof, ph, th=THRESHOLDS):
         why = f"{n_het} O/N atoms" + (f" and weakly basic {' / '.join(groups)}" if groups else "")
         level, reason = MODERATE, f"no basic site; {why}: weak [M+H]+, mostly Na+ / NH4+ adducts"
         free, _ = _free_acids(prof)
-        acid = next((s for s in free if s.pka <= th.acid_moderate_pka), None)
-        if acid:                                                   # Refinement A
-            return Response(WEAK, f"no basic site; {why} would give adducts, but the acidic site {acid.label} (pKa {acid.pka:.1f}) makes it an anion former: ESI− is the better mode")
+        strong_acid = next((s for s in free if s.pka <= 5.0), None)
+        weak_acid = next((s for s in free if s.pka <= th.acid_moderate_pka), None)
+        if strong_acid:                                            # strong acid without a basic site -> anion former
+            return Response(WEAK, f"no basic site; {why} would give adducts, but the acidic site {strong_acid.label} (pKa {strong_acid.pka:.1f}) makes it an anion former: ESI− is the better mode")
+        if weak_acid:
+            # Polyphenols / flavonoids / coumarins with non-amide conjugated carbonyl or meta-dioxygenated rings (>= 3 O) ionize moderately in ESI+ as well as ESI-
+            n_oxy = sum(1 for a in prof.mol.GetAtoms() if a.GetAtomicNum() == 8)
+            if prof.mol.HasSubstructMatch(_CONJ_ACCEPTOR) and n_oxy >= th.n_het_adducts:
+                return Response(MODERATE, f"no basic site; {why} with conjugated proton acceptor: gives [M+H]+ / adducts in ESI+ (ESI− also responds via {weak_acid.label})")
+            return Response(WEAK, f"no basic site; {why} would give adducts, but the acidic site {weak_acid.label} (pKa {weak_acid.pka:.1f}) makes it an anion former: ESI− is the better mode")
         return Response(level, reason)
     return Response(WEAK, f"no basic site; {_plural(n_het, 'O/N atom')} and no carbonyl, amide or ether group")
 
@@ -267,7 +243,9 @@ def esi_negative(prof, ph, th=THRESHOLDS):
         return Response(MODERATE, f"no acidic site below pKa {th.acid_moderate_pka:g}; {n_oh} alcohol OH (polyol): formate / chloride adducts")
     if counter:
         c = counter[0]
-        return Response(WEAK, f"the acid {c.label} (pKa {c.pka:.1f}) is the counterion of the permanent positive charge: no free acidic H, only anion adducts")
+        if prof.mol.HasSubstructMatch(_PHOSPHOCHOLINE):
+            return Response(MODERATE, f"zwitterionic phosphocholine ({c.label} balances the quaternary N+): no free acidic H, but forms strong [M+HCOO]− / [M+CH3COO]− anion adducts in ESI−")
+        return Response(WEAK, f"the acid {c.label} (pKa {c.pka:.1f}) is the counterion of the permanent positive charge: no free acidic H, only minor anion adducts")
     if free:
         return Response(WEAK, f"strongest acidic site {free[0].label} has pKa {free[0].pka:.1f} (above {th.acid_moderate_pka:g}): not deprotonated in ESI−")
     return Response(WEAK, "no acidic site")
@@ -307,6 +285,8 @@ class MolIon:
     mz: int = None
     note: str = ""
     warnings: list = field(default_factory=list)
+    derivative: str = ""          # e.g. "TMS", "MeOx + TMS" when predicted on the actual GC derivative
+    derivative_formula: str = ""
 
 
 _AROMATIC = Chem.MolFromSmarts("a")
@@ -332,23 +312,39 @@ def rule_of_thumb(mol):
     return WEAK_ION, "acyclic saturated molecules: M+• is weak and fades with chain length"
 
 
-def molecular_ion(smiles, mol, th=THRESHOLDS):
-    """M+• of the underivatized molecule: NEIMS relative intensity at the nominal mass, or the rule of thumb without NEIMS weights."""
+def molecular_ion(smiles, mol, gc=None, th=THRESHOLDS):
+    """M+• by NEIMS (or rule of thumb without weights). When GC needs derivatization, predict the actual GC derivative (TMS / MeOx + TMS)."""
     from mzdesk.ms2 import neims_engine as ne
 
+    target_smiles, target_mol, deriv_name, deriv_formula = smiles, mol, "", ""
+    if gc is not None and gc.get("gc") == "after derivatization":
+        try:
+            groups = deriv.find_groups(mol)
+            option = deriv.gc_option(mol, groups)
+            d = deriv.derivatize(Chem.MolToSmiles(mol), option)
+            dmol = Chem.MolFromSmiles(d["smiles"])
+            if dmol is not None and d["n_labels"] > 0:
+                target_smiles, target_mol = d["smiles"], dmol
+                deriv_name, deriv_formula = deriv.REAGENTS[option][0], d["formula"]
+        except Exception:  # noqa: BLE001 - fall back to parent if exotic structure fails derivatization
+            deriv_name = ""
+
+    tag = f" ({deriv_name} derivative, {deriv_formula})" if deriv_name else ""
     try:
-        res = ne.predict(smiles)
+        res = ne.predict(target_smiles)
     except ne.NEIMSError:
-        level, why = rule_of_thumb(mol)
-        return MolIon(NEIMS_MISSING, level, note=f"rule of thumb: M+• {level} ({why})")
+        level, why = rule_of_thumb(target_mol)
+        return MolIon(NEIMS_MISSING, level, note=f"rule of thumb{tag}: M+• {level} ({why})", derivative=deriv_name, derivative_formula=deriv_formula)
     except ValueError as exc:
-        level, why = rule_of_thumb(mol)
-        return MolIon("not available", level, note=f"NEIMS cannot predict this structure ({exc}); rule of thumb: M+• {level} ({why})")
+        level, why = rule_of_thumb(target_mol)
+        return MolIon("not available", level, note=f"NEIMS cannot predict this structure{tag} ({exc}); rule of thumb: M+• {level} ({why})",
+                      derivative=deriv_name, derivative_formula=deriv_formula)
     mz = res["molecular_ion_mz"]
     rel = dict(res["peaks"]).get(mz, 0.0)                        # peaks below NEIMS's display threshold count as 0
     level = ion_level(rel, th)
     warnings = [w for w in res["warnings"] if not w.startswith(NEIMS_REPEATS)]       # salt / neutralization notes: already given by the pKa step
-    return MolIon(level, level, rel, mz, f"NEIMS: {rel:.1f} % of the base peak at m/z {mz} (nominal)", warnings)
+    return MolIon(level, level, rel, mz, f"NEIMS{tag}: {rel:.1f} % of the base peak at m/z {mz} (nominal)", warnings,
+                  derivative=deriv_name, derivative_formula=deriv_formula)
 
 
 def gc_verdict(smiles):
@@ -365,10 +361,12 @@ def gc_verdict(smiles):
 EI_VERDICT = {"yes": "usable", "after derivatization": "usable after derivatization", "no": "not usable"}
 
 
-def ion_caveat(gc):
+def ion_caveat(gc, ion=None):
     """When the M+• does not describe the molecule that reaches the detector ("" otherwise)."""
     if gc["gc"] == "after derivatization":
-        return "NEIMS predicts the underivatized molecule; the derivative has another M+•"
+        if ion is not None and ion.derivative:
+            return f"Predicted on the {ion.derivative} derivative ({ion.derivative_formula}) that actually reaches the EI source."
+        return "NEIMS predicted the underivatized molecule; the derivative has another M+•"
     if gc["gc"] == "no":
         return "hypothetical: the molecule is not GC-amenable"
     return ""
@@ -376,7 +374,7 @@ def ion_caveat(gc):
 
 def ion_card_note(gc, ion):
     """Where the M+• value comes from, and when it does not describe the molecule that reaches the detector."""
-    caveat = ion_caveat(gc)
+    caveat = ion_caveat(gc, ion)
     return f"{ion.note}; {caveat}" if caveat else ion.note
 
 
@@ -384,10 +382,10 @@ def ei_reason(gc, ion):
     """Reason text of the EI row: the GC rule, then the molecular ion."""
     parts = [r.removeprefix("Rule: ") for r in gc["reasons"]]
     if ion.rel is not None:
-        parts.append(f"M+• (m/z {ion.mz}) {ion.value}: {ion.rel:.1f} % of the base peak by NEIMS")
+        parts.append(f"M+• (m/z {ion.mz}) {ion.value}: {ion.rel:.1f} % of the base peak by NEIMS" + (f" ({ion.derivative})" if ion.derivative else ""))
     else:
         parts.append(f"{ion.value}; {ion.note}" if ion.value == NEIMS_MISSING else ion.note)
-    if gc["gc"] == "after derivatization":
+    if gc["gc"] == "after derivatization" and not ion.derivative:
         parts.append("the M+• is for the underivatized molecule")
     return "; ".join(parts)
 
@@ -405,6 +403,7 @@ class Assessment:
     ion: MolIon
     warnings: list
     hits: list
+    apci: apci_rules.ApciAssessment = None
 
 
 def assess(smiles, ph=2.7, th=THRESHOLDS):
@@ -415,10 +414,14 @@ def assess(smiles, ph=2.7, th=THRESHOLDS):
     pos, neg = esi_positive(prof, ph, th), esi_negative(prof, ph, th)
     pol, pol_note = polarity(pos, neg, prof, ph, th)
     gc, gc_mol = gc_verdict(smiles)
-    ion = molecular_ion(smiles, gc_mol, th)
-    warnings = [n for n in prof.notes if not n.startswith("Permanent charge")]
+    ion = molecular_ion(smiles, gc_mol, gc, th)
+    apci = apci_rules.assess(smiles)
+    warnings = [n for n in prof.notes if not n.startswith("Permanent charge") and not n.startswith(("O", "N")) and "coupled pKa2" not in n and "basicity adjusted" not in n and "textbook acid" not in n]
     warnings += ion.warnings
-    return Assessment(ph, prof, pos, neg, pol, pol_note, gc, ion, warnings, rule_hits(prof, ph, pos, neg, gc, ion, th))
+    hits = rule_hits(prof, ph, pos, neg, gc, ion, th)
+    if apci.reasons:
+        hits.append(f"APCI / APPI ({apci.status}{', ' + apci.mode if apci.mode != 'none' else ''}): {apci.reasons[0]}")
+    return Assessment(ph, prof, pos, neg, pol, pol_note, gc, ion, warnings, hits, apci=apci)
 
 
 def rule_rows(a):
@@ -451,7 +454,10 @@ def rule_hits(prof, ph, pos, neg, gc, ion, th=THRESHOLDS):
         hits.append(f"Permanent positive charge ({prof.fixed_charge:+d}): an ion at any pH, so ESI+ is strong.")
     hits.append(f"ESI+ is strong at a basic pKa ≥ {ph + th.base_protonated:.1f} (pH {ph:g}); ESI− at an acidic pKa ≤ {th.acid_strong_pka:g}, moderate to {th.acid_moderate_pka:g}.")
     if gc["gc"] == "after derivatization":
-        hits.append("GC needs derivatization: NEIMS predicts the underivatized molecule, not the TMS or MeOx-TMS derivative.")
+        if ion.derivative:
+            hits.append(f"GC needs derivatization: NEIMS predicted M+• on the {ion.derivative} derivative ({ion.derivative_formula}).")
+        else:
+            hits.append("GC needs derivatization: NEIMS predicted the underivatized molecule.")
     if ion.rel is not None:
         hits.append(f"M+• rule: NEIMS relative intensity at the nominal mass ≥ {th.mol_ion_visible:g} % visible, {th.mol_ion_weak:g}-{th.mol_ion_visible:g} % weak, "
                     f"< {th.mol_ion_weak:g} % not expected.")

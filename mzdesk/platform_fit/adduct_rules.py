@@ -39,7 +39,17 @@ from rdkit.Chem import Descriptors, rdMolDescriptors
 from mzdesk.platform_fit import lipid_metabolite_classifier as clf
 from mzdesk.platform_fit import pka_engine as pe
 
-ADDITIVES = ("Formic acid", "Ammonium formate", "Ammonium acetate", "Acetic acid", "None")
+ADDITIVES = (
+    "Formic acid",
+    "Ammonium formate + Formic acid",
+    "Ammonium formate",
+    "Ammonium acetate + Acetic acid",
+    "Ammonium acetate",
+    "Acetic acid",
+    "Ammonium bicarbonate / NH4OH",
+    "TFA (0.1%)",
+    "None",
+)
 POLARITIES = ("Positive", "Negative", "Both")
 
 
@@ -127,12 +137,18 @@ def _lipid_ions():
 
 @dataclass(frozen=True)
 class Rules:
-    # mobile-phase pH implied by the additive (aqueous phase; 0.1 % acid or 5-10 mM salt, nothing else added)
+    # mobile-phase pH implied by the additive (aqueous phase; standard LC-MS concentrations)
     ph_formic: float = 2.7
+    ph_ammonium_formate_acid: float = 3.2
     ph_acetic: float = 3.2
+    ph_ammonium_acetate_acid: float = 4.7
     ph_ammonium_formate: float = 6.5
     ph_ammonium_acetate: float = 6.8
+    ph_ammonium_bicarbonate: float = 9.5
+    ph_tfa: float = 2.0
     ph_none: float = 7.0
+    tfa_neg_factor: float = 0.35      # 0.1% TFA strongly suppresses ESI- signal
+    tfa_pos_factor: float = 0.75      # 0.1% TFA also moderately suppresses ESI+ signal
     # site classes from pKa
     base_pka: float = 3.0             # base at or above this protonates readily -> [M+H]+ high
     multi_base_pka: float = 6.0       # bases counted for [M+2H]2+
@@ -217,15 +233,21 @@ class Additive:
     anion: str            # "HCOO" | "CH3COO" | ""
     acid: bool
     assumption: str
+    tfa: bool = False
+    basic: bool = False
 
 
 def additive(name, r=RULES):
     table = {
-        "Formic acid": (r.ph_formic, False, "HCOO", True, "0.1 % formic acid in water"),
-        "Acetic acid": (r.ph_acetic, False, "CH3COO", True, "0.1 % acetic acid in water"),
-        "Ammonium formate": (r.ph_ammonium_formate, True, "HCOO", False, "5-10 mM ammonium formate, pH not adjusted"),
-        "Ammonium acetate": (r.ph_ammonium_acetate, True, "CH3COO", False, "5-10 mM ammonium acetate, pH not adjusted"),
-        "None": (r.ph_none, False, "", False, "water / organic without additive, unbuffered"),
+        "Formic acid": (r.ph_formic, False, "HCOO", True, "0.1 % formic acid in water", False, False),
+        "Ammonium formate + Formic acid": (r.ph_ammonium_formate_acid, True, "HCOO", True, "10 mM ammonium formate + 0.1 % formic acid", False, False),
+        "Ammonium formate": (r.ph_ammonium_formate, True, "HCOO", False, "5–10 mM ammonium formate, pH not adjusted", False, False),
+        "Ammonium acetate + Acetic acid": (r.ph_ammonium_acetate_acid, True, "CH3COO", True, "10 mM ammonium acetate + 0.1 % acetic acid", False, False),
+        "Ammonium acetate": (r.ph_ammonium_acetate, True, "CH3COO", False, "5–10 mM ammonium acetate, pH not adjusted", False, False),
+        "Acetic acid": (r.ph_acetic, False, "CH3COO", True, "0.1 % acetic acid in water", False, False),
+        "Ammonium bicarbonate / NH4OH": (r.ph_ammonium_bicarbonate, True, "", False, "10 mM ammonium bicarbonate / NH4OH (high pH)", False, True),
+        "TFA (0.1%)": (r.ph_tfa, False, "", True, "0.1 % trifluoroacetic acid (strong ESI− suppressor)", True, False),
+        "None": (r.ph_none, False, "", False, "water / organic without additive, unbuffered", False, False),
     }
     if name not in table:
         raise ValueError(f"Unknown additive {name!r}; choose one of {', '.join(ADDITIVES)}.")
@@ -240,6 +262,7 @@ ACID_GROUPS = (
     ("tetrazole NH", "[#7H1]1:[#7]:[#7]:[#7]:[#6]:1"),
     ("tetrazole NH", "[#7H1]1:[#7]:[#7]:[#6]:[#7]:1"),
     ("acylsulfonamide NH", "[NX3H1]([CX3]=O)[SX4](=O)=O"),
+    ("boronic acid / borole", "[OX2H1][#5]"),
     ("sulfonamide NH", "[NX3;H1,H2][SX4](=O)=O"),
     ("imide NH", "[#7H1]([#6]=O)[#6]=O"),
     ("phenol", "[OX2H1]c"),
@@ -266,6 +289,7 @@ FALLBACK_SITES = (
     ("tetrazole NH", "[#7H1]1:[#7]:[#7]:[#7]:[#6]:1", "acid", 4.9),
     ("tetrazole NH", "[#7H1]1:[#7]:[#7]:[#6]:[#7]:1", "acid", 4.9),
     ("acylsulfonamide NH", "[NX3H1]([CX3]=O)[SX4](=O)=O", "acid", 4.5),
+    ("boronic acid / borole", "[OX2H1][#5]", "acid", 7.0),
     ("imide NH", "[#7H1]([#6]=O)[#6]=O", "acid", 9.5),
     ("sulfonamide NH", "[NX3;H1,H2][SX4](=O)=O", "acid", 10.0),
     ("phenol", "[OX2H1]c", "acid", 10.0),
@@ -356,11 +380,12 @@ def _fallback_sites(mol):
 
 
 def find_sites(mol):
-    """(sites, method, notes): MolGpKa sites of the neutral molecule, or the functional-group fallback when MolGpKa cannot run."""
+    """(sites, method, notes): MolGpKa sites (with Detectability adjustments), or functional-group fallback when MolGpKa cannot run."""
     try:
         sites, dropped = pe.drop_nonbasic_sites(mol, pe.predict_sites(mol))
+        sites, extra_dropped, adjustments = pe.adjust_sites(mol, sites)
         out = [Site(s.atom, s.label, s.kind, s.pka, _group(mol, s.atom, s.kind)) for s in sites]
-        notes = [f"{s.label} ({why}): MolGpKa base site dropped as not basic" for s, why in dropped]
+        notes = [f"{s.label} ({why}): site dropped" for s, why in dropped + extra_dropped] + adjustments
         return out, "MolGpKa", notes
     except pe.PkaError:
         why = f"MolGpKa weights are not installed ({pe.pka_setup.SETUP_COMMAND})"
@@ -751,17 +776,12 @@ def _formula(mol):
 
 
 def ion_mz(formula, ion):
-    """(m/z, ion formula with charge) from the Theoretical m/z page's code; (None, None) when it cannot be computed."""
-    from mzdesk.ms1 import msbuddy_engine as bd
-    if not bd.formula_is_valid(formula):
+    """(m/z, ion formula with charge) from mzdesk.ms1.isotopes (supports the full periodic table); (None, None) when invalid."""
+    from mzdesk.ms1 import isotopes
+    try:
+        return isotopes.ion_mz(formula, ion)
+    except ValueError:
         return None, None
-    if ion == "[M]2+":
-        mz1, f1 = bd.ion_mz_and_formula(formula, "[M]+")
-        return ((mz1 - ELECTRON) / 2, f1[:-1] + "2+") if mz1 else (None, None)
-    mz, f = bd.ion_mz_and_formula(formula, ion)
-    if mz is not None and re.search(r"\]2[+-]$", ion):
-        f = f[:-1] + "2" + f[-1]          # msbuddy writes only the sign
-    return mz, f
 
 
 ELECTRON = 0.00054857990946
@@ -797,16 +817,25 @@ def likelihood(score, r=RULES):
 _DIMER = {"[M+H]+": "[2M+H]+", "[M+Na]+": "[2M+Na]+", "[M+NH4]+": "[2M+NH4]+", "[M-H]-": "[2M-H]-"}
 
 
-def predict(smiles, polarity="Positive", additive_name="Formic acid", alkali=True, r=RULES):
-    """Ranked ions for a structure, ESI polarity ("Positive" / "Negative" / "Both") and mobile-phase additive. Raises ValueError."""
+def predict(smiles, polarity="Positive", additive_name="Formic acid", alkali=True, ph=None, r=RULES):
+    """Ranked ions for a structure, ESI polarity ("Positive" / "Negative" / "Both"), mobile-phase additive and optional pH override. Raises ValueError."""
     if polarity not in POLARITIES:
         raise ValueError(f"Unknown ion mode {polarity!r}; choose one of {', '.join(POLARITIES)}.")
     add = additive(additive_name, r)
+    if ph is not None:
+        if not 0.0 <= float(ph) <= 14.0:
+            raise ValueError("pH must be between 0 and 14.")
+        add = Additive(add.name, float(ph), add.ammonium, add.anion, add.acid, f"{add.assumption}; user pH {float(ph):g}", add.tfa, add.basic)
     prep = pe.prepare(smiles)                      # largest fragment, neutralized; raises ValueError
     mol = prep.mol
     # keep the fragment / size / element notes; the neutralization and logD notes are about the Separation page
     warnings = [n for n in prep.notes if not n.startswith(("Input neutralized", "Permanent charge"))]
-    notes = [f"Mobile phase: {add.name} → pH ≈ {add.ph:g} assumed ({add.assumption})."]
+    if ph is not None:
+        notes = [f"Mobile phase: {add.name} at pH {add.ph:g} ({add.assumption})."]
+    else:
+        notes = [f"Mobile phase: {add.name} → pH ≈ {add.ph:g} assumed ({add.assumption})."]
+    if add.tfa:
+        warnings.append("0.1 % TFA strongly suppresses ESI− signal (ion pairing) and lowers ESI+ sensitivity; consider formic or acetic acid for MS.")
 
     lipid, category = lipid_subclass(mol)
     sites = None
@@ -845,6 +874,12 @@ def predict(smiles, polarity="Positive", additive_name="Formic acid", alkali=Tru
     if _formula(drawn) != formula:
         warnings.append(f"The input is drawn as an ion ({_formula(drawn)}, charge {Chem.GetFormalCharge(drawn):+d}); M is taken as {formula}.")
 
+    # TFA suppression (strong in ESI-, moderate in ESI+)
+    if add.tfa:
+        c.scale("-", r.tfa_neg_factor, r.high - 1, "suppressed by 0.1 % TFA ion pairing")
+        c.scale("+", r.tfa_pos_factor, 100.0, "moderately reduced by 0.1 % TFA")
+        notes.append("0.1 % TFA: negative ions scaled × 0.35 (capped below high); positive ions × 0.75.")
+
     # alkali switch
     if not alkali:
         for key in list(c.d):
@@ -875,7 +910,7 @@ def predict(smiles, polarity="Positive", additive_name="Formic acid", alkali=Tru
         all_ions.append(Ion(pol, ion, round(score, 1), likelihood(score, r), reason, mz, f))
     all_ions.sort(key=lambda i: (i.polarity == "-", -i.score, i.adduct))
     if mz_missing:
-        warnings.append(f"m/z not computed for some ions of {formula} (supported elements: C H N O P S F Cl Br I Na K).")
+        warnings.append(f"m/z could not be computed for some ions of {formula}.")
     best = {pol: next((i for i in all_ions if i.polarity == pol), None) for pol in ("+", "-")}
     notes.append(_polarity_note(best))
     notes.append(f"Scores are rule-based ranks (0–100): high ≥ {r.high:g}, medium ≥ {r.medium:g}.")

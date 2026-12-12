@@ -1,6 +1,15 @@
 """Known methods: published chromatography methods for a compound, plus the methods of the most similar compounds.
 
-Sources: Japanese Pharmacopoeia 18 (bundled, jp18.py) and RepoRT (downloaded once, report.py / report_setup.py).
+Sources (commercial-safe defaults):
+  - Japanese Pharmacopoeia 18 (bundled, jp18.py)
+  - RepoRT (downloaded once, report.py / report_setup.py)
+  - MassBank AC$CHROMATOGRAPHY (downloaded once, massbank_methods.py / massbank_setup.py)
+  - EPA & NIOSH official analytical methods (bundled US Federal Public Domain, epa_niosh.py)
+  - GC-MS Metabolomics (MoNA FiehnLib + Osaka Univ. FukusakiLab; downloaded once, gcms_methods.py / gcms_setup.py)
+  - FDA & Food (bundled US FDA Public Domain CAM / LIB 4422 / PAM I + optional Zenodo CC BY 4.0 OpenFood, fda_food.py / food_setup.py)
+Opt-in non-commercial source (excluded from DEFAULT_SOURCES):
+  - WHO Ph.Int. 13th ed. (CC BY-NC-SA 3.0 IGO; never bundled; opt-in via phint_setup.py --accept-non-commercial-license)
+
 1. Exact: same connectivity key (first 14 characters of the InChIKey after largest fragment + neutralisation).
 2. Similar (always computed, listed after the exact hits): score = w_structure * Tanimoto(Morgan r2, 2048 bits) + w_properties * mean(property terms);
    the property terms are exp(-|dlogP|/s), exp(-|dTPSA|/s), exp(-|dMW|/s) and the agreement of the charge class at pH 2.7 and 7.4
@@ -17,8 +26,25 @@ from mzdesk.methods import jp18, report
 
 SOURCE_JP = "Japanese Pharmacopoeia"
 SOURCE_REPORT = "RepoRT"
-SOURCES = (SOURCE_JP, SOURCE_REPORT)
+SOURCE_MASSBANK = "MassBank"
+SOURCE_EPA_NIOSH = "EPA & NIOSH"
+SOURCE_GCMS = "GC-MS Metabolomics"
+SOURCE_FDA_FOOD = "FDA & Food"
+SOURCE_PHINT = "WHO Ph.Int."
+
+SOURCES = (SOURCE_JP, SOURCE_REPORT, SOURCE_MASSBANK, SOURCE_EPA_NIOSH, SOURCE_GCMS, SOURCE_FDA_FOOD, SOURCE_PHINT)
+DEFAULT_SOURCES = (SOURCE_JP, SOURCE_REPORT, SOURCE_MASSBANK, SOURCE_EPA_NIOSH, SOURCE_GCMS, SOURCE_FDA_FOOD)
+SHORT_NAME = {
+    SOURCE_JP: "JP18",
+    SOURCE_REPORT: "RepoRT",
+    SOURCE_MASSBANK: "MassBank",
+    SOURCE_EPA_NIOSH: "EPA/NIOSH",
+    SOURCE_GCMS: "GC-MS",
+    SOURCE_FDA_FOOD: "FDA/Food",
+    SOURCE_PHINT: "Ph.Int.",
+}
 MISSING = "—"
+MIN_RETAINED_RT = 2.0               # min: LC peaks below this likely elute near the void volume (unretained)
 
 
 class QueryError(ValueError):
@@ -32,7 +58,7 @@ class IndexProblem(RuntimeError):
 @dataclass
 class Method:
     """One method (a row of the exact-match table or of a similar compound's group)."""
-    source: str                    # "JP18" | "RepoRT"
+    source: str                    # badge label: "JP18" | "RepoRT" | "MassBank" | "EPA" | "NIOSH" | "FiehnLib" | "FDA" | "OpenFood" | "Ph.Int." ...
     compound: str
     match: str                     # "exact · same stereo" | "exact · stereo differs / not specified" | "similar"
     similarity: float | None       # None for exact hits shown as 1.00
@@ -45,8 +71,10 @@ class Method:
     block_id: str | None = None    # JP only
     condition: str | None = None   # JP only: printed conditions
     label: str = ""                # text of the "Test / dataset" cell: JP "Purity (4) · p. 623", RepoRT "0382 AA_LC1 (RP)"
-    monograph: str | None = None   # JP only: shown before the label when it is not the compound's own monograph
+    monograph: str | None = None   # JP / Ph.Int.: shown before the label when it is not the compound's own monograph
     help: list = field(default_factory=list)       # test, reference and conditions / gradient lines for the row's "?"
+    badge_tone: str = "report"     # UI badge tone: "jp" | "report" | "good" | "warn" | "neutral"
+    is_lc_rt_min: bool = False     # True ONLY when rt is an LC retention time in minutes (eligible for void-RT check)
 
 
 @dataclass
@@ -78,9 +106,11 @@ class Result:
     report_commit: str = ""
     n_datasets: int = 0
     n_jp: int = 0
-    # The true number of exact-match methods per source ("JP18", "RepoRT", as Method.source): ``exact`` lists at most cfg.max_exact_per_source per
-    # compound, this counts them all. 0 for a source that was not searched.
+    # The true number of exact-match methods per source (keyed by SHORT_NAME; always includes "JP18" and "RepoRT"):
+    # ``exact`` lists at most cfg.max_exact_per_source per compound & source, this counts them all.
     exact_totals: dict = field(default_factory=lambda: {"JP18": 0, "RepoRT": 0})
+    licences: list = field(default_factory=list)
+    missing_setup: dict = field(default_factory=dict)   # source -> setup command for requested but uninstalled sources
 
     @property
     def match(self):
@@ -113,7 +143,8 @@ def _jp_method(jp, group, name, match, similarity, stereo_block=None, ik2_of=Non
     return Method(source="JP18", compound=name, match=match, similarity=similarity, test=text, column=jp18.column_text(r),
                   mobile=jp18.mobile_phase_text(r), detector=jp18.detector_text(r), rt=None, reference=reference, block_id=block_id, condition=condition,
                   label=label, monograph=r.get("monograph") or None,
-                  help=[f"Test: {text}", f"Reference: {reference[0]}, block {block_id}", f"Printed conditions: {condition}"])
+                  help=[f"Test: {text}", f"Reference: {reference[0]}, block {block_id}", f"Printed conditions: {condition}"],
+                  badge_tone="jp", is_lc_rt_min=False)
 
 
 def _report_method(rep, ds_idx, rts, name, match, similarity, stereo_block=None, ik2s=()):
@@ -125,7 +156,33 @@ def _report_method(rep, ds_idx, rts, name, match, similarity, stereo_block=None,
     return Method(source="RepoRT", compound=name, match=match, similarity=similarity, test=report.dataset_title(ds),
                   column=report.column_text(ds), mobile=report.mobile_phase_text(ds), detector="MS", rt=ci.rt_text(rts),
                   reference=reference, label=report.dataset_title(ds),
-                  help=[f"Reference: {reference[0]}"] + ([gradient] if gradient else []))
+                  help=[f"Reference: {reference[0]}"] + ([gradient] if gradient else []),
+                  badge_tone="report", is_lc_rt_min=True)
+
+
+def _dict_method(entry, name, match, similarity, stereo_block=None):
+    """Convert a standardized 14-key entry dict (from MassBank / EPA-NIOSH / GC-MS / FDA-Food / Ph.Int.) into a Method."""
+    if stereo_block is not None:
+        blocks = entry.get("stereo_blocks") or ()
+        match = f"exact · {'same stereo' if stereo_block in blocks else 'stereo differs / not specified'}"
+    ref = entry.get("reference") or ("", None)
+    return Method(
+        source=entry["source"],
+        compound=name,
+        match=match,
+        similarity=similarity,
+        test=entry.get("test") or entry.get("label") or "",
+        column=entry.get("column") or MISSING,
+        mobile=entry.get("mobile") or MISSING,
+        detector=entry.get("detector") or MISSING,
+        rt=entry.get("rt"),
+        reference=(ref[0], ref[1]),
+        label=entry.get("label") or entry.get("test") or "",
+        monograph=entry.get("monograph") or None,
+        help=list(entry.get("help") or []),
+        badge_tone=entry.get("badge_tone") or "report",
+        is_lc_rt_min=bool(entry.get("is_lc_rt_min", False)),
+    )
 
 
 def _short_test(r):
@@ -171,7 +228,19 @@ def _report_datasets(rep, comp):
 
 
 # ---------------------------------------------------------------- search
-def search(smiles, sources=SOURCES, cfg=ci.CONFIG, report_path=None, jp_dir=None):
+def search(
+    smiles,
+    sources=DEFAULT_SOURCES,
+    cfg=ci.CONFIG,
+    report_path=None,
+    jp_dir=None,
+    massbank_path=None,
+    epa_dir=None,
+    gcms_path=None,
+    fda_dir=None,
+    food_path=None,
+    phint_path=None,
+):
     """Methods for the compound (exact) and for the most similar compounds. Raises QueryError for a structure that cannot be used."""
     try:
         q = ci.make_query(smiles, cfg)
@@ -182,30 +251,117 @@ def search(smiles, sources=SOURCES, cfg=ci.CONFIG, report_path=None, jp_dir=None
         warnings.append("MolGpKa weights are not installed (python -m mzdesk.platform_fit.pka_setup): the charge class comes from functional groups.")
     sources = [s for s in SOURCES if s in set(sources)]
     res = Result(query=q, exact=[], similar=[], searched=[], status={}, warnings=warnings, cfg=cfg)
+    for s in sources:
+        res.exact_totals.setdefault(SHORT_NAME[s], 0)
+
     jp = rep = None
+    # extra_libs: list of (lib_id, source_group, lib, entries_fn, rebuild_cmd)
+    extra_libs = []
+
     if SOURCE_JP in sources:
         jp = jp18.load(cache_dir=jp_dir)
         _check(jp.index, cfg, "JP18")
         res.searched.append(SOURCE_JP)
         res.n_jp = len(jp.records)
         res.status[SOURCE_JP] = f"{len(jp.records)} LC / GC methods"
+
     if SOURCE_REPORT in sources:
         rep = report.load(report_path)
         res.report_installed = rep is not None
         if rep is None:
             res.status[SOURCE_REPORT] = f"not installed: run {report.SETUP_COMMAND}"
+            res.missing_setup[SOURCE_REPORT] = report.SETUP_COMMAND
             warnings.append(f"RepoRT is not installed, so it was not searched: run {report.SETUP_COMMAND}.")
         else:
             _check(rep.index, cfg, "RepoRT")
             res.searched.append(SOURCE_REPORT)
             res.n_datasets, res.report_commit = len(rep.datasets), rep.commit
             res.status[SOURCE_REPORT] = f"{len(rep.datasets)} datasets, commit {rep.commit[:7]}"
-    for lib in (jp, rep):
+
+    if SOURCE_MASSBANK in sources:
+        from mzdesk.methods import massbank_methods as mbm
+        mb = mbm.load(massbank_path)
+        if mb is None:
+            res.status[SOURCE_MASSBANK] = f"not installed: run {mbm.SETUP_COMMAND}"
+            res.missing_setup[SOURCE_MASSBANK] = mbm.SETUP_COMMAND
+            warnings.append(f"MassBank methods index is not installed: run {mbm.SETUP_COMMAND}.")
+        else:
+            _check(mb.index, cfg, "MassBank")
+            res.searched.append(SOURCE_MASSBANK)
+            res.status[SOURCE_MASSBANK] = mb.status_text()
+            res.licences.append(mb.licence_note())
+            extra_libs.append((SOURCE_MASSBANK, SOURCE_MASSBANK, mb, mbm.entries_for_compound, mbm.SETUP_COMMAND))
+
+    if SOURCE_EPA_NIOSH in sources:
+        from mzdesk.methods import epa_niosh
+        epa = epa_niosh.load(cache_dir=epa_dir)
+        if epa is not None:
+            _check(epa.index, cfg, "EPA & NIOSH")
+            res.searched.append(SOURCE_EPA_NIOSH)
+            res.status[SOURCE_EPA_NIOSH] = epa.status_text()
+            res.licences.append(epa.licence_note())
+            extra_libs.append((SOURCE_EPA_NIOSH, SOURCE_EPA_NIOSH, epa, epa_niosh.entries_for_compound, None))
+
+    if SOURCE_GCMS in sources:
+        from mzdesk.methods import gcms_methods
+        gcms = gcms_methods.load(gcms_path)
+        if gcms is None:
+            res.status[SOURCE_GCMS] = f"not installed: run {gcms_methods.SETUP_COMMAND}"
+            res.missing_setup[SOURCE_GCMS] = gcms_methods.SETUP_COMMAND
+            warnings.append(f"GC-MS Metabolomics index is not installed: run {gcms_methods.SETUP_COMMAND}.")
+        else:
+            _check(gcms.index, cfg, "GC-MS Metabolomics")
+            res.searched.append(SOURCE_GCMS)
+            res.status[SOURCE_GCMS] = gcms.status_text()
+            res.licences.append(gcms.licence_note())
+            extra_libs.append((SOURCE_GCMS, SOURCE_GCMS, gcms, gcms_methods.entries_for_compound, gcms_methods.SETUP_COMMAND))
+
+    if SOURCE_FDA_FOOD in sources:
+        from mzdesk.methods import fda_food
+        fda_lib = fda_food.load_fda(cache_dir=fda_dir) if fda_food.DATA_FILE.is_file() else None
+        food_lib = fda_food.load_open_food(food_path)
+        parts_status = []
+        if fda_lib is not None:
+            _check(fda_lib.index, cfg, "FDA")
+            parts_status.append(fda_lib.status_text())
+            res.licences.append(fda_lib.licence_note())
+            extra_libs.append(("FDA", SOURCE_FDA_FOOD, fda_lib, fda_food.entries_for_compound, None))
+        if food_lib is not None:
+            _check(food_lib.index, cfg, "OpenFood")
+            parts_status.append(food_lib.status_text())
+            res.licences.append(food_lib.licence_note())
+            extra_libs.append(("OpenFood", SOURCE_FDA_FOOD, food_lib, fda_food.entries_for_compound, fda_food.SETUP_COMMAND))
+        else:
+            parts_status.append(f"OpenFood optional: run {fda_food.SETUP_COMMAND}")
+        if fda_lib is not None or food_lib is not None:
+            res.searched.append(SOURCE_FDA_FOOD)
+            res.status[SOURCE_FDA_FOOD] = "; ".join(parts_status)
+        else:
+            res.status[SOURCE_FDA_FOOD] = f"not installed: run {fda_food.SETUP_COMMAND}"
+            res.missing_setup[SOURCE_FDA_FOOD] = fda_food.SETUP_COMMAND
+            warnings.append(f"FDA & Food index is not installed: run {fda_food.SETUP_COMMAND}.")
+
+    if SOURCE_PHINT in sources:
+        from mzdesk.methods import phint
+        phi = phint.load(phint_path)
+        if phi is None:
+            res.status[SOURCE_PHINT] = f"not installed (opt-in non-commercial): run {phint.SETUP_COMMAND}"
+            res.missing_setup[SOURCE_PHINT] = phint.SETUP_COMMAND
+            warnings.append(f"WHO Ph.Int. is not installed (CC BY-NC-SA 3.0 IGO, non-commercial use only): run {phint.SETUP_COMMAND}.")
+        else:
+            _check(phi.index, cfg, "WHO Ph.Int.")
+            res.searched.append(SOURCE_PHINT)
+            res.status[SOURCE_PHINT] = phi.status_text()
+            res.licences.append(phi.licence_note())
+            extra_libs.append((SOURCE_PHINT, SOURCE_PHINT, phi, phint.entries_for_compound, phint.SETUP_COMMAND))
+
+    for lib, cmd in [(jp, None), (rep, report.SETUP_COMMAND)] + [(x[2], x[4]) for x in extra_libs]:
         if lib is not None and lib.index.charge_method != q.method:
             warnings.append(f"Charge classes: the query used {q.method}, the {lib.index.meta.get('source')} index {lib.index.charge_method}"
-                            + (f" (rebuild with {report.SETUP_COMMAND} --force after installing MolGpKa)" if lib is rep else "") + ".")
-    _exact(res, q, jp, rep)
-    _similar(res, q, jp, rep)
+                            + (f" (rebuild with {cmd} --force after installing MolGpKa)" if cmd else "") + ".")
+
+    _exact(res, q, jp, rep, extra_libs)
+    _similar(res, q, jp, rep, extra_libs)
     return res
 
 
@@ -216,7 +372,40 @@ def _check(index, cfg, label):
         raise IndexProblem(f"{label}: {exc}") from None
 
 
-def _exact(res, q, jp, rep):
+def _max_rt(rt_text):
+    """Longest RT (min) parsed from an LC retention-time string ('7.09 / 7.31'), or None."""
+    if not rt_text:
+        return None
+    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", str(rt_text))]
+    return max(nums) if nums else None
+
+
+def _is_void_rt(m):
+    """True when an LC method's RT (min) is below MIN_RETAINED_RT (likely unretained near the dead time)."""
+    if not (getattr(m, "is_lc_rt_min", False) or m.source == "RepoRT"):
+        return False
+    rt = _max_rt(m.rt)
+    return rt is not None and rt < MIN_RETAINED_RT
+
+
+def _is_ms_detector(m):
+    det = (m.detector or "").strip().upper()
+    return det.startswith("MS") or det.startswith("HRMS")
+
+
+def _exact_sort_key(item):
+    """Order exact methods: retained MS methods first, then other LC/GC methods (UV/FID/etc.), then likely-unretained void-time LC methods."""
+    idx, m = item
+    if _is_void_rt(m):
+        tier = 2
+    elif _is_ms_detector(m):
+        tier = 0
+    else:
+        tier = 1
+    return (tier, idx)
+
+
+def _exact(res, q, jp, rep, extra_libs=()):
     cfg = res.cfg
     stereo = q.norm.stereo_block
     if jp is not None:
@@ -232,16 +421,40 @@ def _exact(res, q, jp, rep):
             name = rep.index.names[comp] or q.norm.smiles
             datasets = list(_report_datasets(rep, comp).items())
             res.exact_totals["RepoRT"] += len(datasets)
-            for ds_idx, (rts, ik2s) in datasets[:cfg.max_exact_per_source]:
+            # Prefer retained datasets before void-time datasets when capping to max_exact_per_source
+            retained = [(ds_idx, rec) for ds_idx, rec in datasets if max(rec[0], default=0.0) >= MIN_RETAINED_RT]
+            void = [(ds_idx, rec) for ds_idx, rec in datasets if max(rec[0], default=0.0) < MIN_RETAINED_RT]
+            picked = (retained + void)[:cfg.max_exact_per_source]
+            for ds_idx, (rts, ik2s) in picked:
                 res.exact.append(_report_method(rep, ds_idx, rts, name, "exact", None, stereo, ik2s))
             if len(datasets) > cfg.max_exact_per_source:
-                res.warnings.append(f"RepoRT: this compound is in {len(datasets)} datasets; the {cfg.max_exact_per_source} best documented are shown.")
+                res.warnings.append(f"RepoRT: this compound is in {len(datasets)} datasets; the {cfg.max_exact_per_source} best documented (retained first) are shown.")
+
+    # Group extra_libs by logical source_group so FDA + OpenFood share one per-source cap & total under FDA/Food.
+    grouped_methods: dict[str, list[Method]] = {}
+    for _lib_id, src_group, lib, entries_fn, _cmd in extra_libs:
+        for comp in lib.index.exact(q.norm.key14):
+            name = lib.index.names[comp] or q.norm.smiles
+            entries = entries_fn(lib, int(comp))
+            bucket = grouped_methods.setdefault(src_group, [])
+            for e in entries:
+                bucket.append(_dict_method(e, name, "exact", None, stereo))
+    for src_group, ms in grouped_methods.items():
+        short = SHORT_NAME[src_group]
+        res.exact_totals[short] = res.exact_totals.get(short, 0) + len(ms)
+        # Prefer retained MS methods before non-MS, and void-time LC methods last when capping.
+        ordered = [m for _, m in sorted(enumerate(ms), key=_exact_sort_key)]
+        res.exact.extend(ordered[:cfg.max_exact_per_source])
+        if len(ms) > cfg.max_exact_per_source:
+            res.warnings.append(f"{short}: {len(ms)} methods for this compound; the first {cfg.max_exact_per_source} are shown.")
+
+    res.exact = [m for _, m in sorted(enumerate(res.exact), key=_exact_sort_key)]
 
 
 def _ranked(libs, q, cfg):
-    """Similar compounds over all sources, best first, one at a time: yields (key14, {source: compound row}, stats).
+    """Similar compounds over all sources, best first, one at a time: yields (key14, {lib_id: compound row}, stats).
 
-    Each source is scored with one vectorised pass; the sources are merged lazily by score, and a compound found in both is yielded once
+    Each source is scored with one vectorised pass; the sources are merged lazily by score, and a compound found in multiple is yielded once
     (the compound itself is left out).
     """
     per = []
@@ -273,42 +486,77 @@ def _ranked(libs, q, cfg):
                            "q_low": int(lib.index.q_low[c]), "q_neutral": int(lib.index.q_neutral[c])}
 
 
-def _similar(res, q, jp, rep):
+def _similar(res, q, jp, rep, extra_libs=()):
     cfg = res.cfg
-    libs = [(n, lib) for n, lib in ((SOURCE_JP, jp), (SOURCE_REPORT, rep)) if lib is not None]
-    used = {}                                                    # RepoRT dataset index -> similar hits already listed from it
+    libs = []
+    lib_source = {}
+    extra_map = {}
+    if jp is not None:
+        libs.append((SOURCE_JP, jp))
+        lib_source[SOURCE_JP] = SOURCE_JP
+    if rep is not None:
+        libs.append((SOURCE_REPORT, rep))
+        lib_source[SOURCE_REPORT] = SOURCE_REPORT
+    for lib_id, src_group, lib, entries_fn, _cmd in extra_libs:
+        libs.append((lib_id, lib))
+        lib_source[lib_id] = src_group
+        extra_map[lib_id] = (lib, entries_fn)
+    if not libs:
+        return
+
+    used = {}                                                    # dataset/method group_key -> similar hits already listed from it
     for key, parts, c in _ranked(libs, q, cfg):
-        methods, names = [], []
+        names = []
         label = None
+        for lib_id, lib in libs:
+            if lib_id in parts:
+                comp = parts[lib_id]
+                names.append(lib.index.names[comp])
+                label = label or lib.index.smiles[comp]
+        name = next((n for n in names if n and not ci.is_id_like(n)), None) or next((n for n in names if n), None) or label
+
+        # Build per-lib candidate queues (method, group_key_or_None) so multiple matching sources contribute round-robin.
+        queues = []
         if SOURCE_JP in parts:
             comp = parts[SOURCE_JP]
-            names.append(jp.index.names[comp])
-            label = label or jp.index.smiles[comp]
             groups, _ik2_of, role_of = _jp_groups(jp, comp)
-            methods += [_jp_method(jp, g, "", "similar", c["score"], role_of=role_of) for g in groups]
-        report_hits = []
+            queues.append([(_jp_method(jp, g, name, "similar", c["score"], role_of=role_of), None) for g in groups])
         if SOURCE_REPORT in parts:
             comp = parts[SOURCE_REPORT]
-            names.append(rep.index.names[comp])
-            label = label or rep.index.smiles[comp]
             report_hits = sorted(((ds, rts) for ds, (rts, _k) in _report_datasets(rep, comp).items()),
-                                 key=lambda h: (used.get(h[0], 0), report.metadata_gaps(rep.datasets[h[0]]), h[0]))
-        name = next((n for n in names if n and not ci.is_id_like(n)), None) or next((n for n in names if n), None) or label
-        for m in methods:
-            m.compound = name
-        methods = methods[:cfg.max_methods_per_similar]
-        for ds, rts in report_hits:
-            if len(methods) >= cfg.max_methods_per_similar:
-                break
-            if used.get(ds, 0) >= cfg.max_similar_per_dataset:
+                                 key=lambda h: (used.get(("RepoRT", h[0]), 0), report.metadata_gaps(rep.datasets[h[0]]), h[0]))
+            queues.append([(_report_method(rep, ds, rts, name, "similar", c["score"]), ("RepoRT", ds)) for ds, rts in report_hits])
+        for lib_id, (lib, entries_fn) in extra_map.items():
+            if lib_id not in parts:
                 continue
-            used[ds] = used.get(ds, 0) + 1
-            methods.append(_report_method(rep, ds, rts, name, "similar", c["score"]))
+            comp = parts[lib_id]
+            entries = entries_fn(lib, comp)
+            indexed = [(e, e.get("group_key"), i) for i, e in enumerate(entries)]
+            indexed.sort(key=lambda item: (used.get(item[1], 0) if item[1] is not None else 0, item[2]))
+            queues.append([(_dict_method(e, name, "similar", c["score"]), gk) for e, gk, _ in indexed])
+
+        methods = []
+        while len(methods) < cfg.max_methods_per_similar and any(queues):
+            progressed = False
+            for q_items in queues:
+                while q_items and len(methods) < cfg.max_methods_per_similar:
+                    m, gk = q_items.pop(0)
+                    if gk is not None and used.get(gk, 0) >= cfg.max_similar_per_dataset:
+                        continue
+                    if gk is not None:
+                        used[gk] = used.get(gk, 0) + 1
+                    methods.append(m)
+                    progressed = True
+                    break
+            if not progressed:
+                break
+
         if not methods:
             continue
+        matched_sources = {lib_source[lid] for lid in parts}
         res.similar.append(SimilarCompound(name=name, smiles=label, key14=key, score=c["score"], tanimoto=c["tanimoto"], d_logp=c["d_logp"],
                                            d_tpsa=c["d_tpsa"], d_mw=c["d_mw"], q_low=c["q_low"], q_neutral=c["q_neutral"],
-                                           sources=[s for s in SOURCES if s in parts], methods=methods))
+                                           sources=[s for s in SOURCES if s in matched_sources], methods=methods))
         if len(res.similar) >= cfg.max_similar:
             break
 
@@ -323,8 +571,12 @@ def _signed(v, nd):
     return f"{'+' if r >= 0 else '−'}{abs(r):.{nd}f}"
 
 
+def _short(src):
+    return SHORT_NAME.get(src, src)
+
+
 def _where(sources):
-    return " + ".join("JP18" if x == SOURCE_JP else x for x in sources)
+    return " + ".join(_short(x) for x in sources)
 
 
 def _match_notes(m):
@@ -352,12 +604,17 @@ def _phase_cell(mobile):
 
 
 def _method_row(m, compound):
-    """Source badge, Test / dataset (linked to the JP page or the DOI), Column, Mobile phase, Detector, RT; the row's "?" has the rest."""
+    """Source badge, Test / dataset (linked to the reference / DOI), Column, Mobile phase, Detector, RT / RI; the row's "?" has the rest."""
     text = m.label
     if m.monograph and m.monograph.strip().lower() != (compound or "").strip().lower():
         text = f"{m.monograph}: {text}"
-    badge = bl.badge("JP18", "jp") if m.source == "JP18" else bl.badge(m.source, "report")
-    return bl.row([badge, bl.link(text, m.reference[1]), m.column, _phase_cell(m.mobile), m.detector, m.rt or MISSING], help=_match_notes(m) + m.help)
+    tone = m.badge_tone or ("jp" if m.source == "JP18" else "report")
+    badge = bl.badge(m.source, tone)
+    if _is_void_rt(m):
+        rt_cell = bl.hinted(f"{m.rt} (void?)", f"RT < {MIN_RETAINED_RT:g} min: likely elutes near the void volume (poorly retained).")
+    else:
+        rt_cell = m.rt or MISSING
+    return bl.row([badge, bl.link(text, m.reference[1]), m.column, _phase_cell(m.mobile), m.detector, rt_cell], help=_match_notes(m) + m.help)
 
 
 def _title(name):
@@ -380,10 +637,16 @@ def page_outputs(res):
         match = {"value": "similar", "note": f"best: {best.name} ({best.score:.2f})"}
     else:
         match = {"value": "none", "note": f"no compound with score ≥ {cfg.min_score:g} and Tanimoto ≥ {cfg.min_structure:g}"}
-    searched = ", ".join(("JP18" if s == SOURCE_JP else s) for s in res.searched) or MISSING
-    sources_note = f"RepoRT not installed: run {report.SETUP_COMMAND}" if res.report_installed is False else ""
+    searched = ", ".join(_short(s) for s in res.searched) or MISSING
+    if len(res.missing_setup) == 1:
+        miss_src, miss_cmd = next(iter(res.missing_setup.items()))
+        sources_note = f"{_short(miss_src)} not installed: run {miss_cmd}"
+    elif len(res.missing_setup) > 1:
+        sources_note = f"{', '.join(_short(s) for s in res.missing_setup)} not installed (see ? for setup commands)"
+    else:
+        sources_note = ""
     groups = [bl.group(_title(s.name), [_method_row(m, s.name) for m in s.methods], meta=f"{s.score:.2f} · {len(s.methods)} method{'' if len(s.methods) == 1 else 's'}",
-                       help=_similar_help(s, res)) for s in res.similar]
+                       help=_similar_help(s, res), smiles=s.smiles) for s in res.similar]
     return {
         "summary": {"values": {
             "Match": match,
@@ -418,11 +681,12 @@ def _similar_help(s, res):
 
 def _sources_help(res):
     """What was searched (counts, commit) and the licence / citation of each source (the "?" of the Sources card)."""
-    items = [f"{'JP18' if s == SOURCE_JP else s}: {t}" for s, t in res.status.items()]
+    items = [f"{_short(s)}: {t}" for s, t in res.status.items()]
     if SOURCE_JP in res.searched:
         items.append(jp18.LICENCE_NOTE)
     if res.report_installed:
         items.append(f"Data: RepoRT (Kretschmer et al., Nat. Methods 2024), {report.LICENCE}; commit {res.report_commit[:10]}, {res.n_datasets} datasets.")
     elif res.report_installed is False:
         items.append(f"RepoRT is not installed: run {report.SETUP_COMMAND}.")
+    items.extend(res.licences)
     return items

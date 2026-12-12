@@ -329,7 +329,7 @@ def test_page_runs_without_molgpka_and_without_neims(monkeypatch):
 def test_spec_page_is_live_with_the_requested_inputs_and_outputs():
     m = next(m for m in MODULES if m["id"] == "ionization")
     assert m["live"] and m["subgroup"] == "detectability"
-    assert m["one_liner"] == "Compound + pH → ESI polarity and EI usability"
+    assert m["one_liner"] == "Compound + pH → ESI polarity, APCI / APPI and EI usability"
     ids = [f["id"] for f in m["inputs"]]
     assert ids == ["structure", "ph"] and "platform" not in ids
     ph = m["inputs"][1]
@@ -351,9 +351,10 @@ def test_page_outputs_for_lidocaine():
     out = body["outputs"]
     assert set(out) == {"chips", "sites_structure", "rule_hits"}
     chips = out["chips"]["chips"]
-    assert [c["label"] for c in chips] == ["Polarity", "ESI+", f"ESI{MINUS}", "EI", "M+•"]
-    pol, esi_pos, esi_neg, ei, ion = chips
+    assert [c["label"] for c in chips] == ["Polarity", "ESI+", f"ESI{MINUS}", "APCI / APPI", "EI", "M+•"]
+    pol, esi_pos, esi_neg, apci, ei, ion = chips
     assert (esi_pos["level"], esi_pos["value"]) == ("good", "strong") and (esi_neg["level"], esi_neg["value"]) == ("poor", "weak")
+    assert apci["label"] == "APCI / APPI" and apci["help"]
     assert "N3" in esi_pos["help"] and "pKa" in esi_pos["help"]                          # the deciding reason is the chip's help
     assert (ei["level"], ei["value"]) == ("good", "usable") and "small molecule" in _help(ei)[0]
     assert ion["level"] in ("good", "possible", "poor") and ion["value"] in ("visible", "weak", "not expected") and "NEIMS" in _help(ion)[0]
@@ -370,9 +371,12 @@ def test_page_outputs_for_lidocaine():
 def test_derivatization_note_and_not_gc_amenable_note():
     chips = _chips(GLUCOSE)
     assert (chips["EI"]["level"], chips["EI"]["value"]) == ("possible", "after derivatization")
-    assert chips["M+•"]["value"].endswith("(underivatized)") and any("underivatized molecule" in h for h in _help(chips["M+•"]))
+    assert "(MeOx + TMS)" in chips["M+•"]["value"] and any("MeOx + TMS derivative" in h for h in _help(chips["M+•"]))
     hits = _run(GLUCOSE).json()["outputs"]["rule_hits"]["items"]
-    assert any("NEIMS predicts the underivatized molecule" in t for t in hits)
+    assert any("MeOx + TMS" in t for t in hits)
+    # Low-polarity sterol gets APCI+ good on the Ionization page
+    chol = _chips("C[C@H](CCCC(C)C)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CC=C4[C@@]3(CC[C@@H](C4)O)C)C")
+    assert chol["APCI / APPI"]["level"] == "good" and chol["APCI / APPI"]["value"] == "APCI+"
     choline = _chips("C[N+](C)(C)CCO")
     assert (choline["EI"]["level"], choline["EI"]["value"]) == ("poor", "not usable")
     assert choline["M+•"]["value"].endswith("(hypothetical)") and any("not GC-amenable" in h for h in _help(choline["M+•"]))
@@ -512,7 +516,8 @@ LC_HITS = [
     ("choline", "C[N+](C)(C)CCO", P, (S,), (W,), "quaternary ammonium: permanent cation, no acid"),
     ("carnitine", "C[N+](C)(C)CC(O)CC([O-])=O", P, (S,), (W,), "quaternary N+ with a carboxylate counterion: no [M−H]−"),
     ("tetramethylammonium", "C[N+](C)(C)C", P, (S,), (W,), "quaternary ammonium"),
-    ("phosphatidylcholine 32:0", PC, P, (S,), (W, M), "permanent cation; the phosphate is the counterion, ESI− only as anion adducts"),
+    ("phosphatidylcholine 32:0", PC, (P, B), (S,), (M,), "permanent cation; also detected routinely in ESI− as formate/acetate anion adducts"),
+    ("metformin", "CN(C)C(=N)NC(N)=N", P, (S,), (W,), "biguanide, pKa 12.4: positive mode only (pseudo-acid guanidine NH filtered)"),
     # hydrocarbons / nonpolar
     ("pyrene", "c1cc2ccc3cccc4ccc(c1)c2c34", O, (W,), (W,), "PAH, no heteroatom: nothing to protonate or deprotonate (APPI / APCI territory)"),
     ("naphthalene", "c1ccc2ccccc2c1", O, (W,), (W,), "aromatic hydrocarbon"),
@@ -542,8 +547,6 @@ LC_MISSES = [
      "Refinement A: the acid (pKa 2.6) caps the weakly basic amide / lactam route at weak, so the polarity is -"),
     ("hydrochlorothiazide", "NS(=O)(=O)c1cc2c(NCNS2(=O)=O)cc1Cl", N, (W,), (M, S), "[M−H]− is the standard mode (sulfonamide NH pKa 7.9 and 9.2), positive mode is poor",
      "MolGpKa gives the ring aniline-type N a base pKa of 2.1 (partly protonated at pH 2.7), so ESI+ is moderate and the polarity both"),
-    ("metformin", "CN(C)C(=N)NC(N)=N", P, (S,), (W,), "biguanide, pKa 12.4: positive mode only",
-     "MolGpKa predicts an acid site pKa 9.9 on a guanidine NH (real pKa above 13), so ESI− is moderate and the polarity both"),
     ("estradiol", "C[C@]12CC[C@H]3[C@H]([C@@H]1CC[C@@H]2O)CCc1cc(O)ccc13", N, (W,), (M,), "phenol: negative mode is the usual one for underivatized estrogens, sensitivity modest",
      "MolGpKa phenol pKa 10.1 sits just above the pKa 10 cut-off, so ESI− is weak and the polarity poor (borderline)"),
 ]

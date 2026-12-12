@@ -17,7 +17,7 @@ weight_base.pth，由 pka_setup.py 一次性转成 numpy。这里按原代码的
 原代码的氢键供体 / 受体两个特征因为 `int in list-of-tuples` 永远为 False，训练时也是如此，所以这里这两列恒为 0。
 """
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache, wraps
 
 import numpy as np
@@ -200,7 +200,7 @@ def prepare(smiles):
     fixed = sum(a.GetFormalCharge() for a in charged)
     permanent = any(not any(n.GetFormalCharge() * a.GetFormalCharge() < 0 for n in a.GetNeighbors()) for a in charged)
     if permanent:
-        notes.append(f"Permanent charge (net {fixed:+d}, e.g. quaternary N+): counted as fixed; no uncharged form, so logD is not defined.")
+        notes.append(f"Permanent charge (net {fixed:+d}, e.g. quaternary N+): counted as fixed; logD uses an ionic-partition estimate.")
     return Prepared(mol=mol, notes=notes, fixed_charge=fixed, permanent=permanent)
 
 
@@ -292,6 +292,125 @@ def drop_nonbasic_sites(mol, sites):
     return kept, dropped
 
 
+# ---------------------------------------------------------------- Detectability post-processing (pKa coupling & edge groups)
+# Used by Detectability modules (Separation, Ionization, Adducts, Platform, Targeted Method); NOT used by raw predict_sites() or rerank.
+_PHOSPHATE_DI_OH = Chem.MolFromSmarts("[PX4](=[OX1])([OX2H1])[OX2H1]")
+_GUANIDINE_NH = Chem.MolFromSmarts("[#7;H1,H2]~[#6;!$(C=[O,S])](~[#7])~[#7]")
+_GUANIDINE_ANY_N = Chem.MolFromSmarts("[#7]~[#6;!$(C=[O,S])](~[#7])~[#7]")
+_ARYL_PIPERAZINE_N = Chem.MolFromSmarts("[NX3;r6](a)[CX4;r6][CX4;r6][NX3;r6][CX4;r6][CX4;r6]")
+_BORONIC_OH = Chem.MolFromSmarts("[OX2H1][#5]")
+
+PHOSPHATE_PKA2_SHIFT = 4.5          # second OH on the same P atom deprotonates ~4.5 pKa units higher (AMP/ATP pKa1 ~1.5, pKa2 ~6.0-6.5)
+ARYL_PIPERAZINE_CAP = 2.5           # aryl-attached piperazine N next to another basic piperazine N (e.g. fluoroquinolones)
+BORONIC_TEXTBOOK_PKA = 7.0          # boronic acid / benzoxaborole B-OH (e.g. crisaborole)
+
+# Finite-ion logD penalties (log10 units below neutral logP; Crippen logP on permanent ions already includes a partial charge penalty)
+LOGD_ZWITTERION_PENALTY = 2.0
+LOGD_ION_PENALTY = 3.2
+LOGD_PERM_ZWIT_PENALTY = 1.5
+LOGD_PERM_ION_PENALTY = 2.5
+
+
+def adjust_sites(mol, sites):
+    """Apply chemical coupling and edge-group fixes -> (sites, extra_ignored, notes).
+
+    1. Phosphate / phosphonate di-OH on the same P: shift the second pKa up by PHOSPHATE_PKA2_SHIFT.
+    2. Strong guanidine / biguanide / amidine bases (pKa >= 9): drop pseudo-acidic NH on the guanidine core (e.g. metformin).
+    3. Aryl-attached piperazine N alongside another basic piperazine N: cap its pKa at ARYL_PIPERAZINE_CAP.
+    4. Boronic acid / benzoxaborole B-OH: add a textbook acid site at BORONIC_TEXTBOOK_PKA if missing.
+    """
+    out = [replace(s) for s in sites]
+    dropped, notes = [], []
+
+    # 1. Drop pseudo-acidic NH on strong guanidine / biguanide cores
+    guan_atoms = {i for m in mol.GetSubstructMatches(_GUANIDINE_ANY_N, uniquify=False) for i in m}
+    guan_nh = {m[0] for m in mol.GetSubstructMatches(_GUANIDINE_NH, uniquify=False)}
+    has_strong_guan = any(s.kind == "base" and s.atom in guan_atoms and s.pka >= 8.5 for s in out)
+    if has_strong_guan and guan_nh:
+        kept = []
+        for s in out:
+            if s.kind == "acid" and s.atom in guan_nh:
+                dropped.append((s, "guanidine / biguanide NH (not acidic in ESI−)"))
+            else:
+                kept.append(s)
+        out = kept
+
+    # 2. Phosphate / phosphonate di-OH electrostatic coupling (pKa1 / pKa2 on the same P)
+    seen_p = set()
+    for m in mol.GetSubstructMatches(_PHOSPHATE_DI_OH):
+        p_idx = m[0]
+        if p_idx in seen_p:
+            continue
+        seen_p.add(p_idx)
+        oh_atoms = {n.GetIdx() for n in mol.GetAtomWithIdx(p_idx).GetNeighbors()
+                    if n.GetAtomicNum() == 8 and n.GetTotalNumHs() >= 1}
+        matched = sorted((s for s in out if s.kind == "acid" and s.atom in oh_atoms), key=lambda s: (s.pka, s.atom))
+        if len(matched) >= 2 and matched[1].pka < matched[0].pka + PHOSPHATE_PKA2_SHIFT - 0.5:
+            old = matched[1].pka
+            matched[1].pka = round(matched[0].pka + PHOSPHATE_PKA2_SHIFT, 2)
+            notes.append(f"{matched[1].label} (second P–OH on P{p_idx + 1}): coupled pKa2 adjusted from {old:.1f} to {matched[1].pka:.1f}.")
+
+    # 3. Aryl-piperazine N alongside another basic ring N (fluoroquinolones like ciprofloxacin)
+    aryl_pip = {m[0] for m in mol.GetSubstructMatches(_ARYL_PIPERAZINE_N)}
+    if aryl_pip:
+        for s in out:
+            if s.kind == "base" and s.atom in aryl_pip and s.pka > ARYL_PIPERAZINE_CAP + 1.5:
+                old = s.pka
+                s.pka = ARYL_PIPERAZINE_CAP
+                notes.append(f"{s.label} (aryl-piperazine N): basicity adjusted from {old:.1f} to {s.pka:.1f} (ring conjugation + coupling).")
+
+    # 4. Boronic acid / benzoxaborole B-OH (outside MolGpKa's element set)
+    existing_acids = {s.atom for s in out if s.kind == "acid"}
+    for m in mol.GetSubstructMatches(_BORONIC_OH):
+        o_idx = m[0]
+        if o_idx not in existing_acids:
+            existing_acids.add(o_idx)
+            site = Site(atom=o_idx, element="O", kind="acid", pka=BORONIC_TEXTBOOK_PKA)
+            out.append(site)
+            notes.append(f"{site.label} (boronic acid / borole B–OH): textbook acid pKa {BORONIC_TEXTBOOK_PKA:.1f} added (B is outside MolGpKa).")
+
+    return sorted(out, key=lambda s: (s.pka, s.atom)), dropped, notes
+
+
+def compute_logd(logp, charges, dist, f_neutral, permanent=False):
+    """Finite-ion logD over a pH grid (or single pH row) using log-sum-exp to prevent underflow.
+
+    Neutral molecules partition at logP; zwitterions at logP - LOGD_ZWITTERION_PENALTY; net charged ions at logP - LOGD_ION_PENALTY * |q|.
+    Permanently charged molecules use smaller offsets from RDKit Crippen logP (which already penalizes the formal charge).
+    """
+    dist = np.atleast_2d(np.asarray(dist, dtype=float))
+    f_neutral = np.atleast_1d(np.asarray(f_neutral, dtype=float))
+    charges = np.asarray(charges, dtype=int)
+    n_ph = dist.shape[0]
+    terms = []
+    if permanent:
+        for j, q in enumerate(charges):
+            w = dist[:, j]
+            eff_lp = logp - (LOGD_PERM_ZWIT_PENALTY if q == 0 else LOGD_PERM_ION_PENALTY * abs(int(q)))
+            terms.append((w, eff_lp))
+    else:
+        terms.append((f_neutral, logp))
+        zero_idx = np.where(charges == 0)[0]
+        if len(zero_idx):
+            f_zwit = np.maximum(0.0, dist[:, zero_idx[0]] - f_neutral)
+            terms.append((f_zwit, logp - LOGD_ZWITTERION_PENALTY))
+        for j, q in enumerate(charges):
+            if q == 0:
+                continue
+            terms.append((dist[:, j], logp - LOGD_ION_PENALTY * abs(int(q))))
+    # log10(sum(w_k * 10**lp_k)) computed safely via shift by max exponent
+    exps = np.full((len(terms), n_ph), -np.inf, dtype=float)
+    for k, (w, lp) in enumerate(terms):
+        mask = w > 0
+        if np.any(mask):
+            exps[k, mask] = np.log10(w[mask]) + lp
+    m = np.max(exps, axis=0)
+    with np.errstate(invalid="ignore"):
+        total = np.sum(np.where(np.isfinite(exps), 10.0 ** (exps - m[None, :]), 0.0), axis=0)
+        out = np.where(np.isfinite(m) & (total > 0), m + np.log10(np.where(total > 0, total, 1.0)), np.nan)
+    return out
+
+
 # ---------------------------------------------------------------- Henderson-Hasselbalch, independent sites
 def charged_fraction(site, ph):
     """Fraction of molecules with this site ionized: acid -> A- (charge -1), base -> BH+ (charge +1)."""
@@ -347,15 +466,18 @@ class Analysis:
     dist: np.ndarray               # P(net charge) at each grid pH
     mean_charge: np.ndarray        # expected net charge on the grid
     f_neutral: np.ndarray          # fraction fully uncharged on the grid (0 when permanent)
-    logd: np.ndarray               # logP + log10(f_neutral) on the grid; NaN when permanent or f_neutral underflows
+    logd: np.ndarray               # finite-ion logD on the grid
+    adjustments: list = field(default_factory=list)   # site coupling / edge-group adjustment notes
+    method: str = "MolGpKa"        # "MolGpKa" | "functional groups"
 
     def at(self, ph):
-        """State at one pH: {"charge", "p_charge", "f_neutral", "logd", "mean_charge", "dist"} (logd None when not defined)."""
+        """State at one pH: {"charge", "p_charge", "f_neutral", "logd", "mean_charge", "dist"}."""
         charges, dist, uncharged = charge_states(self.sites, [ph], self.fixed_charge)
         f = 0.0 if self.permanent else float(uncharged[0])
         k = int(np.argmax(dist[0]))
+        ld = float(compute_logd(self.logp, charges, dist, [f], self.permanent)[0])
         return {"charge": int(charges[k]), "p_charge": float(dist[0, k]), "f_neutral": f,
-                "logd": (self.logp + float(np.log10(f))) if f > 0 else None,
+                "logd": ld if np.isfinite(ld) else None,
                 "mean_charge": float(dist[0] @ charges), "charges": charges, "dist": dist[0]}
 
 
@@ -376,17 +498,35 @@ def _stereo(mol):
     return len(centres), 0, Chem.MolToSmiles(mirror) == Chem.MolToSmiles(mol)
 
 
-def analyze(smiles):
-    """SMILES -> Analysis (pKa sites, curves over pH 0-14, logP / TPSA / MW, stereocentres). Raises ValueError / PkaError."""
-    prep = prepare(smiles)
-    sites, ignored = drop_nonbasic_sites(prep.mol, predict_sites(prep.mol))
+def _build_analysis(prep, sites, ignored, adjustments, method="MolGpKa"):
     charges, dist, uncharged = charge_states(sites, PH_GRID, prep.fixed_charge)
     logp = crippen_logp(prep.mol)
     f = np.zeros_like(uncharged) if prep.permanent else uncharged
-    with np.errstate(divide="ignore"):
-        logd = np.where(f > 0, logp + np.log10(np.where(f > 0, f, 1.0)), np.nan)
+    logd = compute_logd(logp, charges, dist, f, prep.permanent)
     n_stereo, n_unassigned, meso = _stereo(prep.mol)
     return Analysis(mol=prep.mol, notes=prep.notes, sites=sites, ignored=ignored, fixed_charge=prep.fixed_charge, permanent=prep.permanent,
                     logp=logp, tpsa=float(rdMolDescriptors.CalcTPSA(prep.mol)), mw=float(Descriptors.MolWt(prep.mol)),
                     n_stereo=n_stereo, n_unassigned=n_unassigned, meso=meso, charges=charges, ph=PH_GRID, dist=dist,
-                    mean_charge=dist @ charges, f_neutral=f, logd=logd)
+                    mean_charge=dist @ charges, f_neutral=f, logd=logd, adjustments=adjustments, method=method)
+
+
+def analyze(smiles):
+    """SMILES -> Analysis (pKa sites with coupling adjustments, finite-ion logD curves over pH 0-14, logP / TPSA / MW, stereocentres).
+    Raises ValueError / PkaError."""
+    prep = prepare(smiles)
+    sites, ignored = drop_nonbasic_sites(prep.mol, predict_sites(prep.mol))
+    sites, extra_ignored, adjustments = adjust_sites(prep.mol, sites)
+    return _build_analysis(prep, sites, ignored + extra_ignored, adjustments, method="MolGpKa")
+
+
+def analyze_with_fallback(smiles):
+    """Like analyze(), falling back to functional-group textbook pKa when MolGpKa weights are missing."""
+    try:
+        return analyze(smiles)
+    except PkaError as exc:
+        from mzdesk.platform_fit import ionization_rules as ir
+        prep = prepare(smiles)
+        prep.notes.append(f"MolGpKa weights unavailable ({exc}): textbook functional-group pKa values are used.")
+        raw = ir.group_sites(prep.mol)
+        sites, extra_ignored, adjustments = adjust_sites(prep.mol, raw)
+        return _build_analysis(prep, sites, extra_ignored, adjustments, method="functional groups")

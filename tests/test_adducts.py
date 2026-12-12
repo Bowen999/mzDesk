@@ -450,3 +450,24 @@ def test_mz_matches_the_theoretical_mz_page(name, polarity, additive, adduct):
     assert ours[adduct][2] == theirs[adduct][1] and ours[adduct][1] == theirs[adduct][0]
     shared = set(ours) & set(theirs)
     assert len(shared) >= 2 and all(ours[a][2] == theirs[a][1] for a in shared)
+
+
+@needs_weights
+def test_new_additives_tfa_suppression_custom_ph_and_b_se_elements():
+    assert len(ar.ADDITIVES) == 9
+    # TFA suppresses ESI- and emits warning
+    ibu_fa = ar.predict("CC(C)Cc1ccc(cc1)C(C)C(=O)O", "Negative", "Formic acid")
+    ibu_tfa = ar.predict("CC(C)Cc1ccc(cc1)C(C)C(=O)O", "Negative", "TFA (0.1%)")
+    assert ibu_tfa.best["-"].score < ibu_fa.best["-"].score * 0.5 and ibu_tfa.best["-"].likelihood != "high"
+    assert any("TFA" in w for w in ibu_tfa.warnings)
+    # Custom pH override via API
+    r = _run({"structure": _smiles(S["caffeine"]), "ion_mode": "Positive", "additive": "Ammonium formate", "ph": 3.5})
+    assert r.status_code == 200 and any("pH 3.5" in n for n in r.json()["outputs"]["rule_hits"]["items"])
+    # Boron (Crisaborole) and Selenium (Selenomethionine) compute exact m/z without msbuddy_engine failure
+    cris = ar.predict("B1(C2=C(CO1)C=C(C=C2)OC3=CC=C(C=C3)C#N)O", "Negative", "Formic acid")
+    assert cris.best["-"].adduct == "[M-H]-" and abs(cris.best["-"].mz - 250.0681) < 0.001
+    se_met = ar.predict("C[Se]CC[C@H](N)C(=O)O", "Positive", "Formic acid")
+    assert se_met.best["+"].adduct == "[M+H]+" and abs(se_met.best["+"].mz - 198.0028) < 0.001
+    # Metformin has no false high ESI- deprotonation
+    met = ar.predict("CN(C)C(=N)NC(=N)N", "Negative", "Formic acid")
+    assert met.best["-"] is None or met.best["-"].likelihood == "low"

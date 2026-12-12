@@ -23,8 +23,9 @@ def run_adducts(inputs):
         raise InputError(f"Mobile phase additive must be one of {', '.join(ar.ADDITIVES)}.")
     alkali = inputs.get("alkali")
     alkali = True if alkali is None else bool(alkali)
+    ph = common.number(inputs, "ph", "Mobile phase pH", default=None, minimum=0.0, maximum=14.0)
     try:
-        res = ar.predict(smiles, mode, add, alkali)
+        res = ar.predict(smiles, mode, add, alkali, ph=ph)
     except ValueError as exc:
         raise InputError(f"Structure: {exc}") from None
 

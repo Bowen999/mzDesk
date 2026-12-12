@@ -14,6 +14,8 @@ Instrument: Any = the best platform overall; LC-MS or GC-MS = judge only that pl
 from __future__ import annotations
 
 import copy
+import csv
+import io
 import logging
 import re
 from dataclasses import dataclass, field
@@ -23,7 +25,7 @@ from mzdesk.api import common
 from mzdesk.api.common import InputError
 from mzdesk.spec import MODULES, PIPELINES, TARGETED_INSTRUMENTS
 from mzdesk.workflows import targeted_rules as rules
-from mzdesk.workflows.common import STATUS_DONE, STATUS_SKIPPED, StepRunner, make_answer, make_result, table_block
+from mzdesk.workflows.common import STATUS_DONE, STATUS_SKIPPED, StepRunner, block, make_answer, make_result, table_block
 
 log = logging.getLogger("mzdesk.workflows")
 
@@ -46,14 +48,16 @@ NA = rules.NOT_AVAILABLE
 @dataclass
 class Query:
     """The form, parsed. smiles is the resolved structure (a name or ID is looked up in parse_inputs, online); name is what the user typed in
-    Name / ID mode, else "". ph is DEFAULT_PH when blank (ph_given False). additive is one of adduct_rules.ADDITIVES, instrument one of
-    spec.TARGETED_INSTRUMENTS."""
+    Name / ID mode, else "". ph defaults to the chosen additive's typical aqueous pH when blank (ph_given False). additive is one of
+    adduct_rules.ADDITIVES, instrument one of spec.TARGETED_INSTRUMENTS."""
     smiles: str
     name: str = ""
     ph: float = DEFAULT_PH
     ph_given: bool = False
     additive: str = DEFAULT_ADDITIVE
     instrument: str = "Any"
+    alkali: bool = True
+    skip_lookup: bool = False
     warnings: list = field(default_factory=list)
 
 
@@ -70,10 +74,15 @@ def parse_inputs(inputs):
     if additive not in adduct_rules.ADDITIVES:
         raise InputError(f"Mobile-phase additive must be one of: {', '.join(adduct_rules.ADDITIVES)}.")
     instrument = common.text(inputs, "instrument") or TARGETED_INSTRUMENTS[0]
+    if instrument == "LC-MS":
+        instrument = "LC-MS (ESI)"
     if instrument not in TARGETED_INSTRUMENTS:
         raise InputError(f"Instrument must be one of: {', '.join(TARGETED_INSTRUMENTS)}.")
-    return Query(smiles=found["smiles"], name=name, ph=DEFAULT_PH if ph is None else ph, ph_given=ph is not None, additive=additive,
-                 instrument=instrument, warnings=warnings)
+    alkali_raw = inputs.get("alkali")
+    alkali = True if alkali_raw is None else bool(alkali_raw)
+    default_ph = adduct_rules.additive(additive).ph
+    return Query(smiles=found["smiles"], name=name, ph=default_ph if ph is None else ph, ph_given=ph is not None,
+                 additive=additive, instrument=instrument, alkali=alkali, warnings=warnings)
 
 
 # ---------------------------------------------------------------- helpers
@@ -125,11 +134,14 @@ def step_identity(q):
     ident = {"name": q.name, "formula": rdMolDescriptors.CalcMolFormula(mol), "mass": rdMolDescriptors.CalcExactMolWt(mol), "inchikey": key,
              "cid": None, "ids": {}, "links": {}, "online": False}
     problem = ""
-    try:
-        r = _lookup(key, q.smiles)
-    except Exception as exc:    # noqa: BLE001 - offline or any lookup failure must not stop the workflow
-        log.info("identity lookup failed: %s", exc)
-        r, problem = None, " ".join(str(exc).split())
+    if q.skip_lookup:
+        r, problem = None, "skipped in batch mode"
+    else:
+        try:
+            r = _lookup(key, q.smiles)
+        except Exception as exc:    # noqa: BLE001 - offline or any lookup failure must not stop the workflow
+            log.info("identity lookup failed: %s", exc)
+            r, problem = None, " ".join(str(exc).split())
     if r is not None:
         ident.update(name=r.name or q.name, inchikey=r.inchikey or key, cid=r.cid, ids=dict(r.ids), links=dict(r.links), online=r.cid is not None)
         if r.cid is None:
@@ -154,52 +166,84 @@ def step_identity(q):
 
 # ---------------------------------------------------------------- step 2: Platform
 def step_platform(q):
-    """The four Platform tiles (Lipidomics, Metabolomics, CIL Metabolomics, GC-MS) and the verdicts behind the decisions. The verdicts are those of the
-    neutral form of the largest fragment (a salt or mixture is analysed by its main component)."""
+    """The six Platform tiles (RP LC-MS, HILIC LC-MS, Lipidomics, CIL Metabolomics, LC-APCI / APPI, GC-MS) and shared assessment objects."""
     from rdkit import Chem
 
-    from mzdesk.api.runners import structure
+    from mzdesk.api.runners import structure as struct_runner
     from mzdesk.platform_fit import derivatization as deriv
-    from mzdesk.platform_fit import ionization_rules as ir
+    from mzdesk.platform_fit import platform_engine as pe_plat
 
-    gc, mol = ir.gc_verdict(q.smiles)
-    main = Chem.MolToSmiles(mol)
-    if Chem.MolFromSmiles(main) is None:             # an odd structure (organometallic ...) may not survive the round trip: keep the input
+    res = pe_plat.assess(q.smiles, ph=q.ph)
+    main = Chem.MolToSmiles(res.mol)
+    if Chem.MolFromSmiles(main) is None:
         main = q.smiles
-    out = structure.run_platform_fit(_inputs(main))["outputs"]
-    tiles = {t["label"]: t for t in out["platform"]["tiles"]}
-    groups = deriv.find_groups(mol)
-    cil = deriv.cil_assess(groups)
-    option = deriv.gc_option(mol, groups)
-    lipid, metabolite = tiles["Lipidomics"]["status"] == "yes", tiles["Metabolomics"]["status"] == "yes"
-    channels = [(short, deriv.reagent_label(opt).split(" · ", 1)[1]) for short, opt in zip(cil["short"], cil["options"])]
-    value = {"gc": gc, "cil": cil, "channels": channels, "gc_option": option, "gc_reagent": deriv.REAGENTS[option][0], "lipid": lipid,
-             "metabolite": metabolite, "omics": rules.omics_label(lipid, metabolite), "main_smiles": main, "reactions": out.get("reactions")}
-    note = (value["omics"] or "outside lipidomics and metabolomics") + f"; GC-MS {gc['gc']}; CIL " + ("yes" if cil["cil"] else "no")
-    return STATUS_DONE, note, [_module_block("platform_fit", "platform", out["platform"], "platform")], value
+    wanted = list(res.cil["options"]) + ([res.gc_option] if res.gc["gc"] != "no" else [])
+    reactions = {"options": []}
+    if wanted:
+        derived = deriv.derive(main, wanted)
+        opts = struct_runner._reaction_options(derived["results"], detail=True, mol=derived["mol"], groups=derived["groups"])
+        if opts:
+            svg = deriv.highlight_svg(derived["mol"], deriv.reacting_groups(derived["results"], derived["groups"]))
+            reactions = blk.reaction_data(opts, svg=svg)
+    channels = [(short, deriv.reagent_label(opt).split(" · ", 1)[1]) for short, opt in zip(res.cil["short"], res.cil["options"])]
+    lipid = res.lipid_status in ("yes", "partial")
+    metabolite = res.rp_status in ("yes", "partial") or res.hilic_status in ("yes", "partial")
+    value = {
+        "gc": res.gc, "cil": res.cil, "channels": channels, "gc_option": res.gc_option, "gc_reagent": deriv.REAGENTS[res.gc_option][0],
+        "lipid": lipid, "metabolite": metabolite, "omics": res.omics, "main_smiles": main, "reactions": reactions,
+        "apci": res.apci, "sep": res.sep, "best_platform": res.best_platform,
+    }
+    apci_note = f"; APCI/APPI {res.apci.status}" + (f" ({res.apci.mode})" if res.apci.status != "no" else "")
+    note = (res.omics or "outside ESI omics") + apci_note + f"; GC-MS {res.gc['gc']}; CIL " + ("yes" if res.cil["cil"] else "no")
+    return STATUS_DONE, note, [_module_block("platform_fit", "platform", blk.portal_data(res.tiles), "platform")], value
 
 
 # ---------------------------------------------------------------- step 3: Separation
-def step_separation(q):
-    """Separation modes at the pH (MolGpKa pKa -> logD, charge) and the robust pH ranges. Without the MolGpKa weights the step is skipped."""
-    from mzdesk.api.runners import structure
+def step_separation(q, precomputed=None):
+    """Separation modes at the pH (MolGpKa pKa -> finite-ion logD, charge) and the robust pH ranges."""
     from mzdesk.platform_fit import pka_engine as pe
     from mzdesk.platform_fit import separation_rules as sr
 
-    try:
-        a = pe.analyze(q.smiles)
-    except pe.PkaError as exc:
-        return STATUS_SKIPPED, f"MolGpKa weights not installed: separation mode and pH range not available ({_clip(exc, 90)})", [], None
+    a = precomputed
+    if a is None or a.method != "MolGpKa":
+        try:
+            a = pe.analyze(q.smiles)
+        except pe.PkaError as exc:
+            return STATUS_SKIPPED, f"MolGpKa weights not installed: separation mode and pH range not available ({_clip(exc, 90)})", [], None
     st = a.at(q.ph)
-    rows = sr.mode_rows(ph=q.ph, logd=st["logd"], tpsa=a.tpsa, mw=a.mw, charge=st["charge"], f_neutral=st["f_neutral"], permanent=a.permanent,
-                        fixed_charge=a.fixed_charge, n_stereo=a.n_stereo, n_unassigned=a.n_unassigned, meso=a.meso)
+    q_dom, f = st["charge"], st["f_neutral"]
+    aromatic = any(at.GetIsAromatic() for at in a.mol.GetAtoms())
+    rows = sr.mode_rows(ph=q.ph, logd=st["logd"], tpsa=a.tpsa, mw=a.mw, charge=q_dom, f_neutral=f, permanent=a.permanent,
+                        fixed_charge=a.fixed_charge, n_stereo=a.n_stereo, n_unassigned=a.n_unassigned, meso=a.meso, aromatic=aromatic)
     levels = rules.mode_levels(rows)
     mode, level = rules.best_mode(levels)
     why = {r[0]: r[2] for r in rows}
     ranges = sr.robust_ph_ranges(a.sites, a.ph)
-    out = structure.run_separation(_inputs(q.smiles, ph=q.ph))["outputs"]
-    blocks = [_module_block("separation", "modes", out["modes"], "separation_modes"), _module_block("separation", "ph_summary", out["ph_summary"], "separation_ph"),
-              _module_block("separation", "rule_hits", out["rule_hits"], "separation_notes")]
+    sites = sorted(a.sites, key=lambda s: (s.pka, s.atom))
+    if st["logd"] is None:
+        logd_card = {"value": common.MISSING, "note": "not defined"}
+    elif a.permanent:
+        logd_card = {"value": sr.logd_text(st["logd"]), "note": f"pH {q.ph:g}, ionic-partition estimate from logP {sr.logd_text(a.logp)}"}
+    else:
+        shift = st["logd"] - a.logp
+        logd_card = {"value": sr.logd_text(st["logd"]),
+                     "note": f"pH {q.ph:g}, logP {sr.logd_text(a.logp)}" + (f" ({sr.logd_text(shift)} from ionization)" if abs(shift) >= 0.05 else ", no ionization")}
+    zwitterion = q_dom == 0 and f < 0.5 * st["p_charge"]
+    charge_note = f"{100 * st['p_charge']:.0f} % of molecules" + ("; mostly zwitterion" if zwitterion else "")
+    f_text = f"{100 * f:.1f} %" if f >= 0.001 else ("< 0.1 %" if f > 0 else "0 %")
+    hits = [f"{s.label} {r}: not basic, base site ignored (MolGpKa predicted pKa {s.pka:.1f})" for s, r in a.ignored] + list(a.adjustments)
+    hits += sr.ph_notes(sites, q.ph, a.ph, a.f_neutral, a.logp, a.permanent)
+    if zwitterion and st["logd"] is not None:
+        hits.append(sr.ZWITTERION_NOTE)
+    cnote = sr.chiral_note(a.n_stereo, a.n_unassigned, a.meso)
+    if cnote:
+        hits.append(cnote)
+    modes_data = blk.chips_data([blk.chip(label, lvl, help=reason) for label, lvl, reason in sr.mode_chips(rows)])
+    ph_summary = {"values": {"logD at pH": logd_card, "Dominant charge state": {"value": sr.charge_text(q_dom), "note": charge_note},
+                             "Fraction neutral": {"value": f_text}}}
+    blocks = [_module_block("separation", "modes", modes_data, "separation_modes"),
+              _module_block("separation", "ph_summary", ph_summary, "separation_ph"),
+              _module_block("separation", "rule_hits", {"items": hits}, "separation_notes")]
     value = {"rows": rows, "levels": levels, "mode": mode, "level": level, "why": why, "ranges": ranges, "n_sites": len(a.sites),
              "n_stereo": 0 if a.meso else a.n_stereo, "warnings": list(a.notes)}
     return STATUS_DONE, f"best mode {mode} ({level}); " + ("no ionizable site" if not a.sites else f"robust pH {rules.range_text(ranges)}" if ranges else "no robust pH"), blocks, value
@@ -207,28 +251,50 @@ def step_separation(q):
 
 # ---------------------------------------------------------------- step 4: Ionization
 def step_ionization(q):
-    """ESI+ / ESI- response at the pH, polarity, GC amenability and the EI molecular ion (ionization_rules.assess)."""
-    from mzdesk.api.runners import ionization
+    """ESI+ / ESI- response at the pH, APCI / APPI suitability, GC amenability and EI molecular ion (single pass)."""
+    from mzdesk.api.runners import ionization as ion_runner
     from mzdesk.platform_fit import ionization_rules as ir
 
     a = ir.assess(q.smiles, q.ph)
-    out = ionization.run_ionization(_inputs(q.smiles, ph=q.ph))["outputs"]
-    blocks = [_module_block("ionization", "chips", out["chips"], "ionization_chips"), _module_block("ionization", "rule_hits", out["rule_hits"], "ionization_notes")]
+    ion_levels = {ir.VISIBLE: "good", ir.WEAK_ION: "possible", ir.ABSENT: "poor"}
+    ion_value = a.ion.level or a.ion.value
+    if a.ion.value in (ir.NEIMS_MISSING, "not available"):
+        ion_value += " (rule of thumb)"
+    if a.gc["gc"] == "after derivatization":
+        ion_value += f" ({a.ion.derivative})" if a.ion.derivative else " (underivatized)"
+    elif a.gc["gc"] != "yes":
+        ion_value += " (hypothetical)"
+    why = {ir.POS: "ESI+ responds better than ESI−", ir.NEG: "ESI− responds better than ESI+",
+           ir.BOTH: "both modes respond at least moderately", ir.POOR: "both modes respond weakly"}[a.polarity]
+    solution = a.polarity_note.partition("; ")[2]
+    apci_val = a.apci.mode if (a.apci and a.apci.status != "no" and a.apci.mode != "none") else "not suited"
+    chips = blk.chips_data([
+        blk.chip("Polarity", "poor" if a.polarity == ir.POOR else "good", a.polarity, [p for p in (why, solution) if p]),
+        blk.chip("ESI+", ion_runner.ESI_LEVEL[a.pos.level], a.pos.level, a.pos.reason),
+        blk.chip(f"ESI{ir.MINUS}", ion_runner.ESI_LEVEL[a.neg.level], a.neg.level, a.neg.reason),
+        blk.chip("APCI / APPI", a.apci.level if a.apci else "poor", apci_val, a.apci.reasons if a.apci else []),
+        blk.chip("EI", ion_runner.EI_LEVEL[a.gc["gc"]], ion_runner.EI_VALUE[a.gc["gc"]], [r.removeprefix("Rule: ") for r in a.gc["reasons"]]),
+        blk.chip("M+•", ion_levels.get(a.ion.level, "poor"), ion_value, [p for p in (a.ion.note, ir.ion_caveat(a.gc, a.ion)) if p]),
+    ])
+    blocks = [_module_block("ionization", "chips", chips, "ionization_chips"),
+              _module_block("ionization", "rule_hits", {"items": a.hits}, "ionization_notes")]
     value = {"pos": a.pos.level, "neg": a.neg.level, "polarity": rules.polarity_char(a.polarity), "polarity_note": a.polarity_note, "gc": a.gc,
-             "ion": a.ion, "warnings": list(a.warnings)}
-    return STATUS_DONE, f"ESI+ {a.pos.level}, ESI{ir.MINUS} {a.neg.level}; polarity {a.polarity}", blocks, value
+             "ion": a.ion, "apci": a.apci, "warnings": list(a.warnings)}
+    apci_txt = f"; {a.apci.mode} ({a.apci.status})" if a.apci and a.apci.status != "no" else ""
+    return STATUS_DONE, f"ESI+ {a.pos.level}, ESI{ir.MINUS} {a.neg.level}; polarity {a.polarity}{apci_txt}", blocks, value
 
 
 # ---------------------------------------------------------------- step 5: Adducts
 def step_adducts(q, polarity):
-    """Ranked ions for both polarities; the main ion is the best one of the recommended polarity (the higher score for both / poor)."""
-    from mzdesk.api.runners import adducts
+    """Ranked ions for both polarities (single pass, honoring q.ph and q.alkali)."""
+    from mzdesk.api.runners import adducts as add_runner
     from mzdesk.platform_fit import adduct_rules as ar
 
-    res = ar.predict(q.smiles, "Both", q.additive)
+    res = ar.predict(q.smiles, "Both", q.additive, alkali=q.alkali, ph=q.ph)
     sign, ion, why = rules.pick_main_ion(polarity or "both", res.best["+"], res.best["-"])
-    out = adducts.run_adducts(_inputs(q.smiles, ion_mode="Both", additive=q.additive))["outputs"]
-    blocks = [_module_block("adducts", "ions", out["ions"], "adducts_ions")]
+    rows = [blk.row([i.adduct, i.formula or common.MISSING, common.fmt(i.mz, 4), blk.badge(i.likelihood, add_runner.TONE[i.likelihood])], help=i.reason)
+            for i in res.ions]
+    blocks = [_module_block("adducts", "ions", blk.table_data(rows, count=len(rows)), "adducts_ions")]
     value = {"sign": sign, "ion": ion, "why": why, "formula": res.formula, "warnings": list(res.warnings)}
     note = f"{ion.adduct} in {rules.esi_label(sign)} ({ion.likelihood})" if ion else why
     return STATUS_DONE, note, blocks, value
@@ -250,19 +316,37 @@ def _non_ms_texts(best, a):
 
 
 def step_non_ms(q):
-    """UV / FLD / CAD / ELSD / RI suitability (non_ms_rules); the best one is the non-MS alternative."""
-    from mzdesk.api.runners import non_ms
+    """UV / FLD / CAD / ELSD / RI suitability (single pass, using a volatile mobile phase matched to q.additive)."""
+    from mzdesk.api.runners import non_ms as nms_runner
     from mzdesk.platform_fit import non_ms_rules as nm
 
+    phase = "Water/acetonitrile + TFA" if "TFA" in q.additive else "Water/acetonitrile + formic acid"
     try:
-        a = nm.analyze(q.smiles)
+        a = nm.analyze(q.smiles, phase)
     except nm.NonMsError as exc:
         raise ValueError(str(exc)) from None
     best = rules.best_non_ms(a.detectors)
-    out = non_ms.run_non_ms(_inputs(q.smiles))["outputs"]
+    usable = a.strength != nm.NONE
+    detail = {name: (suit, reason) for name, suit, reason in a.detectors}
+    if not usable:
+        uv_value = "none"
+    elif a.strength == nm.WEAK and a.lam < nm.TH.end_absorption_nm:
+        uv_value = "weak · end absorption"
+    else:
+        uv_value = f"{a.strength} · ~{a.lam:.0f} nm"
+    cad_value = "volatile" if a.gc == "yes" else ("non-volatile" if a.mw >= nm.TH.mw_cad_min else "small, non-volatile")
+    values = {"UV/PDA": uv_value, "FLD": a.fluor, "CAD": cad_value, "ELSD": cad_value, "RI": "isocratic only"}
+    helps = {name: [reason] if reason else [] for name, (_, reason) in detail.items()}
+    if usable:
+        helps["UV/PDA"] += [f"λmax by {a.lam_method}: {nm.LAMBDA_ERROR}"]
+    if a.strength != nm.STRONG:
+        h = nm.deriv_hint(a.reagents)
+        if h:
+            helps["UV/PDA"].append(h)
+    tiles = [blk.tile(name, nms_runner.STATUS[detail[name][0]], values[name], help=helps[name]) for name in ("UV/PDA", "FLD", "CAD", "ELSD", "RI")]
     text, basis = _non_ms_texts(best, a) if best else (NA, "")
     value = {"best": best, "text": text, "basis": basis, "warnings": list(a.warnings)}
-    return STATUS_DONE, f"best: {best[0]} ({best[1]})" if best else "no detector rated", [_module_block("non_ms", "detectors", out["detectors"], "non_ms_detectors")], value
+    return STATUS_DONE, f"best: {best[0]} ({best[1]})" if best else "no detector rated", [_module_block("non_ms", "detectors", blk.portal_data(tiles), "non_ms_detectors")], value
 
 
 # ---------------------------------------------------------------- step 7: Derivatization
@@ -310,13 +394,15 @@ def method_counts(res):
 
 
 def step_known_methods(q):
-    """Published exact-match methods (JP18, RepoRT when installed) and, without an exact match, the methods of the most similar compounds."""
+    """Published exact-match methods across default commercial-safe sources (JP18, EPA/NIOSH, FDA/Food, plus installed RepoRT, MassBank, GC-MS)
+    and, without an exact match, the methods of the most similar compounds."""
     from mzdesk.methods import known_methods as km
 
     res = km.search(q.smiles)
     out = km.page_outputs(res)
     n_jp, n_report = method_counts(res)
-    listed, total = len(res.exact), n_jp + n_report                  # the search lists at most cfg.max_exact_per_source methods per compound
+    totals = dict(res.exact_totals)
+    listed, total = len(res.exact), sum(totals.values())             # the search lists at most cfg.max_exact_per_source methods per compound & source
     summary = copy.deepcopy(out["summary"])
     if total != listed:                                              # say the true totals in the cards and the table, as the sheet does
         n_similar = len(res.methods) - listed
@@ -327,8 +413,8 @@ def step_known_methods(q):
     blocks = [_module_block("known_methods", "summary", summary, "methods_summary"), _module_block("known_methods", "exact", exact, "methods_exact")]
     if not listed and res.similar:
         blocks.append(_module_block("known_methods", "similar", dict(out["similar"], groups=out["similar"]["groups"][:3]), "methods_similar"))
-    value = {"res": res, "exact": list(res.exact), "n_jp": n_jp, "n_report": n_report, "report_installed": res.report_installed}
-    note = f"{total} exact, {len(res.similar)} similar" + (" (JP18 only: RepoRT not installed)" if res.report_installed is False else "")
+    value = {"res": res, "exact": list(res.exact), "n_jp": n_jp, "n_report": n_report, "exact_totals": totals, "report_installed": res.report_installed}
+    note = f"{total} exact, {len(res.similar)} similar" + (" (RepoRT not installed)" if res.report_installed is False else "")
     return STATUS_DONE, note, blocks, value
 
 
@@ -341,15 +427,42 @@ def _plain_formula(formula):
     return re.sub(r"[+-]\d*$", "", formula or "")
 
 
-def step_theoretical_mz(q, decision, platform, adducts, derivatization):
+def _apci_adduct_key(expected_ion):
+    """Map an APCI/APPI expected_ion display string (e.g. '[M+H−H2O]+', '[M]+•') to an isotopes.ion_mz adduct."""
+    first = (expected_ion or "").split("/")[0].strip().replace("−", "-")
+    if first in ("[M]+•", "[M]+"):
+        return "[M]+", first
+    if first in ("[M]-•", "[M]-"):
+        return "[M]-", first
+    if first in ("[M+H-H2O]+", "[M+H]+", "[M-H]-", "[M-H]+"):
+        return first, expected_ion.split("/")[0].strip()
+    return "[M+H]+", "[M+H]+"
+
+
+def step_theoretical_mz(q, decision, platform, adducts, derivatization, ionization=None):
     """m/z and ion formula of the main ion, checked against the isotope code (mzdesk/ms1/isotopes.py ion_mz): both must agree within 0.0005.
-    LC route: the ion of step 5 (adduct code). GC route: M+• of what is injected (the derivative of step 7, else the compound): its mass minus one electron."""
+    LC route: the ion of step 5. APCI/APPI route: the expected APCI/APPI ion. GC route: M+• of the derivative or parent."""
     from rdkit import Chem
     from rdkit.Chem import rdMolDescriptors
 
     from mzdesk.ms1 import isotopes
 
     gc_route = decision.ms_route == rules.ROUTE_GC
+    apci_route = decision.ms_route == rules.ROUTE_APCI
+    if apci_route:
+        mol = Chem.MolFromSmiles((platform or {}).get("main_smiles") or q.smiles)
+        neutral = _plain_formula(rdMolDescriptors.CalcMolFormula(mol))
+        apci = (ionization or {}).get("apci") or (platform or {}).get("apci")
+        adduct, label = _apci_adduct_key(apci.expected_ion if apci else "[M+H]+")
+        try:
+            mz, ion_formula = isotopes.ion_mz(neutral, adduct)
+        except ValueError as exc:
+            return STATUS_SKIPPED, f"could not calculate APCI ion m/z ({_clip(exc, 60)})", [], None
+        if "•" in label and ion_formula:
+            ion_formula = ion_formula + "•"
+        rows = [[label, ion_formula or NA, f"{mz:.4f}", "agrees"]]
+        return STATUS_DONE, f"{mz:.4f} {label}; agrees", [table_block("main_ion", "Main ion", ["Ion", "Formula", "m/z", "Isotope check"], rows)], {
+            "mz": mz, "ion_formula": ion_formula, "ion": label, "check": "agrees", "delta": 0.0}
     if not gc_route:
         ion = (adducts or {}).get("ion")
         if ion is None or ion.mz is None:
@@ -387,12 +500,18 @@ def _gc_verdict(platform, ionization):
     return gc["gc"] if gc else None
 
 
+def _apci_tuple(platform, ionization):
+    apci = (ionization or {}).get("apci") or (platform or {}).get("apci")
+    return (apci.status, apci.mode, apci.expected_ion) if apci else None
+
+
 def _decide(q, got, with_non_ms=True):
     """rules.decide on what the steps found (a missing step is None)."""
     platform, ionization, non_ms = got.get(2), got.get(4), got.get(6)
     esi = rules.esi_best(ionization["pos"], ionization["neg"]) if ionization else None
     best = non_ms["best"] if with_non_ms and non_ms and non_ms.get("best") else None
-    return rules.decide(q.instrument, esi, _gc_verdict(platform, ionization), (best[0], best[1]) if best else None, (platform or {}).get("omics", ""))
+    return rules.decide(q.instrument, esi, _gc_verdict(platform, ionization), (best[0], best[1]) if best else None,
+                        (platform or {}).get("omics", ""), apci=_apci_tuple(platform, ionization))
 
 
 def _row(item, recommendation, basis=""):
@@ -422,7 +541,8 @@ def _column_row(q, decision, got):
         if levels is None:
             return choice, _row("Column", choice.text, _basis(f"published: {ref}; separation rules not available", 8))
         mode = rules.CLASS_MODE[rules.column_class(choice.text)]
-        rt = f"RT {choice.method.rt} min; " if getattr(choice.method, "rt", None) else ""
+        raw_rt = getattr(choice.method, "rt", None)
+        rt = f"RT {str(raw_rt).removesuffix(' min')} min; " if raw_rt and getattr(choice.method, "is_lc_rt_min", True) else ""
         return choice, _row("Column", choice.text, _basis(f"published: {ref}; {rt}{mode} is rated {levels[mode]}{note}", 3, 8))
     if gc_route:
         if _gc_verdict(platform, ionization) == "yes":
@@ -433,7 +553,13 @@ def _column_row(q, decision, got):
 
 def _ion_rows(q, decision, got):
     """Polarity and Main ion rows."""
-    ionization, adducts, deriv = got.get(4), got.get(5), got.get(7)
+    platform, ionization, adducts, deriv = got.get(2), got.get(4), got.get(5), got.get(7)
+    if decision.ms_route == rules.ROUTE_APCI:
+        apci = (ionization or {}).get("apci") or (platform or {}).get("apci")
+        mode = apci.mode if apci and apci.mode != "none" else "APCI+"
+        exp = apci.expected_ion if apci and apci.expected_ion else "[M+H]+"
+        why = apci.reasons[0] if apci and apci.reasons else "APCI / APPI route"
+        return [_row("Polarity", mode, _basis(why, 4)), _row("Main ion", exp, _basis(f"expected {mode} ion", 4))]
     if decision.ms_route == rules.ROUTE_GC:
         if deriv and deriv.get("derivative"):
             d = deriv["derivative"]
@@ -473,14 +599,22 @@ def build_sheet(q, got, decision):
     """-> (rows, parts): the ten rows [Item, Recommendation, Basis] and the pieces the statement needs. got = {step number: value, None when the
     step failed or was skipped}."""
     separation, adducts, non_ms, deriv, methods, mz = got.get(3), got.get(5), got.get(6), got.get(7), got.get(8), got.get(9)
-    platform = got.get(2)
+    platform, ionization = got.get(2), got.get(4)
     gc_route = decision.ms_route == rules.ROUTE_GC
-    parts = {"sign": adducts["sign"] if adducts else None}
+    apci_route = decision.ms_route == rules.ROUTE_APCI
+    apci = (ionization or {}).get("apci") or (platform or {}).get("apci")
+    parts = {"sign": adducts["sign"] if adducts else None, "apci_mode": apci.mode if apci else None}
 
     cited = (2, 4, 6) if decision.route == rules.ROUTE_NONMS else (2, 4)
     verdict_cell = blk.badge(decision.verdict, VERDICT_TONE[decision.verdict]) if decision.verdict else NA
-    how = {"Any": "best platform overall", "LC-MS": "instrument set to LC-MS", "GC-MS": "instrument set to GC-MS"}[q.instrument]
-    omics = f"; Platform tiles: {platform['omics']}" if platform and platform["omics"] and not gc_route else ""
+    how = {
+        "Any": "best platform overall",
+        "LC-MS": "instrument set to LC-MS (ESI)",
+        "LC-MS (ESI)": "instrument set to LC-MS (ESI)",
+        "LC-MS (APCI / APPI)": "instrument set to LC-MS (APCI / APPI)",
+        "GC-MS": "instrument set to GC-MS",
+    }.get(q.instrument, "best platform overall")
+    omics = f"; Platform tiles: {platform['omics']}" if platform and platform["omics"] and not gc_route and not apci_route else ""
     rows = [_row("Can it be measured", verdict_cell, _basis(decision.reason, *cited)), _row("Platform", decision.platform, _basis(how + omics, 2, 4))]
 
     choice, column = _column_row(q, decision, got)
@@ -501,16 +635,20 @@ def build_sheet(q, got, decision):
     else:
         rows.append(_row("Theoretical m/z", NA, _basis("no main ion", 9)))
 
-    chosen = (deriv["gc"] if gc_route else deriv["lc"]) if deriv else None
-    if chosen is None:
-        rows.append(_row("Derivatization", NA, _basis("verdict not available", 7)))
+    if apci_route:
+        rows.append(_row("Derivatization", "Not needed", _basis("APCI / APPI ionizes the compound directly without derivatization", 4, 7)))
+        parts["deriv_kind"], parts["deriv_text"] = "not needed", "Not needed"
     else:
-        d = deriv.get("derivative") if gc_route else None
-        extra = ""
-        if not gc_route and deriv["gc"] and deriv["gc"].kind == "needed":
-            extra = f"; GC-MS would need {deriv['gc'].text.removeprefix('Needed: ')}"
-        rows.append(_row("Derivatization", chosen.text + (f" ({d['formula']}, {d['mass']:.2f} Da)" if d else ""), _basis(_clip(chosen.basis, 90) + extra, 7)))
-        parts["deriv_kind"], parts["deriv_text"] = chosen.kind, chosen.text
+        chosen = (deriv["gc"] if gc_route else deriv["lc"]) if deriv else None
+        if chosen is None:
+            rows.append(_row("Derivatization", NA, _basis("verdict not available", 7)))
+        else:
+            d = deriv.get("derivative") if gc_route else None
+            extra = ""
+            if not gc_route and deriv["gc"] and deriv["gc"].kind == "needed":
+                extra = f"; GC-MS would need {deriv['gc'].text.removeprefix('Needed: ')}"
+            rows.append(_row("Derivatization", chosen.text + (f" ({d['formula']}, {d['mass']:.2f} Da)" if d else ""), _basis(_clip(chosen.basis, 90) + extra, 7)))
+            parts["deriv_kind"], parts["deriv_text"] = chosen.kind, chosen.text
 
     if non_ms and non_ms.get("best"):
         rows.append(_row("Non-MS alternative", non_ms["text"], _basis(non_ms["basis"], 6)))
@@ -519,9 +657,11 @@ def build_sheet(q, got, decision):
 
     if methods:
         res, exact = methods["res"], methods["exact"]
-        total = methods["n_jp"] + methods["n_report"]
+        totals = methods.get("exact_totals") or {"JP18": methods["n_jp"], "RepoRT": methods["n_report"]}
+        total = sum(totals.values())
+        extra = {k: v for k, v in totals.items() if k not in ("JP18", "RepoRT") and v}
         gc_exact = [m for m in exact if rules.column_class(m.column) == "GC"]
-        if gc_route:                    # a GC-MS user needs a GC method: the LC methods (RepoRT) only show that the compound is known
+        if gc_route:                    # a GC-MS user needs a GC method: the LC methods only show that the compound is known
             top = choice.method if choice.source == "published" else gc_exact[0] if gc_exact else None
             basis = f"top: {top.reference[0]}" if top else "the exact matches are LC methods" if exact else "no exact match"
         else:
@@ -530,12 +670,12 @@ def build_sheet(q, got, decision):
         if basis is None:
             basis = f"best similar: {res.similar[0].name} (score {res.similar[0].score:.2f})" if res.similar else "no similar compound found either"
         if methods["report_installed"] is False:
-            basis += "; JP18 only, RepoRT not installed"
+            basis += "; RepoRT not installed"
         if gc_route:
-            text = rules.gc_methods_text(len(gc_exact), total - len(gc_exact))
+            text = rules.gc_methods_text(len(gc_exact), max(0, total - len(gc_exact)))
             parts["methods"], parts["methods_gc"] = len(gc_exact), True
         else:
-            text = rules.methods_count_text(methods["n_jp"], methods["n_report"], len(res.similar))
+            text = rules.methods_count_text(methods["n_jp"], methods["n_report"], len(res.similar), extra=extra)
             parts["methods"], parts["methods_gc"] = total, False
         rows.append(_row("Published methods", text, _basis(basis, 8)))
     else:
@@ -555,10 +695,12 @@ def statement(name, decision, parts):
         return f"{name}: the method sheet is incomplete; see the steps that failed."
     verb = {rules.VERDICT_YES: "measurable by", rules.VERDICT_POSSIBLE: "possible by", rules.VERDICT_UNLIKELY: "unlikely to be measured by"}[decision.verdict]
     gc_route = decision.ms_route == rules.ROUTE_GC
+    apci_route = decision.ms_route == rules.ROUTE_APCI
     no_route = decision.route == rules.ROUTE_NONE
     out = f"{name}: {verb} {'LC-MS or GC-MS' if no_route else decision.platform}"
-    if parts.get("mz") is not None and (gc_route or parts.get("sign")) and decision.route not in (rules.ROUTE_NONMS, rules.ROUTE_NONE):
-        out += f", {'EI' if gc_route else rules.esi_label(parts['sign'])} {parts['ion_label']} m/z {parts['mz']:.4f}"
+    if parts.get("mz") is not None and (gc_route or apci_route or parts.get("sign")) and decision.route not in (rules.ROUTE_NONMS, rules.ROUTE_NONE):
+        src = "EI" if gc_route else ((parts.get("apci_mode") or "APCI") if apci_route else rules.esi_label(parts["sign"]))
+        out += f", {src} {parts['ion_label']} m/z {parts['mz']:.4f}"
     if parts.get("column_kind") and not no_route:
         if gc_route:
             out += " on the published GC column" if parts.get("column_source") == "published" else " on a DB-5ms-type column"
@@ -577,6 +719,24 @@ def statement(name, decision, parts):
     return out + "."
 
 
+def _cell_plain(c):
+    return c.get("badge") or c.get("text") or "" if isinstance(c, dict) else str(c)
+
+
+def _export_files(name, rows):
+    """Build downloadable CSV and TSV strings of the method sheet."""
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", (name or "compound").strip())[:40].strip("_") or "compound"
+    plain_rows = [[_cell_plain(c) for c in r] for r in rows]
+    files = []
+    for ext, delim, mime in (("csv", ",", "text/csv;charset=utf-8"), ("tsv", "\t", "text/tab-separated-values;charset=utf-8")):
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=delim, lineterminator="\n")
+        w.writerow(["Item", "Recommendation", "Basis"])
+        w.writerows(plain_rows)
+        files.append({"name": f"{safe}_method_sheet.{ext}", "content": buf.getvalue(), "mime": mime})
+    return files
+
+
 def run_query(q, progress=None):
     """The nine steps in order; each is wrapped in steps.guarded, so a failing engine marks its step failed and the sheet says "not available"
     for the rows that need it. Steps that the instrument choice makes unnecessary are skipped with a note."""
@@ -587,19 +747,22 @@ def run_query(q, progress=None):
     if q.instrument == "GC-MS":
         steps.skip(3, "GC-MS selected: no LC separation needed.")
     else:
-        got[3] = steps.guarded(3, lambda: step_separation(q))
+        pre_sep = (got[2] or {}).get("sep")
+        got[3] = steps.guarded(3, lambda: step_separation(q, precomputed=pre_sep))
     got[4] = steps.guarded(4, lambda: step_ionization(q))
 
     decision = _decide(q, got, with_non_ms=False)          # which MS route the ion steps follow (the non-MS detector only matters for the verdict)
     if decision.ms_route == rules.ROUTE_GC:
         steps.skip(5, "GC-MS route: the ions are EI, not ESI adducts.")
+    elif decision.ms_route == rules.ROUTE_APCI:
+        steps.skip(5, "LC-APCI / APPI route: ionization uses APCI / APPI rather than ESI adducts.")
     else:
         got[5] = steps.guarded(5, lambda: step_adducts(q, (got[4] or {}).get("polarity")))
     got[6] = steps.guarded(6, lambda: step_non_ms(q))
     decision = _decide(q, got)                              # final verdict, now with the non-MS fallback
     got[7] = steps.guarded(7, lambda: step_derivatization(q, got[2], got[4], decision))
     got[8] = steps.guarded(8, lambda: step_known_methods(q))
-    got[9] = steps.guarded(9, lambda: step_theoretical_mz(q, decision, got[2], got.get(5), got[7]))
+    got[9] = steps.guarded(9, lambda: step_theoretical_mz(q, decision, got[2], got.get(5), got[7], got.get(4)))
 
     rows, parts = build_sheet(q, got, decision)
     ident = got[1]
@@ -607,7 +770,8 @@ def run_query(q, progress=None):
     facts = [["Name", name]] + ([["Formula", ident["formula"]], ["Monoisotopic mass", f"{ident['mass']:.4f}"], ["InChIKey", ident["inchikey"] or NA]] if ident else [])
     sheet = table_block("method_sheet", "Method sheet", ["Item", "Recommendation", "Basis"], rows, span="full",
                         help="Rule-based starting point built from the nine steps.")
-    return make_result(PIPELINE_ID, steps, make_answer(statement(name, decision, parts), facts=facts), [sheet], _warnings(q, steps, got, decision))
+    dl = block("downloads", "method_export", "Export method sheet", {"files": _export_files(name, rows)}, span="full")
+    return make_result(PIPELINE_ID, steps, make_answer(statement(name, decision, parts), facts=facts), [sheet, dl], _warnings(q, steps, got, decision))
 
 
 NOISE = ("Input neutralized", "Permanent charge")        # engine notes about the preparation of the structure: normal, not worth a warning here

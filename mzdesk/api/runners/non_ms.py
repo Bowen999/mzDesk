@@ -49,7 +49,14 @@ def run_non_ms(inputs):
         uv_value = "weak · end absorption"
     else:
         uv_value = f"{a.strength} · ~{a.lam:.0f} nm"
-    cad_value = "volatile" if a.gc == "yes" else "non-volatile" if a.mw >= nm.TH.mw_cad_min else "small, non-volatile"
+    if a.gc == "yes":
+        cad_value = "volatile"
+    elif a.mobile_phase in nm.NONVOLATILE_MOBILE_PHASES:
+        cad_value = "non-volatile buffer"
+    elif a.mw >= nm.TH.mw_cad_min:
+        cad_value = "non-volatile"
+    else:
+        cad_value = "small, non-volatile"
     values = {"UV/PDA": uv_value, "FLD": a.fluor, "CAD": cad_value, "ELSD": cad_value, "RI": "isocratic only"}
     helps = {name: _lines(reason) for name, (_, reason) in detail.items()}      # the UV reason names the chromophore class
     if usable:

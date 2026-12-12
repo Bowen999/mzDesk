@@ -362,9 +362,10 @@ def test_report_missing_metadata_shows_dashes(fake_report):
 
 
 def test_both_sources_together(fake_report, jp_dir):
-    res = km.search(CAPTOPRIL, km.SOURCES, report_path=fake_report, jp_dir=jp_dir)           # in JP18 and in the fake dataset 0901
+    res = km.search(CAPTOPRIL, [km.SOURCE_JP, km.SOURCE_REPORT], report_path=fake_report, jp_dir=jp_dir)           # in JP18 and in the fake dataset 0901
     assert {m.source for m in res.exact} == {"JP18", "RepoRT"}
-    assert [m.source for m in res.exact] == sorted((m.source for m in res.exact), key=("JP18", "RepoRT").index)
+    # Retained MS methods (RepoRT) are prioritized before non-MS JP18 UV methods
+    assert res.exact[0].source == "RepoRT" and res.exact[0].detector == "MS"
     out = km.page_outputs(res)
     assert out["summary"]["values"]["Sources"]["value"] == "JP18, RepoRT"
     assert {_cells(r)[0]["badge"] for r in out["exact"]["rows"]} == {"JP18", "RepoRT"}
@@ -372,7 +373,7 @@ def test_both_sources_together(fake_report, jp_dir):
 
 # ---------------------------------------------------------------- the page
 BLOCKS = {"summary", "exact", "similar"}
-COLUMNS = ["Source", "Test / dataset", "Column", "Mobile phase", "Detector", "RT (min)"]
+COLUMNS = ["Source", "Test / dataset", "Column", "Mobile phase", "Detector", "RT / RI"]
 
 
 def _run(inputs):
@@ -395,7 +396,8 @@ def test_spec_page_is_live_with_the_agreed_blocks():
     mod = next(m for m in MODULES if m["id"] == "known_methods")
     assert mod["live"] and {b["id"] for b in mod["outputs"] if b.get("id")} == BLOCKS
     sources = next(f for f in mod["inputs"] if f["id"] == "sources")
-    assert sources["options"] == ["Japanese Pharmacopoeia", "RepoRT"]
+    assert sources["options"] == list(km.SOURCES)
+    assert sources["value"] == list(km.DEFAULT_SOURCES) and km.SOURCE_PHINT not in sources["value"]
     summary, exact, similar = mod["outputs"]
     assert (summary["type"], summary["style"], summary["title"]) == ("cards", "metric", "Summary")
     assert [i["label"] for i in summary["items"]] == ["Match", "Methods found", "Sources"] and all(i.get("help") for i in summary["items"][:2])       # Sources adds its own at run time
@@ -425,7 +427,7 @@ def test_page_for_captopril_jp_only():
     assert notes[0].startswith("Score = 0.6 × Tanimoto") and notes[1].startswith("Query: logP")
     scores = []
     for g in out["similar"]["groups"]:
-        assert set(g) == {"title", "rows", "meta", "help"} and g["rows"]
+        assert set(g) == {"title", "rows", "meta", "help", "smiles"} and g["rows"] and g["smiles"]
         score, _, count = g["meta"].partition(" · ")
         assert count == f"{len(g['rows'])} method{'' if len(g['rows']) == 1 else 's'}" and 0.5 <= float(score) <= 1
         scores.append(float(score))
@@ -465,7 +467,8 @@ def test_page_with_the_fake_report(fake_report, monkeypatch):
     assert out["exact"]["count"] == 2 and [_cells(r)[1]["text"].split()[0] for r in exact] == ["0901", "0902"]
     c0, c1 = _cells(exact[0]), _cells(exact[1])
     assert c0[0] == {"badge": "RepoRT", "tone": "report"} and c0[1] == {"text": "0901 FAKE_RP (RP)", "url": "https://doi.org/10.1000/fake.rp"}
-    assert c0[4] == "MS" and c0[5] == "3.2" and c1[5] == "1.1 / 1.4"
+    assert c0[4] == "MS" and c0[5] == "3.2"
+    assert isinstance(c1[5], dict) and c1[5]["text"] == "1.1 / 1.4 (void?)" and "void volume" in c1[5]["help"]
     help0 = _lines(exact[0]["help"])
     assert "Reference: RepoRT 0901 · 10.1000/fake.rp" in help0 and "Gradient, % B: 0 min 5, 20 min 95, 25 min 95" in help0       # the gradient behind the row's ?
     assert any("commit ffffffffff" in h for h in out["summary"]["values"]["Sources"]["help"])

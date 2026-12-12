@@ -569,7 +569,7 @@ def test_parse_inputs_rejects_bad_forms(over, message):
 
 
 def test_spec_form_matches_the_pipeline(monkeypatch):
-    from mzdesk.platform_fit import adduct_rules
+    from mzdesk.annotation import _rerank_adducts as adduct_rules
     from mzdesk import spec
     monkeypatch.setattr("mzdesk.ms2.frigid_engine.installed", lambda: True)      # the default is on only once FRIGID is installed
     from mzdesk.spec import _pipelines_now

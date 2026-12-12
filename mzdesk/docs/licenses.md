@@ -51,7 +51,7 @@ The foot of every page reads **Based on**, then the names of what the page relie
 
 | Name | Used by | License or terms | Link |
 |---|---|---|---|
-| MassBank | Library Search, MS/MS Annotation, EI MS Annotation | Set per record. The records used in the examples are CC BY 4.0 or CC BY-SA. | [MassBank](https://massbank.eu) |
+| MassBank | Library Search, MS/MS Annotation, EI MS Annotation, Known Methods, Targeted Method | Set per record. Spectral examples and the default Known Methods index use permissive CC0 / CC BY / CC BY-SA records only. | [MassBank](https://massbank.eu) |
 | GNPS spectral libraries | Library Search, MS/MS Annotation | | [GNPS](https://gnps.ucsd.edu) |
 | fastMASST, Pan-ReDU (GNPS2) | Spectrum in Which Set, Dataset Finder | | [Pan-ReDU](https://redu.gnps2.org) |
 | GNPS2 Explorer | Spectrum in Which Set (dataset titles and species) | | [Explorer](https://explorer.gnps2.org) |
@@ -62,7 +62,12 @@ The foot of every page reads **Based on**, then the names of what the page relie
 | LOTUS | Identity, Availability & Prior | | [LOTUS](https://lotus.naturalproducts.net) |
 | CCSbase source data (c3sdb) | CCS; MS/MS Annotation with an observed CCS | MIT | [GitHub](https://github.com/dylanhross/c3sdb) |
 | RepoRT | Known Methods, Targeted Method | CC BY-SA 4.0 | [GitHub](https://github.com/michaelwitting/RepoRT) |
-| Japanese Pharmacopoeia, 18th edition | Known Methods | Not protected by copyright (Japanese Copyright Act, Article 13). | [MHLW](https://www.mhlw.go.jp) |
+| Japanese Pharmacopoeia, 18th edition | Known Methods, Targeted Method | Not protected by copyright (Japanese Copyright Act, Article 13). | [MHLW](https://www.mhlw.go.jp) |
+| US EPA analytical methods (SW-846, CWA, DW, PFAS) & CDC/NIOSH NMAM | Known Methods, Targeted Method | US Federal Public Domain (17 U.S.C. § 105) | [EPA](https://www.epa.gov/hw-sw846) |
+| US FDA Foods Program Compendium (CAM), LIB 4422 & PAM Vol. I PESTDATA | Known Methods, Targeted Method | US Federal Public Domain (17 U.S.C. § 105) | [FDA](https://www.fda.gov/food/laboratory-methods-food) |
+| MoNA FiehnLib / Honey Bee GC-HRMS & Osaka Univ. FukusakiLab GC-MS libraries | Known Methods, Targeted Method (on-demand) | CC BY 4.0 / CC BY-SA | [MoNA](https://mona.fiehnlab.ucdavis.edu) |
+| Identificands QuEChERS LC-HRMS & NORMAN-SLE S26 AAFC Mycotoxins | Known Methods, Targeted Method (on-demand) | CC BY 4.0 | [Zenodo](https://doi.org/10.5281/zenodo.19135094) |
+| WHO International Pharmacopoeia (Ph.Int., 13th ed., 2025) | Known Methods (opt-in on-demand only; never bundled) | CC BY-NC-SA 3.0 IGO (non-commercial use only) | [WHO Ph.Int.](https://doi.org/10.2471/B09310) |
 
 ### Domain MASST file lists
 

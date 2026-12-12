@@ -1,4 +1,4 @@
-import type { FragmentJob, Job, ReferenceView, RunResult, Spec } from "./types";
+import type { BatchResult, FragmentJob, Job, ReferenceView, RunResult, Spec } from "./types";
 
 /** 后端返回的错误：message 给用户看，log 是外部工具（如 MetFrag）的输出末尾。 */
 export class ApiError extends Error {
@@ -83,6 +83,9 @@ export const getFragmentJob = (jobId: string) => json<FragmentJob>(`${BASE}api/f
 /** Reference Spectra: one clicked row's record, plot, peaks and formats (answers at once, no job). */
 export const getReferenceSpectrum = (body: unknown, signal?: AbortSignal) =>
   json<ReferenceView>(`${BASE}api/reference/spectrum`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+/** Detectability batch screening (Targeted Method, Platform, Separation, Adducts). */
+export const runDetectabilityBatch = (body: { target: string; text: string; options?: Record<string, any>; allow_network?: boolean }) =>
+  post<BatchResult>(`${BASE}api/detectability/batch`, body, runHeaders());
 
 /** The local version only (mzdesk/api/local.py): first-use downloads ("components") and the update check. See setup.ts. */
 export type LocalComponent = { id: string; title: string; size: string; installed: boolean; supported: boolean; ask: boolean; note: string };

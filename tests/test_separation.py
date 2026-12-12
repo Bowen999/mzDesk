@@ -223,20 +223,23 @@ def test_logd_is_logp_plus_log_fraction_neutral(ibuprofen_sites):
     a = E.analyze(IBUPROFEN)
     st = a.at(2.7)
     f = 1 / (1 + 10 ** (2.7 - 4.4))
-    assert st["f_neutral"] == pytest.approx(f) and st["logd"] == pytest.approx(a.logp + np.log10(f))
+    assert st["f_neutral"] == pytest.approx(f)
+    # Finite-ion logD approaches logP + log10(f) when neutral dominates, and floors near logP - 3.2 when fully ionized
+    assert st["logd"] == pytest.approx(a.logp + np.log10(f), abs=1e-4)
     assert st["charge"] == 0 and st["p_charge"] == pytest.approx(f)
     i = int(np.argmin(abs(a.ph - 7.4)))
-    assert a.logd[i] == pytest.approx(a.logp + np.log10(1 / (1 + 10 ** (7.4 - 4.4))))
+    assert a.logd[i] < a.logp - 2.0 and a.logd[i] > a.logp - 3.5
     assert len(a.ph) == 141 and a.ph[0] == 0 and a.ph[-1] == 14 and a.ph[1] == 0.1
-    assert a.logd[0] == pytest.approx(a.logp, abs=1e-3) and a.logd[-1] < a.logp - 9
+    assert a.logd[0] == pytest.approx(a.logp, abs=1e-3) and a.logd[-1] == pytest.approx(a.logp - 3.2, abs=0.05)
 
 
 def test_permanent_charge_has_no_logd(monkeypatch):
     monkeypatch.setattr(E, "predict_sites", lambda mol: [_site("acid", 1.2, atom=24)])
     a = E.analyze(PC)
-    assert a.permanent and np.all(np.isnan(a.logd)) and np.all(a.f_neutral == 0)
+    # Permanent-charge surfactants/lipids now use finite ionic-partition logD (never NaN) while f_neutral stays 0
+    assert a.permanent and np.all(np.isfinite(a.logd)) and np.all(a.f_neutral == 0)
     st = a.at(2.7)
-    assert st["logd"] is None and st["charge"] == 0                                  # N+ and the ionized phosphate
+    assert st["logd"] is not None and st["logd"] > 6.0 and st["charge"] == 0           # N+ and ionized phosphate
     assert a.at(0.0)["charge"] == 1
 
 
@@ -248,10 +251,10 @@ def _rules(**kw):
 
 def test_every_mode_is_listed_in_order():
     assert [r[0] for r in R.mode_rows(ph=2.7, logd=1.0, tpsa=50, mw=300, charge=0, f_neutral=1.0, permanent=False, fixed_charge=0, n_stereo=0)] == \
-        ["RP", "HILIC", "Ion-pair RP", "Mixed-mode / ion exchange", "Chiral", "SEC"]
+        ["RP", "Polar-RP", "HILIC", "Ion-pair RP", "Mixed-mode / ion exchange"]
 
 
-@pytest.mark.parametrize("logd,expected", [(3.0, "good"), (1.0, "good"), (0.99, "possible"), (-1.0, "possible"), (-1.01, "poor"), (-6.0, "poor")])
+@pytest.mark.parametrize("logd,expected", [(3.0, "good"), (1.0, "good"), (0.99, "possible"), (0.0, "possible"), (-0.01, "poor"), (-6.0, "poor")])
 def test_rp_thresholds(logd, expected):
     assert _rules(logd=logd)["RP"][1] == expected
 
@@ -266,7 +269,7 @@ def test_ion_pair_needs_charge_and_low_logd():
     r = _rules(logd=-2.0, charge=1, f_neutral=0.01)["Ion-pair RP"]
     assert r[1] == "possible" and "not MS-friendly" in r[2]
     assert _rules(logd=-2.0, charge=0, f_neutral=0.9)["Ion-pair RP"][1] == "poor"          # neutral: nothing to pair
-    assert _rules(logd=0.3, charge=-1, f_neutral=0.01)["Ion-pair RP"][1] == "poor"         # charged but plain RP retains it
+    assert _rules(logd=1.2, charge=-1, f_neutral=0.01)["Ion-pair RP"][1] == "poor"         # charged but plain RP retains it (logD >= 1)
     assert _rules(logd=-2.0, charge=0, f_neutral=0.01)["Ion-pair RP"][1] == "possible"     # zwitterion: net 0 but charged groups
 
 
@@ -280,31 +283,31 @@ def test_mixed_mode_for_permanent_charge_or_large_net_charge():
 
 def test_permanent_charge_rules():
     rules = _rules(logd=None, charge=0, f_neutral=0.0, permanent=True, fixed_charge=1)
-    assert rules["RP"][1] == "possible" and "logD is not defined" in rules["RP"][2]
+    assert rules["RP"][1] == "possible" and "lipophilic tail" in rules["RP"][2]
     assert rules["HILIC"][1] == "good" and rules["Ion-pair RP"][1] == "possible"
 
 
 def test_chiral_counts_stereocentres_and_knows_meso():
-    assert _rules(n_stereo=0)["Chiral"][1:] == ["not needed", "no stereocentre"]
-    r = _rules(n_stereo=2, n_unassigned=2)["Chiral"]
-    assert r[1] == "needed only for enantiomer separation" and "2 stereocentres (2 not specified" in r[2]
-    assert _rules(n_stereo=2, meso=True)["Chiral"][1] == "not needed"
+    assert R.chiral_note(n_stereo=0) is None
+    note = R.chiral_note(n_stereo=2, n_unassigned=2)
+    assert note and "2 stereocentres (2 unspecified" in note
+    assert "meso" in R.chiral_note(n_stereo=2, meso=True)
 
 
-@pytest.mark.parametrize("mw,expected", [(300, "poor"), (5000, "poor"), (5000.5, "good"), (66000, "good")])
-def test_sec_only_above_5000(mw, expected):
-    assert _rules(mw=mw)["SEC"][1] == expected
+@pytest.mark.parametrize("mw,present", [(300, False), (5000, False), (5000.5, True), (66000, True)])
+def test_sec_only_above_5000(mw, present):
+    rows = _rules(mw=mw)
+    assert ("SEC" in rows) is present
+    if present:
+        assert rows["SEC"][1] == "good"
 
 
 def test_mode_chips_map_recommendations_to_levels_and_short_labels():
     rows = R.mode_rows(ph=2.7, logd=1.5, tpsa=50, mw=300, charge=0, f_neutral=1.0, permanent=False, fixed_charge=0, n_stereo=2, n_unassigned=1)
     chips = R.mode_chips(rows)
-    assert [(c[0], c[1]) for c in chips] == [("RP", "good"), ("HILIC", "possible"), ("Ion-pair RP", "poor"), ("Mixed-mode / IEX", "poor"),
-                                             ("Chiral", "possible"), ("SEC", "poor")]
+    assert [(c[0], c[1]) for c in chips] == [("RP", "good"), ("Polar-RP (T3 / PFP)", "possible"), ("HILIC", "possible"),
+                                             ("Ion-pair RP", "poor"), ("Mixed-mode / IEX", "poor")]
     assert chips[0][2] == rows[0][2]                                              # the help is the reason
-    assert chips[4][2] == "Needed only for enantiomer separation: " + rows[4][2]
-    flat = R.mode_chips(R.mode_rows(ph=2.7, logd=1.5, tpsa=50, mw=300, charge=0, f_neutral=1.0, permanent=False, fixed_charge=0, n_stereo=0))
-    assert flat[4] == ("Chiral", "poor", "no stereocentre")
 
 
 def test_all_thresholds_live_in_one_dataclass():
@@ -423,11 +426,13 @@ def test_ibuprofen_at_low_and_neutral_ph():
     assert 2.8 < float(v["logD at pH"]["value"]) < 3.3
     assert [r[0] for r in out["sites"]["rows"]] == ["O15"] and out["sites"]["rows"][0][2] == "acid" and out["sites"]["count"] == 1
     assert 3.9 < float(out["sites"]["rows"][0][1]) < 5.4
-    assert _levels(out) == {"RP": "good", "HILIC": "poor", "Ion-pair RP": "poor", "Mixed-mode / IEX": "poor", "Chiral": "possible", "SEC": "poor"}
-    assert list(_modes(out)) == ["RP", "HILIC", "Ion-pair RP", "Mixed-mode / IEX", "Chiral", "SEC"]            # the order of the rules
-    assert "well retained" in _modes(out)["RP"]["help"] and _modes(out)["Chiral"]["help"].startswith("Needed only for enantiomer separation: 1 stereocentre")
+    assert _levels(out) == {"RP": "good", "Polar-RP (T3 / PFP)": "poor", "HILIC": "poor", "Ion-pair RP": "poor", "Mixed-mode / IEX": "poor"}
+    assert list(_modes(out)) == ["RP", "Polar-RP (T3 / PFP)", "HILIC", "Ion-pair RP", "Mixed-mode / IEX"]       # the order of the rules
+    assert "well retained" in _modes(out)["RP"]["help"]
+    assert any("1 stereocentre" in n for n in out["rule_hits"]["items"])                                         # chiral moved to notes
     assert out["sites_structure"]["svg"].startswith("<?xml") or "<svg" in out["sites_structure"]["svg"]
     assert any(n.startswith("Robust mobile-phase pH") for n in out["rule_hits"]["items"])
+    assert "ph_profile" in out["ph_curves"] and len(out["ph_curves"]["ph_profile"]["ph"]) == 141                 # interactive pH grid
 
     v = _run(IBUPROFEN, 7.4).json()["outputs"]
     assert v["ph_summary"]["values"]["Dominant charge state"]["value"] == "−1"
@@ -441,11 +446,29 @@ def test_lidocaine_page_ignores_the_anilide_n_and_is_singly_charged():
     out = body["outputs"]
     assert [(r[0], r[2]) for r in out["sites"]["rows"]] == [("N3", "base"), ("N9", "acid")]
     assert out["ph_summary"]["values"]["Dominant charge state"]["value"] == "+1"
-    assert -2.6 < float(out["ph_summary"]["values"]["logD at pH"]["value"].replace("\u2212", "-")) < -2.0
+    # Finite-ion logD floors near logP - 3.2 (~-0.6) instead of collapsing below -2
+    assert -1.2 < float(out["ph_summary"]["values"]["logD at pH"]["value"].replace("\u2212", "-")) < 0.0
     assert out["ph_summary"]["values"]["logD at pH"]["note"].startswith("pH 2.7, logP ")
     assert out["rule_hits"]["items"][0] == "N9 amide N: not basic, base site ignored (MolGpKa predicted pKa 5.2)"
     assert out["sites_structure"]["svg"]
     assert R.ZWITTERION_NOTE not in out["rule_hits"]["items"]
+
+
+@needs_weights
+def test_pka_structural_adjustments_phosphate_ciprofloxacin_pfos_and_crisaborole():
+    # PFOS stays lipophilic (finite logD > 0) despite full ionization
+    pfos = E.analyze("O=S(=O)(O)C(F)(F)C(F)(F)C(F)(F)C(F)(F)C(F)(F)C(F)(F)C(F)(F)C(F)(F)F")
+    assert pfos.at(2.7)["logd"] > 0.5 and pfos.at(7.4)["logd"] > 0.5
+    # Phosphate monoester (AMP) splits pKa1/pKa2 via +4.5 shift
+    amp = E.analyze("Nc1ncnc2c1ncn2[C@@H]1O[C@H](COP(=O)(O)O)[C@@H](O)[C@H]1O")
+    p_acids = sorted(s.pka for s in amp.sites if s.kind == "acid" and s.pka < 10)
+    assert len(p_acids) >= 2 and (p_acids[1] - p_acids[0]) >= 3.5
+    # Crisaborole B-OH gets textbook acid site near pKa 7.0
+    cris = E.analyze("B1(C2=C(CO1)C=C(C=C2)OC3=CC=C(C=C3)C#N)O")
+    assert any(s.kind == "acid" and 6.0 <= s.pka <= 8.0 for s in cris.sites)
+    # Ciprofloxacin aryl-piperazine N coupling keeps net charge 0 (zwitterion) at pH 7.0
+    cipro = E.analyze("O=C(O)c1cn(C2CC2)c2cc(N3CCNCC3)c(F)cc2c1=O")
+    assert cipro.at(7.0)["charge"] == 0
 
 
 @needs_weights
@@ -467,7 +490,7 @@ def test_zwitterion_is_net_zero_but_charged():
     assert v["Dominant charge state"]["value"] == "0" and "zwitterion" in v["Dominant charge state"]["note"]
     assert v["Fraction neutral"]["value"] == "< 0.1 %"
     assert _levels(out)["Ion-pair RP"] == "possible"
-    assert R.ZWITTERION_NOTE in out["rule_hits"]["items"] and R.ZWITTERION_NOTE.startswith("zwitterion: logD likely strongly underestimated")
+    assert R.ZWITTERION_NOTE in out["rule_hits"]["items"] and "ionic-partition" in R.ZWITTERION_NOTE
     assert R.ZWITTERION_NOTE not in _run(GLYCINE, 2.0).json()["outputs"]["rule_hits"]["items"]          # net +1 there, not a zwitterion
 
 
@@ -475,12 +498,12 @@ def test_zwitterion_is_net_zero_but_charged():
 def test_permanently_charged_lipid_has_no_logd():
     body = _run(PC, 2.7).json()
     v = body["outputs"]["ph_summary"]["values"]
-    assert v["logD at pH"]["value"] == "—" and "permanent charge" in v["logD at pH"]["note"] and v["Fraction neutral"]["value"] == "0 %"
+    assert float(v["logD at pH"]["value"]) > 6.0 and "ionic-partition" in v["logD at pH"]["note"] and v["Fraction neutral"]["value"] == "0 %"
     modes = _levels(body["outputs"])
-    assert modes["RP"] == "possible" and modes["HILIC"] == "good" and modes["Mixed-mode / IEX"] == "possible"
+    assert modes["RP"] == "good" and modes["HILIC"] == "possible" and modes["Mixed-mode / IEX"] == "possible"
     assert any("Permanent charge" in w for w in body["warnings"])
     fig = body["outputs"]["ph_curves"]["plotly"]
-    assert [t.get("name") for t in fig["data"]][:1] == ["Net charge"]               # logD curve omitted
+    assert [t.get("name") for t in fig["data"]][:2] == ["logD", "Net charge"]
 
 
 @needs_weights
@@ -491,7 +514,7 @@ def test_molecule_without_sites_has_flat_curves_and_no_structure_block():
     v = out["ph_summary"]["values"]
     assert v["Dominant charge state"]["value"] == "0" and v["Fraction neutral"]["value"] == "100.0 %"
     assert any("No ionizable site" in n for n in out["rule_hits"]["items"])
-    assert _levels(out)["Chiral"] == "poor" and _modes(out)["Chiral"]["help"] == "no stereocentre"
+    assert not any("stereocentre" in n for n in out["rule_hits"]["items"])
     assert out["ph_summary"]["values"]["logD at pH"]["value"] == f"{E.crippen_logp(Chem.MolFromSmiles('CCCCCC')):.1f}"       # logD = logP when nothing ionizes
 
 
@@ -545,7 +568,7 @@ def test_spec_block_ids_match_the_runner():
     assert blocks["ph_summary"]["style"] == "metric" and blocks["rule_hits"]["collapsed"]
     items = blocks["ph_summary"]["items"]
     assert [i["label"] for i in items] == ["logD at pH", "Dominant charge state", "Fraction neutral"] and all(i["help"] for i in items)
-    assert "logP" in items[0]["help"] and "neutral fraction" in items[0]["help"]                                     # what logD is lives in the card's ?
+    assert "logP" in items[0]["help"] and "ionization" in items[0]["help"]                                           # what logD is lives in the card's ?
 
 
 # ---------------------------------------------------------------- errors

@@ -99,7 +99,7 @@ class Query:
 
 def parse_inputs(inputs):
     """Form JSON -> Query. Raises InputError (HTTP 400) with a message for the user."""
-    from mzdesk.platform_fit import adduct_rules
+    from mzdesk.annotation import _rerank_adducts as adduct_rules
 
     warnings = []
     mz, positive, adduct = precursor(inputs)

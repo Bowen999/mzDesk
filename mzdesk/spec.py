@@ -65,6 +65,36 @@ AVAILABILITY_CONTEXTS = [
     "Human / Clinical metabolome",
     "Environmental / Exposome",
 ]
+# Real-world LC-MS mobile phase additives for Detectability (Adducts + Targeted Method; matches adduct_rules.ADDITIVES).
+# PIPELINE_ADDITIVES below stays frozen at the original 5 for MS/MS Annotation (rerank.py).
+DETECTABILITY_ADDITIVES = [
+    "Formic acid",
+    "Ammonium formate + Formic acid",
+    "Ammonium formate",
+    "Ammonium acetate + Acetic acid",
+    "Ammonium acetate",
+    "Acetic acid",
+    "Ammonium bicarbonate / NH4OH",
+    "TFA (0.1%)",
+    "None",
+]
+KNOWN_METHOD_SOURCES = [
+    "Japanese Pharmacopoeia",
+    "RepoRT",
+    "MassBank",
+    "EPA & NIOSH",
+    "GC-MS Metabolomics",
+    "FDA & Food",
+    "WHO Ph.Int.",
+]
+KNOWN_METHOD_DEFAULT_SOURCES = [
+    "Japanese Pharmacopoeia",
+    "RepoRT",
+    "MassBank",
+    "EPA & NIOSH",
+    "GC-MS Metabolomics",
+    "FDA & Food",
+]
 # The extra structure-field mode of Lipid Fragment Explanation: a lipid shorthand, read by mzdesk.lipid_name_map (local, no lookup)
 LIPID_NAME_MODE = "Lipid name"
 FORMULA_MODE = "Formula"
@@ -462,41 +492,44 @@ MODULES = [
         network="Availability & Prior looks the compound up in PubChem, UniChem and LOTUS to gather vendor, literature, database and natural-product records.",
         based_on=["RDKit", "SCScore", "PubChem", "LOTUS"]),
 
-    # ---- Detectability：7 页。只有 Platform 的脂质组 / 代谢组部分接了引擎，其余都是占位 ----
-    module("platform_fit", "Platform", "A", "Compound → suitable platforms: lipidomics, metabolomics, CIL Metabolomics, GC-MS",
+    # ---- Detectability：7 页 ----
+    module("platform_fit", "Platform", "A", "Compound → suitable MS platforms (RP, HILIC, Lipidomics, CIL, APCI/APPI, GC-MS)",
         [structure()],
         [portal("Platform", id="platform",
-                help=["Yes: expected to work. Partial: after derivatization. No: not expected.", "The ? on a tile gives the reason."]),
+                help=["Yes: expected to work. Partial: possible or after derivatization. No: not expected.", "The ? on a tile gives the reason."]),
          reaction("Why and how", id="reactions",
                   help=["Pick a reagent to highlight its reactive groups.", "Masses are monoisotopic."])],
-        subgroup="detectability", live=True, example={"structure": _name("L-tyrosine")}, example_label="L-Tyrosine", based_on=["RDKit", "mzDesk"]),
+        subgroup="detectability", live=True, example={"structure": _name("L-tyrosine")}, example_label="L-Tyrosine", based_on=["MolGpKa", "RDKit", "mzDesk"]),
 
     module("separation", "Separation", "B", "Compound + pH → charge, logD, suitable separation modes",
         [structure(), slider("ph", "Mobile phase pH", 1, 13, 0.1, 2.7)],
-        [cards([("logD at pH", "", "logP corrected for the neutral fraction at this pH."),
+        [cards([("logD at pH", "", "logP corrected for ionization at this pH (finite ionic-partition model)."),
                 ("Dominant charge state", "", "Most probable net charge at this pH."),
                 ("Fraction neutral", "", "Share of molecules with no charge.")],
                "pH behaviour", id="ph_summary", style="metric"),
          figure("logD and net charge vs pH", id="ph_curves", help="Solid: logD (left axis). Dashed: net charge (right axis). Dotted: chosen pH."),
          figure("Ionizable sites on the structure", id="sites_structure", span="half", help="Coral: acid. Teal: base. Violet: both. Label: atom and pKa."),
          chips("Separation mode", id="modes",
-               help="Green: good. Amber: possible. Grey: poor or not needed. Hover for the reason."),
+               help="Green: good. Amber: possible. Grey: poor. Hover for the reason."),
          table(["Site", "pKa", "Type"], "Ionizable sites", id="sites",
                help=["Site: element and atom number (from 1).", "Acid loses H; base takes H."]),
          notes("Notes", id="rule_hits", collapsed=True)],
         subgroup="detectability", live=True, example={"structure": _name("ibuprofen"), "ph": 2.7}, example_label="Ibuprofen", based_on=["MolGpKa", "RDKit", "mzDesk"]),
 
-    module("ionization", "Ionization", "B", "Compound + pH → ESI polarity and EI usability",
+    module("ionization", "Ionization", "B", "Compound + pH → ESI polarity, APCI / APPI and EI usability",
         [structure(), slider("ph", "Mobile phase pH", 1, 13, 0.1, 2.7)],
         [chips("Ionization", id="chips",
-               help=["Polarity: the better ESI mode (+, −, both); poor = weak in both.", "Hover a chip for the reason."]),
+               help=["Polarity: the better ESI mode (+, −, both); poor = weak in both.",
+                     "APCI / APPI: gas-phase ionization for low-polarity molecules.", "Hover a chip for the reason."]),
          figure("Ionizable sites", id="sites_structure", span="half", help="Coral: acid. Teal: base. Violet: both. Label: atom and pKa."),
          notes("Rule hits", id="rule_hits", collapsed=True)],
         subgroup="detectability", live=True, example={"structure": _name("lidocaine"), "ph": 2.7}, example_label="Lidocaine", based_on=["MolGpKa", "NEIMS", "mzDesk"]),
 
     module("adducts", "Adducts", "B", "Compound + ion mode + additive → expected ions, strongest first",
         [structure(), radio("ion_mode", "Ion mode", ["Positive", "Negative"]),
-         select("additive", "Mobile phase additive", ["Formic acid", "Ammonium formate", "Ammonium acetate", "Acetic acid", "None"]),
+         select("additive", "Mobile phase additive", DETECTABILITY_ADDITIVES),
+         {**number("ph", "Mobile phase pH (optional)", None, 0.1, placeholder="Auto"), "min": 0, "max": 14,
+          "help": "Blank = typical pH of the chosen additive."},
          checkbox("alkali", "Sodium / potassium present", True)],
         [cards([("Dominant ion", ""), ("m/z", "")], "Expected base ion", id="base", style="metric"),
          table(["Ion", "Formula", "m/z", "Likelihood"], "Ions", id="ions", row_help=True,
@@ -508,40 +541,49 @@ MODULES = [
         based_on=["MolGpKa", "mzDesk"]),
 
     module("non_ms", "Non-MS Detection", "B", "Compound → suitability for UV, fluorescence, CAD / ELSD / RI",
-        [structure(), select("mobile_phase", "Mobile phase", ["Water/acetonitrile + phosphate", "Water/methanol + formic acid"])],
+        [structure(), select("mobile_phase", "Mobile phase",
+                             ["Water/acetonitrile + formic acid", "Water/acetonitrile + phosphate",
+                              "Water/acetonitrile + TFA", "Water/methanol + formic acid"])],
         [portal("Detectors", id="detectors",
-                help=["yes = good, partial = possible, no = poor.", "UV/PDA: chromophore strength and λmax. FLD: native fluorescence."]),
+                help=["yes = good, partial = possible, no = poor.",
+                      "UV/PDA: chromophore strength and λmax. FLD: native fluorescence. CAD / ELSD require a volatile mobile phase."]),
          figure("Chromophores", id="chromophore_structure", span="half", help="Blue: strong. Amber: weak. Numbers are atom numbers (from 1)."),
          notes("Rule hits", id="rule_hits", collapsed=True)],
         subgroup="detectability", live=True, example={"structure": _name("quinine"), "mobile_phase": "Water/methanol + formic acid"}, example_label="Quinine",
         based_on=["RDKit", "mzDesk"]),
 
-    module("derivatization", "Derivatization", "B", "Compound + reagents → reactive groups, derivative formula and mass",
+    module("derivatization", "Derivatization", "B", "Compound + reagents → reactive groups, derivative formula, mass and expected ion",
         [structure(),
          multiselect("reagents", "Reagents",
                      ["GC · TMS (MSTFA / BSTFA)", "GC · MeOx + TMS", "GC · TBDMS (MTBSTFA)", "GC · Acylation (TFAA)",
+                      "GC · Methylation (BF3-MeOH / FAME)",
                       "CIL · Dansyl chloride (amine / phenol)", "CIL · Dansyl chloride, base-activated (hydroxyl)",
                       "CIL · DmPA bromide (carboxyl)", "CIL · Dansylhydrazine (carbonyl)",
+                      "LC · 3-NPH (carboxyl / carbonyl)", "LC · Girard's T (carbonyl)", "LC · BzCl (amine / phenol)", "LC · NEM (thiol)",
                       "UV/FLD · OPA + 2-mercaptoethanol (primary amine)", "UV/FLD · FMOC-Cl (amine)", "UV/FLD · DNPH (carbonyl)"],
                      ["GC · TMS (MSTFA / BSTFA)", "GC · MeOx + TMS", "CIL · Dansyl chloride (amine / phenol)",
                       "CIL · Dansyl chloride, base-activated (hydroxyl)", "CIL · DmPA bromide (carboxyl)", "CIL · Dansylhydrazine (carbonyl)"])],
-        [table(["Reagent", "Labels", "Formula", "Mass", "Heavy mass"], "Derivatives", id="deriv_rows", row_help=True,
-               help=["Labels = reagent groups added.", "Heavy mass: ¹³C₂-labelled reagent (CIL only)."]),
+        [table(["Reagent", "Labels", "Formula", "Mass", "Expected ion (m/z)", "Heavy mass"], "Derivatives", id="deriv_rows", row_help=True,
+               help=["Labels = reagent groups added.", "Expected ion: main LC-MS or GC-EI ion of the derivative.",
+                     "Heavy mass: ¹³C₂-labelled reagent (CIL only)."]),
          reaction("Reactions", id="deriv_reactions",
                   help=["×n = number of groups.", "Pick a reagent to highlight its reactive groups."])],
         subgroup="detectability", live=True, example={"structure": _name("D-glucose")}, example_label="D-Glucose", based_on=["RDKit", "mzDesk"]),
 
     module("known_methods", "Known Methods", "B", "Compound → published methods, or those of similar compounds",
-        [structure(), multiselect("sources", "Sources", ["Japanese Pharmacopoeia", "RepoRT"])],
+        [structure(), multiselect("sources", "Sources", KNOWN_METHOD_SOURCES, KNOWN_METHOD_DEFAULT_SOURCES)],
         [cards([("Match", "", "Exact: the compound itself. Similar: only similar compounds. None: neither."),
                 ("Methods found", "", "Exact matches plus the methods of similar compounds."),
                 ("Sources", "")], "Summary", id="summary", style="metric"),
-         table(["Source", "Test / dataset", "Column", "Mobile phase", "Detector", "RT (min)"], "Exact matches", id="exact", row_help=True,
-               help=["Same compound; stereo is noted per row.", "? on a row: reference and conditions. RT: RepoRT only."]),
-         grouptable(["Source", "Test / dataset", "Column", "Mobile phase", "Detector", "RT (min)"], "Similar compounds", id="similar", row_help=True,
-                    help="Click a compound to see its methods.")],
-        subgroup="detectability", live=True, example={"structure": _name("captopril"), "sources": ["Japanese Pharmacopoeia", "RepoRT"]}, example_label="Captopril",
-        based_on=["Japanese Pharmacopoeia", "RepoRT", "RDKit"]),
+         table(["Source", "Test / dataset", "Column", "Mobile phase", "Detector", "RT / RI"], "Exact matches", id="exact", row_help=True,
+               page_size=15,
+               help=["Same compound; stereo is noted per row. Retained MS methods are shown first.",
+                     "? on a row: reference, conditions, and licence. (void?) marks LC RT < 2 min; WHO Ph.Int. is opt-in non-commercial."]),
+         grouptable(["Source", "Test / dataset", "Column", "Mobile phase", "Detector", "RT / RI"], "Similar compounds", id="similar",
+                    row_help=True, page_size=10,
+                    help="Click a compound to see its methods. Hover a name for its 2D structure.")],
+        subgroup="detectability", live=True, example={"structure": _name("captopril"), "sources": KNOWN_METHOD_DEFAULT_SOURCES}, example_label="Captopril",
+        based_on=["RepoRT", "MassBank", "EPA / FDA / JP18", "RDKit"]),
 
     # ---- MS1 ----
     module("ms1_search", "Mass Search", "A", "Precursor m/z → matching database compounds",
@@ -1134,7 +1176,7 @@ _PIPELINE_SPECTRUM = _section("Spectrum", {**precursor(), "required": True, "hea
                               {**spectrum(label="MS2 spectrum"), "required": True}, ms1())
 
 # EI MS Annotation / Targeted Method (mzdesk/workflows/). The option lists are read by the workflows' parse_inputs; spec stays free of heavy imports.
-TARGETED_INSTRUMENTS = ["Any", "LC-MS", "GC-MS"]
+TARGETED_INSTRUMENTS = ["Any", "LC-MS (ESI)", "LC-MS (APCI / APPI)", "GC-MS"]
 EI_DERIVATIZATIONS = ["Auto (from marker ions)", "None", "TMS", "MeOx + TMS", "TBDMS"]
 # Real EI spectra for the EI MS Annotation examples, from the local MassBank index. Licences checked in the MassBank-data records: PR010014 CC BY-SA
 # (Kusano M, Fukushima A, RIKEN; Glycine, 3 TMS, GC-EI-TOF), NL0043 CC BY (MILK, NILU; Q Exactive GC, high-resolution EI). Both records are in the local
@@ -1194,14 +1236,15 @@ PIPELINES = [
      "network": "Targeted Method looks the compound up in PubChem and UniChem by its InChIKey or SMILES; when that fails, the sheet uses values computed locally.",
      "inputs": ([{**structure(label="Compound"), "required": True}]
                 + _section("Conditions",
-                           {**number("ph", "pH", None, 0.1, "2.7"), "min": 0, "max": 14, "help": "Blank = 2.7 (0.1 % formic acid)."},
-                           select("additive", "Mobile-phase additive", PIPELINE_ADDITIVES),
+                           {**number("ph", "pH", None, 0.1, "Auto"), "min": 0, "max": 14,
+                            "help": "Blank = typical pH of the chosen additive (e.g. 2.7 for formic acid)."},
+                           select("additive", "Mobile-phase additive", DETECTABILITY_ADDITIVES),
+                           checkbox("alkali", "Sodium / potassium present", True),
                            select("instrument", "Instrument", TARGETED_INSTRUMENTS))),
-     # expected_s: both examples run in-process (cold / warm): 0.0-0.4 s per step except Adducts (2.4 s cold) and an uncached name lookup in Identity (1-2 s);
-     # stats DB: 5 runs, median 4.7 s in total
-     "stages": [stage(1, "Identity", 1.5), stage(2, "Platform", 0.2), stage(3, "Separation", 0.4), stage(4, "Ionization", 0.2), stage(5, "Adducts", 2.0),
+     # expected_s: all steps run in-process (warm < 0.2 s total except uncached Identity online lookup 1-2 s)
+     "stages": [stage(1, "Identity", 1.5), stage(2, "Platform", 0.2), stage(3, "Separation", 0.2), stage(4, "Ionization", 0.2), stage(5, "Adducts", 0.4),
                 stage(6, "Non-MS detection", 0.1), stage(7, "Derivatization", 0.1), stage(8, "Known methods", 0.3), stage(9, "Theoretical m/z", 0.1)],
-     "examples": [{"label": "Caffeine", "values": {"structure": _name("caffeine"), "additive": "Formic acid", "instrument": "Any"}}]},
+     "examples": [{"label": "Caffeine", "values": {"structure": _name("caffeine"), "additive": "Formic acid", "alkali": True, "instrument": "Any"}}]},
     {"id": "lipid_fragments", "title": "Lipid Fragment Explanation",
      "one_liner": "Lipid name or structure + MS2 spectrum → names, illustrative structure, explained peaks",
      "based_on": ["LIPID+", "MetFrag", "LipidMatch", "RDKit"],

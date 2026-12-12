@@ -4,7 +4,8 @@ mzDesk is MIT-licensed (see `LICENSE`). This file lists the third-party software
 in this repository, in the Python package (wheel) and in the built web interface. The full licence texts are in `third_party_licenses/`.
 
 Software and data that mzDesk downloads on first use (MS-FINDER, FRIGID and its checkpoints, NEIMS, MolGpKa, the MassBank and GNPS
-spectral libraries, CCSbase, RepoRT, Pan-ReDU, the CFM-ID Docker image) are not distributed with mzDesk; they come from their authors'
+spectral libraries, CCSbase, RepoRT, MassBank chromatography methods, GC-MS Metabolomics, Open Food datasets, opt-in non-commercial
+WHO Ph.Int., Pan-ReDU, the CFM-ID Docker image) are not distributed with mzDesk; they come from their authors'
 official sources under their own licences. Python packages are installed by pip under their own licences. A full inventory with
 sources is kept in `paper/supplementary/licenses/` (checked 2026-11-12).
 
@@ -67,10 +68,13 @@ https://github.com/robinschmid/microbe_masst at commit `5dd2a0f6981697d9a10c2675
 Some tables of `mzdesk/lipid_name_map/data/` (`alias/lmsd.csv`, `lm_heads.csv`) contain information derived from the LIPID MAPS®
 Structure Database (LMSD), https://www.lipidmaps.org, licensed under CC BY 4.0 (`CC-BY-4.0.txt`).
 
-## Japanese Pharmacopoeia
+## Japanese Pharmacopoeia, US EPA / NIOSH and US FDA
 
-`mzdesk/data/known_methods/` holds chromatography conditions from the Japanese Pharmacopoeia, 18th edition (Ministry of Health, Labour and
-Welfare, Japan), which is not protected by copyright (Japanese Copyright Act, Article 13). Sources: `mzdesk/data/known_methods/README.md`.
+`mzdesk/data/known_methods/` holds three bundled public-domain / statutory-exempt method tables:
+
+- `jp18_methods.jsonl.gz`: Japanese Pharmacopoeia, 18th edition (Ministry of Health, Labour and Welfare, Japan), not protected by copyright (Japanese Copyright Act, Article 13). Sources: `mzdesk/data/known_methods/README.md`.
+- `epa_niosh_methods.jsonl.gz`: US EPA (SW-846, CWA, DW, PFAS, PPCPs) and CDC/NIOSH NMAM analytical methods; US Federal Public Domain (`17 U.S.C. § 105`).
+- `fda_methods.jsonl.gz`: US FDA Foods Program Compendium (CAM), LIB 4422 and PAM Vol. I (3rd Ed., 1999) Appendix I PESTDATA; US Federal Public Domain (`17 U.S.C. § 105`).
 
 ## SCScore
 

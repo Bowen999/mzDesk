@@ -69,13 +69,14 @@ def test_both_workflows_have_nine_stages_with_the_agreed_titles():
 
 def test_the_targeted_method_form():
     f = fields(TARGETED)
-    assert list(f) == ["structure", "ph", "additive", "instrument"]
+    assert list(f) == ["structure", "ph", "additive", "alkali", "instrument"]
     assert f["structure"]["type"] == "structure" and f["structure"]["required"] and f["structure"]["label"] == "Compound"
     assert f["structure"]["network_modes"] == ["Name / ID / Formula"]                       # a name or ID asks before using the internet
-    assert [f[k].get("section") for k in ("ph", "additive", "instrument")] == ["Conditions"] * 3 and "section" not in f["structure"]
-    assert f["ph"]["type"] == "number" and f["ph"]["value"] is None and f["ph"]["placeholder"] == "2.7" and not f["ph"].get("required")
-    assert f["additive"]["options"] == list(adduct_rules.ADDITIVES) == spec.PIPELINE_ADDITIVES and f["additive"]["value"] == "Formic acid"
-    assert f["instrument"]["options"] == ["Any", "LC-MS", "GC-MS"] == spec.TARGETED_INSTRUMENTS and f["instrument"]["value"] == "Any"
+    assert [f[k].get("section") for k in ("ph", "additive", "alkali", "instrument")] == ["Conditions"] * 4 and "section" not in f["structure"]
+    assert f["ph"]["type"] == "number" and f["ph"]["value"] is None and f["ph"]["placeholder"] == "Auto" and not f["ph"].get("required")
+    assert f["additive"]["options"] == list(adduct_rules.ADDITIVES) == spec.DETECTABILITY_ADDITIVES and f["additive"]["value"] == "Formic acid"
+    assert f["alkali"]["type"] == "checkbox" and f["alkali"]["value"] is True
+    assert f["instrument"]["options"] == ["Any", "LC-MS (ESI)", "LC-MS (APCI / APPI)", "GC-MS"] == spec.TARGETED_INSTRUMENTS and f["instrument"]["value"] == "Any"
     assert tm.DEFAULT_PH == 2.7 and tm.DEFAULT_ADDITIVE == f["additive"]["value"]
 
 
@@ -118,7 +119,9 @@ def test_targeted_parse_inputs_accepts_a_valid_form():
     assert isinstance(q, tm.Query) and q.smiles == "CCO" and q.name == ""
     assert (q.ph, q.ph_given, q.additive, q.instrument, q.warnings) == (2.7, False, "Formic acid", "Any", [])
     q = tm.parse_inputs(targeted_form(ph="6.8", additive="Ammonium acetate", instrument="LC-MS"))
-    assert (q.ph, q.ph_given, q.additive, q.instrument) == (6.8, True, "Ammonium acetate", "LC-MS")
+    assert (q.ph, q.ph_given, q.additive, q.instrument) == (6.8, True, "Ammonium acetate", "LC-MS (ESI)")
+    q = tm.parse_inputs(targeted_form(additive="Ammonium acetate"))                                 # blank pH matches additive's typical pH
+    assert (q.ph, q.ph_given, q.additive, q.instrument) == (6.8, False, "Ammonium acetate", "Any")
     q = tm.parse_inputs({"structure": {"mode": "SMILES / InChI", "value": "CCO"}})                 # the conditions are all optional
     assert (q.ph, q.additive, q.instrument) == (2.7, "Formic acid", "Any")
 

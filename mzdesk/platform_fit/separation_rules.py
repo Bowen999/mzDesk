@@ -1,16 +1,16 @@
-"""Separation 页的规则：由 logD、净电荷、TPSA、MW、立体中心数给出每种分离模式的推荐，以及对流动相 pH 的建议。
+"""Separation page rules: finite-ion logD, net charge, TPSA, MW, aromaticity -> separation mode recommendations and mobile-phase pH guidance.
 
-只有纯规则，不依赖模型权重。所有阈值都在 Thresholds 里（一处）。规则很粗，是起点不是结论：
-
-  RP            logD >= 1 good；-1 <= logD < 1 possible；logD < -1 poor
-  HILIC         logD < 0 good，或 TPSA >= 100 Å² 且 logD < 1 也算 good；logD > 2 poor；其余 possible
-  ion-pair RP   分子在这个 pH 带电（完全不带电的比例 < 50 %）且 logD < 0 时 possible，否则 poor；离子对试剂不适合 MS
-  mixed-mode    有永久电荷，或这个 pH 下最可能的净电荷 |q| >= 2 时 possible，否则 poor
-  chiral        有 >= 1 个立体中心（RDKit 计数，未指定构型的也算；内消旋除外）：needed only for enantiomer separation，否则 not needed
-  SEC           MW > 5000 good（蛋白、聚合物），否则 poor
-  永久电荷      没有中性形式，logD 没有定义：RP 一律只给 possible（疏水部分还是可能保留，例如脂质），HILIC 当作 good，
-                离子对当作带电且 logD < 0。
-  pH 建议       每个位点在 pKa ± 2 之外 >99 % 是同一种形式（pKa ± 2 处少数形式 0.99 %）；所有位点都满足的 pH 范围就是稳健的流动相 pH。
+Pure rules, no ML weights. Every threshold lives in Thresholds.
+Modes evaluated:
+  RP (C18)            logD >= 1.0 good; 0.0 <= logD < 1.0 possible; logD < 0.0 poor
+  Polar-RP (T3 / PFP) -1.2 <= logD < 1.5 (or down to -1.5 for aromatic compounds with TPSA < 100) good;
+                      -2.0 <= logD < -1.2 or 1.5 <= logD < 2.5 possible; else poor
+  HILIC               logD < 0.0 good, or TPSA >= 100 and logD < 1.0 good; zwitterionic/permanently charged with polar head
+                      (TPSA >= 60, logD > 2) possible (class-based HILIC lipidomics); logD > 2.0 poor; else possible
+  Ion-pair RP         charged (f_neutral < 0.5) and logD < 0.5 possible (not MS-friendly); else poor
+  Mixed-mode / IEX    permanent charge, |net charge| >= 2, or charged with logD < -1.0 possible; else poor
+  SEC                 only shown when MW > 5000 Da (proteins / polymers)
+  Chiral              advisory note only (not mixed into primary retention-mode chips)
 """
 from dataclasses import dataclass
 
@@ -19,25 +19,33 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Thresholds:
-    rp_good: float = 1.0                  # RP: logD >= this -> good
-    rp_poor: float = -1.0                 # RP: logD < this -> poor
-    hilic_good: float = 0.0               # HILIC: logD < this -> good
-    hilic_good_polar_logd: float = 1.0    # HILIC: ... or TPSA >= tpsa_high and logD < this -> good
-    tpsa_high: float = 100.0              # Å²
-    hilic_poor: float = 2.0               # HILIC: logD > this -> poor
-    ion_pair_logd: float = 0.0            # ion-pair RP: charged and logD < this -> possible
-    charged_below: float = 0.5            # "charged at this pH" = fraction of fully uncharged molecules below this
-    mixed_mode_charge: int = 2            # mixed-mode / IEX: |dominant net charge| >= this -> possible
-    sec_mw: float = 5000.0                # SEC: MW > this -> good (Da)
-    window: float = 2.0                   # site is >99 % one form outside pKa ± window
-    neutral_fraction: float = 0.9         # "neutral form dominates" for the pH hint
-    max_site_notes: int = 10              # per-site pH lines shown (the sites closest to the chosen pH); the ranges use all sites
+    rp_good: float = 1.0                   # RP (C18): logD >= this -> good
+    rp_possible: float = 0.0               # RP (C18): logD >= this -> possible; below -> poor
+    polar_rp_low: float = -1.2             # Polar-RP (HSS T3 / PFP): good lower bound
+    polar_rp_arom_low: float = -1.5        # Polar-RP: lower bound for aromatic/ring compounds (e.g. caffeine)
+    polar_rp_arom_tpsa: float = 100.0
+    polar_rp_high: float = 1.5             # Polar-RP: good upper bound
+    polar_rp_possible_low: float = -2.0
+    polar_rp_possible_high: float = 2.5
+    hilic_good: float = 0.0                # HILIC: logD < this -> good
+    hilic_good_polar_logd: float = 1.0     # HILIC: ... or TPSA >= tpsa_high and logD < this -> good
+    tpsa_high: float = 100.0               # Å²
+    hilic_poor: float = 2.0                # HILIC: logD > this -> poor (unless permanent polar-head lipid)
+    hilic_head_tpsa: float = 60.0          # permanent charge + TPSA >= this -> class-based HILIC lipidomics possible
+    ion_pair_logd: float = 0.5             # ion-pair RP: charged and logD < this -> possible
+    charged_below: float = 0.5             # "charged at this pH" = fraction of fully uncharged molecules below this
+    mixed_mode_charge: int = 2             # mixed-mode / IEX: |dominant net charge| >= this -> possible
+    mixed_mode_polar_logd: float = -1.0    # charged and logD < this -> mixed-mode / IEX possible
+    sec_mw: float = 5000.0                 # SEC: MW > this -> good (Da); omitted below this
+    window: float = 2.0                    # site is >99 % one form outside pKa ± window
+    neutral_fraction: float = 0.9          # "neutral form dominates" for the pH hint
+    max_site_notes: int = 10               # per-site pH lines shown (closest to chosen pH)
 
 
 THRESHOLDS = Thresholds()
 PH_MIN, PH_MAX = 0.0, 14.0
 MINUS = "−"
-ZWITTERION_NOTE = "zwitterion: logD likely strongly underestimated"
+ZWITTERION_NOTE = "zwitterion: logD uses an empirical −2.0 log-unit ionic-partition offset from neutral logP"
 
 
 def charge_text(q):
@@ -53,84 +61,91 @@ def _num(x):
     return f"{x:g}".replace("-", MINUS)
 
 
-def mode_rows(*, ph, logd, tpsa, mw, charge, f_neutral, permanent, fixed_charge, n_stereo, n_unassigned=0, meso=False, th=THRESHOLDS):
-    """-> [[mode, recommendation, reason], ...] in the order RP, HILIC, ion-pair RP, mixed-mode / ion exchange, chiral, SEC.
+def chiral_note(n_stereo, n_unassigned=0, meso=False):
+    """Short advisory sentence when chiral separation is relevant for enantiomers (None when achiral)."""
+    if not n_stereo:
+        return None
+    if meso:
+        return f"Chiral: not needed ({n_stereo} stereocentre{'s' if n_stereo > 1 else ''}, meso / achiral)."
+    extra = f" ({n_unassigned} unspecified in input)" if n_unassigned else ""
+    return f"Chiral column needed only for enantiomer separation ({n_stereo} stereocentre{'s' if n_stereo > 1 else ''}{extra})."
 
-    logd is None when it is not defined (permanent charge). charge is the dominant net charge at ``ph``.
-    """
+
+def mode_rows(*, ph, logd, tpsa, mw, charge, f_neutral, permanent, fixed_charge, n_stereo=0, n_unassigned=0, meso=False, aromatic=False, th=THRESHOLDS):
+    """-> [[mode, recommendation, reason], ...] in order: RP, Polar-RP, HILIC, Ion-pair RP, Mixed-mode / ion exchange (+ SEC if MW > 5000)."""
     at = f"at pH {ph:g}"
     rows = []
 
-    # ---- reversed phase
+    # ---- RP (C18)
     if logd is None:
-        rows.append(["RP", "possible", "permanently charged: no neutral form, logD is not defined; retention rests on the lipophilic part"])
+        rows.append(["RP", "possible", "permanently charged: retention on C18 rests on the lipophilic tail"])
     elif logd >= th.rp_good:
-        rows.append(["RP", "good", f"logD {logd_text(logd)} {at} is at least {_num(th.rp_good)}: well retained"])
-    elif logd >= th.rp_poor:
-        rows.append(["RP", "possible", f"logD {logd_text(logd)} {at} is between {_num(th.rp_poor)} and {_num(th.rp_good)}: weak retention"])
+        rows.append(["RP", "good", f"logD {logd_text(logd)} {at} is at least {_num(th.rp_good)}: well retained on C18"])
+    elif logd >= th.rp_possible:
+        rows.append(["RP", "possible", f"logD {logd_text(logd)} {at} is between {_num(th.rp_possible)} and {_num(th.rp_good)}: moderate C18 retention"])
     else:
-        rows.append(["RP", "poor", f"logD {logd_text(logd)} {at} is below {_num(th.rp_poor)}: elutes near the void volume"])
+        rows.append(["RP", "poor", f"logD {logd_text(logd)} {at} is below {_num(th.rp_possible)}: elutes near the void volume on standard C18"])
+
+    # ---- Polar-RP (HSS T3 / PFP / Phenyl-Hexyl)
+    prp_lo = th.polar_rp_arom_low if (aromatic and tpsa < th.polar_rp_arom_tpsa) else th.polar_rp_low
+    if logd is None:
+        rows.append(["Polar-RP", "possible", "permanently charged: polar-embedded RP or PFP can retain aromatic / moderately lipophilic ions"])
+    elif prp_lo <= logd < th.polar_rp_high:
+        why_arom = " (aromatic π–π / polar interaction)" if (aromatic and logd < th.polar_rp_low) else ""
+        rows.append(["Polar-RP", "good", f"logD {logd_text(logd)} {at} is in [{_num(prp_lo)}, {_num(th.polar_rp_high)}){why_arom}: well suited for HSS T3, polar-embedded C18 or PFP"])
+    elif th.polar_rp_possible_low <= logd < prp_lo or th.polar_rp_high <= logd < th.polar_rp_possible_high:
+        rows.append(["Polar-RP", "possible", f"logD {logd_text(logd)} {at}: usable on polar-embedded RP / PFP, though {'HILIC' if logd < prp_lo else 'standard C18'} is more direct"])
+    else:
+        rows.append(["Polar-RP", "poor", f"logD {logd_text(logd)} {at}: {'too polar — use HILIC or IEX' if logd < th.polar_rp_possible_low else 'strongly lipophilic — standard C18 / C8 is simpler'}"])
 
     # ---- HILIC
     if logd is None:
-        rows.append(["HILIC", "good", "permanently charged: no neutral form, treated as polar"])
+        rows.append(["HILIC", "good", "permanently charged: polar headgroup retains in HILIC"])
     elif logd < th.hilic_good:
-        rows.append(["HILIC", "good", f"logD {logd_text(logd)} {at} is below {th.hilic_good:g}: polar"])
+        rows.append(["HILIC", "good", f"logD {logd_text(logd)} {at} is below {_num(th.hilic_good)}: polar, well retained in HILIC"])
     elif tpsa >= th.tpsa_high and logd < th.hilic_good_polar_logd:
-        rows.append(["HILIC", "good", f"TPSA {tpsa:.0f} Å² is at least {th.tpsa_high:g} and logD {logd_text(logd)} {at} is below {th.hilic_good_polar_logd:g}: polar"])
+        rows.append(["HILIC", "good", f"TPSA {tpsa:.0f} Å² ≥ {th.tpsa_high:g} and logD {logd_text(logd)} {at} < {_num(th.hilic_good_polar_logd)}: polar"])
+    elif permanent and logd > th.hilic_poor and tpsa >= th.hilic_head_tpsa:
+        rows.append(["HILIC", "possible", f"permanent charge with polar headgroup (TPSA {tpsa:.0f} Å²) despite lipophilic logD {logd_text(logd)}: class-based HILIC lipidomics works"])
     elif logd > th.hilic_poor:
-        rows.append(["HILIC", "poor", f"logD {logd_text(logd)} {at} is above {th.hilic_poor:g}: too lipophilic for HILIC retention"])
+        rows.append(["HILIC", "poor", f"logD {logd_text(logd)} {at} is above {_num(th.hilic_poor)}: too lipophilic for HILIC retention"])
     else:
-        rows.append(["HILIC", "possible", f"logD {logd_text(logd)} {at} is between {th.hilic_good:g} and {th.hilic_poor:g}; TPSA {tpsa:.0f} Å²"])
+        rows.append(["HILIC", "possible", f"logD {logd_text(logd)} {at} is between {_num(th.hilic_good)} and {_num(th.hilic_poor)}; TPSA {tpsa:.0f} Å²"])
 
-    # ---- ion-pair RP
+    # ---- Ion-pair RP
     charged = permanent or f_neutral < th.charged_below
     if charged and (logd is None or logd < th.ion_pair_logd):
-        rows.append(["Ion-pair RP", "possible", "charged " + at + (" and logD is not defined" if logd is None else f" with logD {logd_text(logd)} below {th.ion_pair_logd:g}")
+        rows.append(["Ion-pair RP", "possible", "charged " + at + (" and logD is not defined" if logd is None else f" with logD {logd_text(logd)} below {_num(th.ion_pair_logd)}")
                      + ": an ion-pair reagent adds retention but is not MS-friendly"])
     elif not charged:
-        rows.append(["Ion-pair RP", "poor", f"{100 * f_neutral:.0f} % of the molecules are uncharged {at}: nothing to pair"])
+        rows.append(["Ion-pair RP", "poor", f"{100 * f_neutral:.0f} % of molecules are uncharged {at}: nothing to pair"])
     else:
-        rows.append(["Ion-pair RP", "poor", f"charged {at} but logD {logd_text(logd)} is at least {th.ion_pair_logd:g}: plain RP already retains it"])
+        rows.append(["Ion-pair RP", "poor", f"charged {at} but logD {logd_text(logd)} is at least {_num(th.ion_pair_logd)}: plain RP already retains it"])
 
-    # ---- mixed-mode / ion exchange
+    # ---- Mixed-mode / ion exchange
     kind = "cation" if charge > 0 or (permanent and fixed_charge > 0) else "anion"
     if permanent:
         rows.append(["Mixed-mode / ion exchange", "possible", f"permanent charge ({charge_text(fixed_charge)}): {kind} exchange or mixed-mode"])
     elif abs(charge) >= th.mixed_mode_charge:
-        rows.append(["Mixed-mode / ion exchange", "possible", f"net charge {charge_text(charge)} {at} (at least {th.mixed_mode_charge} in size): {kind} exchange or mixed-mode"])
+        rows.append(["Mixed-mode / ion exchange", "possible", f"net charge {charge_text(charge)} {at} (|q| ≥ {th.mixed_mode_charge}): {kind} exchange or mixed-mode"])
+    elif charged and logd is not None and logd < th.mixed_mode_polar_logd:
+        rows.append(["Mixed-mode / ion exchange", "possible", f"charged and very polar (logD {logd_text(logd)} {at}): {kind} exchange or mixed-mode can help"])
     else:
         rows.append(["Mixed-mode / ion exchange", "poor", f"net charge {charge_text(charge)} {at}, not permanently charged: RP or HILIC is simpler"])
 
-    # ---- chiral
-    if n_stereo and not meso:
-        extra = f" ({n_unassigned} not specified in the input)" if n_unassigned else ""
-        rows.append(["Chiral", "needed only for enantiomer separation", f"{n_stereo} stereocentre{'s' if n_stereo > 1 else ''}{extra}"])
-    elif n_stereo:
-        rows.append(["Chiral", "not needed", f"{n_stereo} stereocentre{'s' if n_stereo > 1 else ''} but the molecule is meso (achiral)"])
-    else:
-        rows.append(["Chiral", "not needed", "no stereocentre"])
-
-    # ---- SEC
+    # ---- SEC (only shown when actually applicable: MW > 5000 Da)
     if mw > th.sec_mw:
         rows.append(["SEC", "good", f"MW {mw:.0f} Da is above {th.sec_mw:g}: proteins / polymers"])
-    else:
-        rows.append(["SEC", "poor", f"MW {mw:.0f} Da is not above {th.sec_mw:g}: SEC is for proteins and polymers"])
     return rows
 
 
-# the page shows the modes as coloured chips: label, and recommendation -> chip level (good / possible / poor = green / amber / grey)
-MODE_LABELS = {"Mixed-mode / ion exchange": "Mixed-mode / IEX"}
-MODE_LEVELS = {"good": "good", "possible": "possible", "poor": "poor", "needed only for enantiomer separation": "possible", "not needed": "poor"}
+MODE_LABELS = {"Mixed-mode / ion exchange": "Mixed-mode / IEX", "Polar-RP": "Polar-RP (T3 / PFP)"}
+MODE_LEVELS = {"good": "good", "possible": "possible", "poor": "poor"}
 
 
 def mode_chips(rows):
-    """mode_rows -> [(chip label, chip level, help)]. The help is the reason; the chiral recommendation (a sentence, not a level) leads its help."""
-    out = []
-    for mode, rec, reason in rows:
-        said = rec in ("good", "possible", "poor", "not needed")          # the chip colour already says it
-        out.append((MODE_LABELS.get(mode, mode), MODE_LEVELS[rec], reason if said else f"{rec[:1].upper()}{rec[1:]}: {reason}"))
-    return out
+    """mode_rows -> [(chip label, chip level, help)]."""
+    return [(MODE_LABELS.get(mode, mode), MODE_LEVELS[rec], reason) for mode, rec, reason in rows if rec in MODE_LEVELS]
 
 
 def _intervals(mask, ph):
@@ -176,7 +191,7 @@ def neutral_ph_ranges(f_neutral, ph_grid, th=THRESHOLDS):
 def ph_notes(sites, ph, ph_grid, f_neutral, logp, permanent, th=THRESHOLDS):
     """Notes about the mobile-phase pH: the window of every site, the robust ranges, and whether ``ph`` is on a slope."""
     if not sites:
-        return ["No ionizable site found: the molecule is uncharged at every pH, logD = logP, retention does not depend on pH."]
+        return ["No ionizable site found: the molecule stays in one charge state over the whole pH range, so retention does not depend on pH."]
     shown = sorted(sorted(sites, key=lambda s: (abs(s.pka - ph), s.atom))[:th.max_site_notes], key=lambda s: (s.pka, s.atom))
     items = [site_window_text(s, th) for s in shown]
     if len(sites) > len(shown):

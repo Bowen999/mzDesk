@@ -409,7 +409,16 @@ def test_api_mobile_phase_input():
     acn = _run(glycine, mobile_phase=ACN).json()["outputs"]["detectors"]["tiles"][0]
     meoh = _run(glycine, mobile_phase=MEOH).json()["outputs"]["detectors"]["tiles"][0]
     assert (acn["status"], meoh["status"]) == ("partial", "no")
-    assert _run(glycine).json()["outputs"]["detectors"]["tiles"][0]["status"] == "partial"       # default = acetonitrile / phosphate
+    # Default is now volatile Water/acetonitrile + formic acid (cutoff 210 nm, CAD/ELSD compatible)
+    default_tiles = {t["label"]: t for t in _run(glycine).json()["outputs"]["detectors"]["tiles"]}
+    assert default_tiles["UV/PDA"]["status"] == "no" and default_tiles["CAD"]["status"] == "partial"
+    # Non-volatile phosphate buffer downgrades CAD/ELSD to poor ("no")
+    phos_tiles = {t["label"]: t for t in _run(GLUCOSE_RING, mobile_phase=ACN).json()["outputs"]["detectors"]["tiles"]}
+    assert phos_tiles["CAD"]["status"] == "no" and phos_tiles["ELSD"]["status"] == "no" and "non-volatile" in phos_tiles["CAD"]["value"]
+    # Both Metformin tautomers match the Biguanide chromophore (~233 nm)
+    for taut in ("CN(C)C(=N)NC(=N)N", "CN(C)C(=N)N=C(N)N"):
+        mt = {t["label"]: t for t in _run(taut).json()["outputs"]["detectors"]["tiles"]}
+        assert mt["UV/PDA"]["status"] == "yes"
     assert _run(glycine, mobile_phase="Water/ethanol").status_code == 400
 
 

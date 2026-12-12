@@ -4,16 +4,25 @@ Decided from the code (runners in mzdesk/api/runners, workflows in mzdesk/annota
   module:ms2_library      libraries (spectrum type EI or MS/MS, the ticked libraries)
   module:ms2_reference    libraries (the ticked libraries)
   module:ms2_structure    msfinder           module:ms2_denovo  frigid        module:ms2_esi  cfmid (Docker)      module:ms2_ei  neims
-  module:ccs              ccs                module:known_methods  repo + molgpka (the RepoRT index is classified with MolGpKa)
+  module:ccs              ccs                module:known_methods  ticked on-demand method sources (repo, massbank, gcms, food, opt-in phint) + molgpka
   module:separation / ionization / adducts   molgpka (pka_engine).  Not platform_fit: its runner uses the lipid / derivatization rules only.
   workflow:esi_ms2_annotation   libraries + msfinder + molgpka without asking, ccs when an observed CCS is given, frigid (asks) when Run FRIGID is on
   workflow:ei_ms_annotation     libraries + neims (both ask)
-  workflow:targeted_method      molgpka + repo
+  workflow:targeted_method      molgpka + repo + massbank + gcms + food (commercial-safe defaults; never WHO Ph.Int.)
   module:gnps_redu        redu               module:gnps_fastmasst  nothing: Join Pan-ReDU is on by default, and without the redu component the page runs
                                                                    without the join and says so in a warning (it never asks for a 1.7 GB download)
 Everything else (the ionization page's EI half, Targeted Method's GC route) has a rule-of-thumb fallback when NEIMS is missing and does not ask for it.
 """
 from mzdesk.local import components, prereq
+
+KNOWN_METHOD_COMPONENTS = {
+    "RepoRT": "repo",
+    "MassBank": "massbank",
+    "GC-MS Metabolomics": "gcms",
+    "FDA & Food": "food",
+    "WHO Ph.Int.": "phint",
+}
+KNOWN_METHOD_DEFAULTS = ("repo", "massbank", "gcms", "food")
 
 MODULES = {
     "ms2_library": ("libraries",),
@@ -23,7 +32,7 @@ MODULES = {
     "ms2_esi": ("cfmid",),
     "ms2_ei": ("neims",),
     "ccs": ("ccs",),
-    "known_methods": ("repo", "molgpka"),
+    "known_methods": (*KNOWN_METHOD_DEFAULTS, "molgpka"),
     "separation": ("molgpka",),
     "ionization": ("molgpka",),
     "adducts": ("molgpka",),
@@ -38,6 +47,10 @@ WHY = {
     "molgpka": "MolGpKa predicts the pKa values.",
     "ccs": "The observed CCS is compared with the CCS reference data.",
     "repo": "RepoRT lists the published chromatography methods.",
+    "massbank": "MassBank adds published LC-MS and GC-MS chromatography methods (CC0 / CC BY / CC BY-SA).",
+    "gcms": "FiehnLib and FukusakiLab add derivatized and volatile GC-MS metabolomics methods.",
+    "food": "Identificands QuEChERS and AAFC Mycotoxins add CC BY 4.0 food and pesticide LC-HRMS methods.",
+    "phint": "WHO Ph.Int. 13th ed. is licensed under CC BY-NC-SA 3.0 IGO (non-commercial use only). Clicking Download confirms non-commercial use.",
     "redu": "Dataset Finder searches the Pan-ReDU sample metadata of GNPS2.",
 }
 DOCKER_MISSING = "CFM-ID runs in Docker. Install Docker Desktop, start it, and run again."
@@ -72,6 +85,15 @@ def requirements(target, inputs):
         if name in ("ms2_library", "ms2_reference"):
             chosen = inputs.get("libraries")
             return [("libraries", None, None)] if not isinstance(chosen, list) or _libraries_missing(chosen) else []
+        if name == "known_methods":
+            chosen = inputs.get("sources")
+            if isinstance(chosen, list):
+                cids = [KNOWN_METHOD_COMPONENTS[s] for s in chosen if s in KNOWN_METHOD_COMPONENTS]
+                if chosen:
+                    cids.append("molgpka")
+            else:
+                cids = [*MODULES.get("known_methods", (*KNOWN_METHOD_DEFAULTS, "molgpka"))]
+            return [(cid, None, None) for cid in cids]
         if name == "gnps_fastmasst":
             return []
         return [(cid, None, None) for cid in MODULES.get(name, ())]
@@ -89,7 +111,7 @@ def requirements(target, inputs):
         if name == "ei_ms_annotation":
             return [("libraries", True, None), ("neims", True, None)]
         if name == "targeted_method":
-            return [("molgpka", None, None), ("repo", None, None)]
+            return [(cid, None, None) for cid in ("molgpka", *KNOWN_METHOD_DEFAULTS)]
         return []
     raise UnknownTarget(f"Unknown target {target!r}.")
 
@@ -99,11 +121,11 @@ def needs(target, inputs=None):
 
     ask = the user must confirm the download (the component's own flag, except where the workflow says otherwise: MS/MS Annotation installs the
     libraries and MS-FINDER without asking). A component this platform cannot have is "unsupported" and never blocks; one that cannot be fixed
-    by downloading (Docker missing or not running) is "blocked". RepoRT brings MolGpKa with it when that is missing too."""
+    by downloading (Docker missing or not running) is "blocked". Method indexes bring MolGpKa with them when that is missing too."""
     missing, blocked, unsupported = [], [], []
     seen = set()
     wanted = list(requirements(target, inputs))
-    if any(cid == "repo" for cid, _, _ in wanted) and not any(cid == "molgpka" for cid, _, _ in wanted):
+    if any("molgpka" in components.REGISTRY[cid].first for cid, _, _ in wanted if cid in components.REGISTRY) and not any(cid == "molgpka" for cid, _, _ in wanted):
         wanted.append(("molgpka", None, None))
     for cid, ask, why in wanted:
         if cid in seen:
