@@ -44,6 +44,7 @@ _GROUP_LIST = re.compile(r"\d{1,3}(?:%s)(?:,\d{1,3}(?:%s))*" % (_GROUP, _GROUP))
 _GROUP_ITEM = re.compile(r"(\d{1,3})(%s)" % _GROUP)
 _SEMI_GROUP = re.compile(r";(\d{1,3})(%s)(?![A-Za-z])" % _GROUP)          # ;12OH
 _DASH_OH = re.compile(r"-(\d{1,3})OH(?![A-Za-z])")                          # 16:0-2OH
+_NESTED_ESTER = re.compile(r";(\d{1,3})?O\(\s*FA\s+")                       # ;9O(FA 16:0) / ;O(FA 16:0)
 _O_WEIGHT = {"OH": 1, "OH_pos": 1, "O_count": 1, "oxo": 1, "Ep": 1, "OOH": 2, "OO": 2, "COOH": 2}
 _BASE_O = {"d": 2, "t": 3, "m": 1}
 
@@ -174,6 +175,11 @@ def _chain(rc, index):
     n_o = _BASE_O.get(rc.base, 0) + sum(_O_WEIGHT.get(a.kind, 0) * a.n for a in rc.atoms)
     db, groups = _scan(rc.raw)
     untyped = sum(a.n for a in rc.atoms if a.kind in ("O_count", "O_other"))
+    me = _NESTED_ESTER.search(rc.raw)
+    if me is not None and all(a.kind == "O_count" for a in rc.atoms):
+        n_o, untyped = 1, 0
+        if me.group(1):
+            groups = groups + ((int(me.group(1)), "OH"),)
     return ChainPositions(index=index, text=rc.raw, ether=ether, base=rc.base, C=rc.C, DB=rc.DB, db_label=db_label,
                           n_o=n_o, db=db, groups=groups, untyped=untyped)
 
@@ -186,6 +192,8 @@ def _chains(text):
     for rc in lx.chains:
         if not (rc.placeholder or rc.oxylipin):
             out.append(_chain(rc, len(out)))
+    for rc in lx.nested_fa:
+        out.append(_chain(rc, len(out)))
     return out, bool(lx.seps) and all(x == "/" for x in lx.seps)
 
 

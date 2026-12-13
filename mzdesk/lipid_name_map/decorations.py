@@ -243,6 +243,14 @@ _ANY_BRACKET_TAIL: Final = re.compile(r"\s*\[[^\[\]]*\]\s*[0-9]*[+-]?$")
 _OX_PREFIX: Final = re.compile(r"(O2?x)(?=[A-Z])")
 _OXY_MARK: Final = re.compile(r";\s*\(?[0-9]*(?:[Oo]|Ep|COOH)|[0-9]\([0-9]*(?:O|Ke|CHO|COOH)")
 
+# --- 链在前的单链缀合写法（16:0-CoA / 16:0 CoA / CoA-16:0 / 16:0-CAR / CAR-16:0 等）---
+_CHAIN_FIRST_TAIL: Final = re.compile(
+    r"^C?((?:iso-?|anteiso-?)?[0-9]{1,3}:[0-9]{1,3}[^\s/_]*)(?:-|\s+)(CoA|CAR|Car|ACar)$"
+)
+_HEAD_DASH_CHAIN: Final = re.compile(
+    r"^(CoA|CAR|Car|Acyl-?CoA|FA-?CoA|Acyl-?CAR|AcylCar|ACar)-C?((?:iso-?|anteiso-?)?[0-9]{1,3}:[0-9]{1,3}\S*)$"
+)
+
 # --- LipidIN ---
 _CHAIN_LABEL: Final = re.compile(r"chain\s*:\s*", re.IGNORECASE)
 _O_ATOM: Final = re.compile(
@@ -368,6 +376,7 @@ def _strip_tails(text: str) -> tuple[str, str, list[str]]:
                 text = rest.rstrip()
                 continue
         break
+    text = _normalize_chain_first(text)
     _reject_adduct_like(text)
     return text, adduct, notes
 
@@ -383,6 +392,19 @@ def _strip_ox_prefix(text: str) -> tuple[str, list[str]]:
     if _OXY_MARK.search(rest) is None:        # 没有氧标记：前缀是唯一的氧化信息，不能丢
         return text, []
     return rest, [f"ox_prefix:{m.group(1)}"]
+
+
+def _normalize_chain_first(text: str) -> str:
+    """将 ``16:0-CoA`` / ``16:0 CoA`` / ``CoA-16:0`` / ``16:0-CAR`` / ``CAR-16:0`` 等单链缀合写法整理成 ``<head> <chain>``。"""
+    m = _CHAIN_FIRST_TAIL.match(text)
+    if m is not None:
+        head = "CoA" if m.group(2) == "CoA" else "CAR"
+        return f"{head} {m.group(1)}"
+    m = _HEAD_DASH_CHAIN.match(text)
+    if m is not None:
+        head = "CAR" if m.group(1) == "Car" else m.group(1)
+        return f"{head} {m.group(2)}"
+    return text
 
 
 # ==========================================================================

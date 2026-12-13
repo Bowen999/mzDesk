@@ -254,45 +254,85 @@ def _neg_prec_tag(adduct: str) -> str:
 # --------------------------------------------------------------------------
 # Class family mapping & capability check
 # --------------------------------------------------------------------------
+# Exact neutral amino-acid formulas (for all 22 ST-<AA> and 17 FA-<AA>/Tau conjugates)
+_AA_FORMULAS: dict[str, tuple[str, str]] = {
+    "Ala": ("Alanine", "C3H7NO2"),
+    "Arg": ("Arginine", "C6H14N4O2"),
+    "Asn": ("Asparagine", "C4H8N2O3"),
+    "Asp": ("Aspartic acid", "C4H7NO4"),
+    "Cit": ("Citrulline", "C6H13N3O3"),
+    "Cys": ("Cysteine", "C3H7NO2S"),
+    "Gln": ("Glutamine", "C5H10N2O3"),
+    "Glu": ("Glutamic acid", "C5H9NO4"),
+    "Gly": ("Glycine", "C2H5NO2"),
+    "His": ("Histidine", "C6H9N3O2"),
+    "Lys": ("Lysine", "C6H14N2O2"),
+    "Met": ("Methionine", "C5H11NO2S"),
+    "Orn": ("Ornithine", "C5H12N2O2"),
+    "Phe": ("Phenylalanine", "C9H11NO2"),
+    "Pro": ("Proline", "C5H9NO2"),
+    "Ser": ("Serine", "C3H7NO3"),
+    "Tau": ("Taurine", "C2H7NO3S"),
+    "Thr": ("Threonine", "C4H9NO3"),
+    "Trp": ("Tryptophan", "C11H12N2O2"),
+    "Tyr": ("Tyrosine", "C9H11NO3"),
+    "Val": ("Valine", "C5H11NO2"),
+    "Xle": ("Leucine/Isoleucine", "C6H13NO2"),
+}
+_FA_AA_CLASSES = frozenset(
+    f"FA-{aa}" for aa in ("Ala", "Arg", "Asn", "Gln", "Glu", "His", "Lys", "Met", "Phe", "Pro", "Ser", "Tau", "Thr", "Trp", "Tyr", "Val", "Xle")
+)
+_ST_AA_CLASSES = frozenset(f"ST-{aa}" for aa in _AA_FORMULAS)
+
 # Classes with defined diagnostic and/or tail fragment rules
 SUPPORTED_CLASSES = frozenset({
     # Glycerophospholipids (diacyl, lyso, ether, head variants)
     "PC", "PC-lyso", "PC-ether", "PC-ether-lyso",
-    "PE", "PE-lyso", "PE-ether", "PE-ether-lyso", "PE-me", "PE-me2", "PE-nacyl", "PE-nacyl-lyso",
-    "PE-ether-nacyl", "PE-ether-nacyl-lyso",
-    "PG", "PG-lyso", "PG-ether", "PG-ether-lyso",
+    "PE", "PE-lyso", "PE-ether", "PE-ether-lyso", "PE-me", "PE-me2", "PE-nacyl", "PE-nacyl-lyso", "PE-nacyl-lyso2",
+    "PE-ether-nacyl", "PE-ether-nacyl-lyso", "PE-Hex", "PE-Hex-ether",
+    "PG", "PG-lyso", "PG-ether", "PG-ether-lyso", "PG-phos",
     "PI", "PI-lyso", "PI-ether", "PI-ether-lyso", "PI-phos", "PI-phos2", "PI-phos3",
-    "PS", "PS-lyso", "PS-ether", "PS-ether-lyso",
-    "PA", "PA-lyso", "PA-ether", "PA-ether-lyso", "PA-OMe", "PA-OEt",
+    "PI-Hex", "PI-Hex-lyso", "PI-Hex2", "PI-Hex2-lyso", "PI-Hex3", "PI-Hex3-lyso",
+    "PI-Hex4", "PI-Hex4-lyso", "PI-Hex5", "PI-Hex5-lyso", "PI-Hex6", "PI-Hex6-lyso",
+    "PI-Hex2-oacyl", "PI-Hex2-oacyl2",
+    "PS", "PS-lyso", "PS-ether", "PS-ether-lyso", "PS-nacyl", "PS-nacyl-lyso",
+    "PA", "PA-lyso", "PA-ether", "PA-ether-lyso", "PA-OMe", "PA-OEt", "PA-phos", "PA-Hex", "PA-Hex-lyso", "PA-Hex-ac",
+    "PT", "PnC", "PnE", "CDP-DAG", "CPA",
     "CL", "CL-lyso", "CL-lyso2",
     "BMP", "BMP-oacyl",
     # Neutral glycerolipids
-    "TG", "TG-ether", "DG", "DG-ether", "MG", "MG-ether",
+    "TG", "TG-ether", "TG-oacyl", "TG-oacyl2", "DG", "DG-ether", "MG", "MG-ether",
     # Glycoglycerolipids
-    "DG-Hex", "DG-Hex-ether", "MG-Hex",
+    "DG-Hex", "DG-Hex-ether", "MG-Hex", "DG-Hex-sulf-ether",
     "DG-Hex2", "DG-Hex2-ether", "MG-Hex2",
     "DG-sq", "MG-sq", "MG-sq-ether",
     "DG-HexA", "DG-HexA-oacyl",
     # Betaine lipids
     "DGTS", "DGTS-lyso", "DGTA", "DGCC", "DGCC-lyso",
-    # Sphingolipids
-    "SM", "SM-lyso",
+    # Sphingolipids & sulfonolipids
+    "SM", "SM-lyso", "SM-oacyl", "SL",
     "Cer", "Cer-Hex", "Cer-Hex2", "Cer-Hex-sulf", "Cer-phos", "Cer-phos-etn",
-    "Cer-Ins-phos", "Cer-Hex-Ins-phos", "Cer-Hex2-NeuAc", "Cer-oacyl",
+    "Cer-Ins-phos", "Cer-Hex-Ins-phos", "Cer-Hex-Ins2-phos2", "Cer-Hex2-NeuAc", "Cer-oacyl", "Cer-oacyl2", "Cer-Hex-oacyl",
     "SPB", "SPB-phos",
-    # Sterols, fatty acyls, prenols
-    "ST-oacyl", "ST", "ST-Gly", "ST-Tau",
-    "CAR", "FAHFA", "FA", "CoQ",
+    # Sterols, bile acids & ST-amino acid conjugates
+    "ST-oacyl", "ST-oacyl2", "ST", "ST-sulf", "ST-Hex", "ST-Gly-sulf", "ST-Tau-sulf",
+    *_ST_AA_CLASSES,
+    # Fatty acyls, acyl conjugates, prenols, waxes
+    "CoA", "AMP", "VAE", "CAR", "FAHFA", "FA", "FA-amide", "FA-etn",
+    "FA-Gly-oacyl", "FA-GlySer-oacyl", "FA-Orn-oacyl",
+    "FA-GSH", "FA-SCys", "FA-SCysGly",
+    *_FA_AA_CLASSES,
+    "WE", "CoQ",
 })
 
 SPHINGO_CLASSES = frozenset({
-    "SM", "SM-lyso",
+    "SM", "SM-lyso", "SM-oacyl",
     "Cer", "Cer-Hex", "Cer-Hex2", "Cer-Hex-sulf", "Cer-phos", "Cer-phos-etn",
-    "Cer-Ins-phos", "Cer-Hex-Ins-phos", "Cer-Hex2-NeuAc", "Cer-oacyl",
+    "Cer-Ins-phos", "Cer-Hex-Ins-phos", "Cer-Hex-Ins2-phos2", "Cer-Hex2-NeuAc", "Cer-oacyl", "Cer-oacyl2", "Cer-Hex-oacyl",
     "SPB", "SPB-phos",
 })
 
-GLYCEROPHOSPHO_BASES = frozenset({"PC", "PE", "PG", "PI", "PS", "PA", "CL", "BMP"})
+GLYCEROPHOSPHO_BASES = frozenset({"PC", "PE", "PG", "PI", "PS", "PA", "PT", "PnC", "PnE", "CDP", "CPA", "CL", "BMP"})
 
 
 def has_rules(lipid: dict | None) -> bool:
@@ -318,7 +358,10 @@ def theoretical_neutral_mass(lipid: dict | None) -> float | None:
         return None
     head = (load_vocab().get("class_head_mass") or {}).get(cf)
     if head is None:
-        return None
+        if cf == "CoQ":
+            head = -4.0 * ATOMIC["H"]
+        else:
+            return None
     c, db, o = int(sm["C"]), int(sm["DB"]), int(sm.get("O", 0))
     return head + c * _CH2 - db * _H2 + o * _O
 
@@ -346,7 +389,11 @@ def _parse_input_context(lipid: dict) -> dict:
     raw_chains = meta.get("chains") or []
     is_sphingo = cf in SPHINGO_CLASSES or cf.startswith("Cer-Hex")
     is_ether = "ether" in mods
-    is_lyso = "lyso" in mods or "lyso2" in mods or cf in ("MG", "MG-Hex", "MG-Hex2", "MG-sq", "MG-sq-ether", "MG-ether", "CAR", "FA", "SPB", "SPB-phos")
+    is_lyso = ("lyso" in mods or "lyso2" in mods or cf in (
+        "MG", "MG-Hex", "MG-Hex2", "MG-sq", "MG-sq-ether", "MG-ether",
+        "CAR", "CoA", "AMP", "VAE", "CPA", "FA", "FA-amide", "FA-etn", "FA-GSH", "FA-SCys", "FA-SCysGly",
+        "SPB", "SPB-phos",
+    ) or cf in _FA_AA_CLASSES)
 
     # Determine specific ether kind ("O", "P", or "both" when unspecified)
     ether_kind = ""
@@ -422,7 +469,7 @@ def _parse_input_context(lipid: dict) -> dict:
             rem_o = max(0, sum_o - min(lcb_o_counts)) if sum_o > 0 else 0
             explicit_acyl_o = max((no for _, _, no in input_acyl), default=0)
             sphingo_max_acyl_o = max(rem_o, explicit_acyl_o)
-    elif cf == "FAHFA":
+    elif cf in ("FAHFA", "FA-Gly-oacyl", "FA-GlySer-oacyl", "FA-Orn-oacyl"):
         for ch in raw_chains:
             c, db = int(ch["C"]), int(ch["DB"])
             toks = ch.get("toks") or {}
@@ -750,6 +797,12 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                     _diag_ion("NaHPO4-", "Sodiated phosphate [NaHPO4]-", "HNaO4P", False, generic_backbone=True),
                     _diag_nl("-NaGlycerol", "[M+Na-2H - Na-Glycerol]- ([PA-H]-)", "C3H5O2Na"),
                 ]
+            if "phos" in mods:
+                rules += [
+                    _diag_ion("HP2O6-", "Pyrophosphate [HP2O6]-", "HO6P2", False, generic_backbone=True),
+                    _diag_nl("-HPO3", f"{ntag} - HPO3]-", "HPO3"),
+                    _diag_nl("-H3PO4", f"{ntag} - H3PO4]-", "H3PO4"),
+                ]
 
     # ---- PI / LPI / PI-ether / PIP / PIP2 / PIP3
     elif base == "PI":
@@ -826,6 +879,12 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                     rules.append(_diag_nl("-NaPO3", "[M+Na-2H - NaPO3]-", "NaO3P"))
             if mods & {"phos2", "phos3"}:
                 rules.append(_diag_ion("InsP3", "Inositol trisphosphate", "C6H12O14P3", False))
+            if any(m.startswith("Hex") for m in mods):
+                rules += [
+                    _diag_ion("Man-InsP", "Mannosyl-inositol phosphate [C12H20O13P]-", "C12H20O13P", False),
+                    _diag_ion("Man-InsP-H2O", "Mannosyl-inositol phosphate - H2O [C12H18O12P]-", "C12H18O12P", False),
+                    _diag_nl("-Hex", f"{ntag} - Hexose]-", "C6H10O5"),
+                ]
 
     # ---- PS / LPS / PS-ether
     elif base == "PS":
@@ -978,6 +1037,84 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                 ]
                 if adduct == "[M+Na-2H]-":
                     rules.append(_diag_ion("NaHPO4-", "Sodiated phosphate [NaHPO4]-", "HNaO4P", False, generic_backbone=True))
+            if "phos" in mods:
+                if positive:
+                    rules += [
+                        _diag_nl("-HPO3", f"{ptag} - HPO3]+", "HPO3"),
+                        _diag_nl("-H4P2O7", f"{ptag} - Pyrophosphoric acid]+", "H4O7P2"),
+                    ]
+                else:
+                    rules += [
+                        _diag_ion("HP2O6-", "Pyrophosphate [HP2O6]-", "HO6P2", False, generic_backbone=True),
+                        _diag_ion("H3P2O7-", "Dihydrogen pyrophosphate [H3P2O7]-", "H3O7P2", False),
+                        _diag_nl("-HPO3", f"{ntag} - HPO3]-", "HPO3"),
+                        _diag_nl("-H3PO4", f"{ntag} - H3PO4]-", "H3PO4"),
+                    ]
+            elif "Hex" in mods:
+                if positive:
+                    rules.append(_diag_nl("-Hex", f"{ptag} - Hexose]+", "C6H10O5"))
+                else:
+                    rules += [
+                        _diag_ion("GlcP-H2O", "Cyclic hexose phosphate [C6H10O8P]-", "C6H10O8P", False),
+                        _diag_nl("-Hex", f"{ntag} - Hexose]-", "C6H10O5"),
+                    ]
+
+    # ---- PT (Phosphatidylthreonine), PnC, PnE, CDP-DAG, CPA
+    elif base == "PT":
+        if positive:
+            rules += [
+                _diag_nl("-Threonine", f"{ptag} - Threonine]+", "C4H7NO2"),
+                _diag_nl("-PT head", f"{ptag} - Phosphothreonine]+", "C4H10NO6P"),
+            ]
+        else:
+            rules += [
+                _diag_nl("-Threonine", f"{ntag} - Threonine]-", "C4H7NO2"),
+                _diag_ion("G3P", "Glycerol-3-phosphate", "C3H8O6P", False),
+                *UNIVERSAL_PL_NEG,
+            ]
+    elif base == "PnC":
+        if positive:
+            rules += [
+                _diag_ion("PnC head", "Phosphonocholine headgroup [C5H15NO3P]+", "C5H15NO3P", True),
+                _diag_ion("Choline-H2O", "Dehydrocholine ion [C5H12N]+", "C5H12N", True),
+                _diag_nl("-TMA", f"{ptag} - N(CH3)3]+", "C3H9N"),
+                _diag_nl("-PnC head", f"{ptag} - Phosphonocholine]+", "C5H14NO3P"),
+            ]
+        else:
+            rules += [
+                _diag_ion("PnC-CH3", "Phosphonocholine - CH3 [C4H11NO3P]-", "C4H11NO3P", False),
+                *UNIVERSAL_PL_NEG,
+            ]
+    elif base == "PnE":
+        if positive:
+            rules += [
+                _diag_ion("PnE head", "Phosphonoethanolamine headgroup [C2H9NO3P]+", "C2H9NO3P", True),
+                _diag_nl("-PnE head", f"{ptag} - Phosphonoethanolamine]+", "C2H8NO3P"),
+            ]
+        else:
+            rules += [
+                _diag_ion("PnE-H", "2-Aminoethylphosphonate [C2H7NO3P]-", "C2H7NO3P", False),
+                *UNIVERSAL_PL_NEG,
+            ]
+    elif cf == "CDP-DAG":
+        if positive:
+            rules += [
+                _diag_ion("CMP+H", "Cytidine monophosphate [CMP+H]+", "C9H15N3O8P", True),
+                _diag_ion("CDP+H", "Cytidine diphosphate [CDP+H]+", "C9H16N3O11P2", True),
+                _diag_ion("Cytosine+H", "Cytosine [C4H6N3O]+", "C4H6N3O", True),
+                _diag_nl("-CMP", f"{ptag} - CMP]+", "C9H14N3O8P"),
+                _diag_nl("-CDP", f"{ptag} - CDP]+", "C9H15N3O11P2"),
+            ]
+        else:
+            rules += [
+                _diag_ion("CMP-H", "Cytidine monophosphate [CMP-H]-", "C9H13N3O8P", False),
+                _diag_ion("CDP-H", "Cytidine diphosphate [CDP-H]-", "C9H14N3O11P2", False),
+                _diag_ion("HP2O6-", "Pyrophosphate [HP2O6]-", "HO6P2", False, generic_backbone=True),
+                *UNIVERSAL_PL_NEG,
+            ]
+    elif cf == "CPA":
+        if not positive:
+            rules += [*UNIVERSAL_PL_NEG]
 
     # ---- CL / MLCL / DLCL
     elif base == "CL":
@@ -1082,6 +1219,19 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
             if adduct in _NEG_ADDUCT_TO_M_MINUS_H and _NEG_ADDUCT_TO_M_MINUS_H[adduct][1] > 0:
                 tag, nl_m = _NEG_ADDUCT_TO_M_MINUS_H[adduct]
                 rules.append(_diag_nl("[M-H]-", f"[M-H]- (loss of {tag})", "", nl_extra=nl_m))
+
+    elif cf == "DG-Hex-sulf-ether":
+        if positive:
+            rules += [
+                _diag_nl("-SO3", f"{ptag} - SO3]+", "O3S"),
+                _diag_nl("-Hex-SO3", f"{ptag} - Hexose - SO3]+", "C6H10O8S"),
+            ]
+        else:
+            rules += [
+                _diag_ion("HSO4-", "Bisulfate [HSO4]-", "HO4S", False),
+                _diag_ion("Hex-SO4", "Sulfated hexose [C6H9O8S]-", "C6H9O8S", False),
+                _diag_ion("Hex-SO4+H2O", "Sulfated hexose + H2O [C6H11O9S]-", "C6H11O9S", False),
+            ]
 
     elif cf in ("DG-sq", "MG-sq", "MG-sq-ether"):
         if positive:
@@ -1351,7 +1501,7 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                     _diag_ion("EthP", "Ethanolamine phosphate", "C2H7NO4P", False),
                     _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
                 ]
-            elif cf in ("Cer-Ins-phos", "Cer-Hex-Ins-phos"):
+            elif cf in ("Cer-Ins-phos", "Cer-Hex-Ins-phos", "Cer-Hex-Ins2-phos2"):
                 rules += [
                     _diag_ion("InsP", "Cyclic inositol phosphate", "C6H10O8P", False),
                     _diag_ion("InsP-H2O", "Inositol phosphate - H2O", "C6H8O7P", False),
@@ -1452,6 +1602,132 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                 _diag_ion("SO3-", "Sulfite radical anion [SO3]-.", "O3S", False),
                 _diag_nl("-H2O", f"{ntag} - H2O]-", "H2O"),
             ]
+        elif cf in _ST_AA_CLASSES or cf in ("ST-Gly-sulf", "ST-Tau-sulf"):
+            aa = "Gly" if cf == "ST-Gly-sulf" else ("Tau" if cf == "ST-Tau-sulf" else cf.split("-", 1)[1])
+            aa_name, aa_f = _AA_FORMULAS[aa]
+            aa_c = parse_formula(aa_f)
+            is_sulf = cf in ("ST-Gly-sulf", "ST-Tau-sulf")
+            if positive:
+                rules += [
+                    _diag_ion(f"{aa}+H", f"{aa_name} [{aa}+H]+", hill_formula(_add(aa_c, H=1)), True),
+                    _diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"),
+                    _diag_nl("-2H2O", f"{ptag} - 2H2O]+", "H4O2"),
+                    _diag_nl(f"-{aa}", f"{ptag} - {aa_name}]+", aa_f),
+                    _diag_nl(f"-{aa}-H2O", f"{ptag} - {aa_name} - H2O]+", hill_formula(_add(aa_c, H=2, O=1))),
+                    _diag_nl(f"-{aa}-2H2O", f"{ptag} - {aa_name} - 2H2O]+", hill_formula(_add(aa_c, H=4, O=2))),
+                ]
+                if ctx["sum_o"] >= 5:
+                    rules.append(_diag_nl("-3H2O", f"{ptag} - 3H2O]+", "H6O3"))
+                if aa != "Tau" and aa_c.get("C", 0) >= 2 and aa_c.get("O", 0) >= 2:
+                    imm = _add(aa_c, C=-1, H=-1, O=-2)
+                    if imm.get("C", 0) >= 1 and imm.get("H", 0) >= 1:
+                        rules.append(_diag_ion(f"{aa} immonium", f"{aa_name} immonium ion", hill_formula(imm), True))
+                if is_sulf:
+                    rules += [
+                        _diag_nl("-SO3", f"{ptag} - SO3]+", "O3S"),
+                        _diag_nl("-H2SO4", f"{ptag} - H2SO4]+", "H2O4S"),
+                    ]
+            else:
+                rules += [
+                    _diag_ion(f"{aa_name}-H", f"{aa_name} anion [{hill_formula(_add(aa_c, H=-1))}]-", hill_formula(_add(aa_c, H=-1)), False),
+                    _diag_nl("-H2O", f"{ntag} - H2O]-", "H2O"),
+                    _diag_nl("-CO2", f"{ntag} - CO2]-", "CO2"),
+                    _diag_nl(f"-{aa}+H2O", f"{ntag} - {aa_name} residue]- ([BileAcid-H]-)", hill_formula(_add(aa_c, H=-2, O=-1))),
+                ]
+                if aa == "Tau":
+                    rules += [
+                        _diag_ion("C2H3O3S-", "Vinylsulfonate [C2H3O3S]-", "C2H3O3S", False),
+                        _diag_ion("SO3-", "Sulfite radical anion [SO3]-.", "O3S", False),
+                    ]
+                if is_sulf:
+                    rules += [
+                        _diag_ion("HSO4-", "Bisulfate [HSO4]-", "HO4S", False),
+                        _diag_ion("SO3-", "Sulfite radical anion [SO3]-.", "O3S", False),
+                        _diag_nl("-SO3", f"{ntag} - SO3]-", "O3S"),
+                    ]
+        elif cf == "ST-sulf":
+            if positive:
+                rules += [
+                    _diag_nl("-SO3", f"{ptag} - SO3]+", "O3S"),
+                    _diag_nl("-H2SO4", f"{ptag} - H2SO4]+", "H2O4S"),
+                ]
+            else:
+                rules += [
+                    _diag_ion("HSO4-", "Bisulfate [HSO4]-", "HO4S", False),
+                    _diag_ion("SO3-", "Sulfite radical anion [SO3]-.", "O3S", False),
+                    _diag_nl("-SO3", f"{ntag} - SO3]-", "O3S"),
+                ]
+        elif cf == "ST-Hex":
+            if positive:
+                rules += [
+                    _diag_nl("-Hex", f"{ptag} - Hexose]+", "C6H10O5"),
+                    _diag_nl("-Hex-H2O", f"{ptag} - Hexose - H2O]+", "C6H12O6"),
+                ]
+            else:
+                rules += [
+                    _diag_ion("Hex-H", "Hexose [C6H11O6]-", "C6H11O6", False),
+                    _diag_nl("-Hex", f"{ntag} - Hexose]-", "C6H10O5"),
+                ]
+
+    # ---- Acyl-CoA (CoA)
+    elif cf == "CoA":
+        if positive:
+            rules += [
+                _diag_nl("-507 (CoA)", f"{ptag} - 3'-P-ADP]+ (Acyl-pantetheine)", "C10H16N5O13P3"),
+                _diag_ion("3'-P-AMP+H", "3'-Phospho-AMP [C10H16N5O10P2]+", "C10H16N5O10P2", True),
+                _diag_ion("AMP-H2O+H", "Adenosine monophosphate - H2O [C10H13N5O6P]+", "C10H13N5O6P", True),
+                _diag_ion("Pantetheine+", "Dehydropantetheine [C11H21N2O3S]+", "C11H21N2O3S", True),
+                _diag_ion("Adenine+H", "Adenine [C5H6N5]+", "C5H6N5", True),
+            ]
+        else:
+            rules += [
+                _diag_ion("3'-P-AMP-H2O", "3'-Phospho-AMP - H2O [C10H12N5O9P2]-", "C10H12N5O9P2", False),
+                _diag_ion("3'-P-AMP-H", "3'-Phospho-AMP [C10H14N5O10P2]-", "C10H14N5O10P2", False),
+                _diag_ion("AMP-H2O-H", "AMP - H2O [C10H11N5O6P]-", "C10H11N5O6P", False),
+                _diag_ion("HP2O6-", "Pyrophosphate [HP2O6]-", "HO6P2", False, generic_backbone=True),
+                _diag_ion("H2PO4-", "H2PO4- (Phosphate)", "H2PO4", False, generic_backbone=True),
+                _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
+                _diag_nl("-HPO3", f"{ntag} - HPO3]-", "HPO3"),
+            ]
+
+    # ---- Acyl-AMP (AMP)
+    elif cf == "AMP":
+        if positive:
+            rules += [
+                _diag_ion("AMP+H", "Adenosine monophosphate [AMP+H]+", "C10H15N5O7P", True),
+                _diag_ion("AMP-H2O+H", "AMP - H2O [C10H13N5O6P]+", "C10H13N5O6P", True),
+                _diag_ion("Adenine+H", "Adenine [C5H6N5]+", "C5H6N5", True),
+                _diag_nl("-AMP", f"{ptag} - AMP]+", "C10H14N5O7P"),
+            ]
+        else:
+            rules += [
+                _diag_ion("AMP-H", "Adenosine monophosphate [AMP-H]-", "C10H13N5O7P", False),
+                _diag_ion("Adenine-H", "Adenine [C5H4N5]-", "C5H4N5", False),
+                _diag_ion("H2PO4-", "H2PO4- (Phosphate)", "H2PO4", False, generic_backbone=True),
+                _diag_ion("PO3-", "PO3- (Phosphate)", "PO3", False, generic_backbone=True),
+            ]
+
+    # ---- Retinyl esters (VAE)
+    elif cf == "VAE":
+        if positive:
+            rules += [
+                _diag_ion("Anhydroretinol+", "Anhydroretinol [C20H29]+", "C20H29", True),
+            ]
+
+    # ---- Sulfonolipids (SL / capnine)
+    elif cf == "SL":
+        if positive:
+            rules += [
+                _diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"),
+                _diag_nl("-SO3", f"{ptag} - SO3]+", "O3S"),
+                _diag_nl("-H2SO3", f"{ptag} - H2SO3]+", "H2O3S"),
+            ]
+        else:
+            rules += [
+                _diag_ion("HSO3-", "Bisulfite [HSO3]-", "HO3S", False),
+                _diag_ion("SO3-", "Sulfite radical anion [SO3]-.", "O3S", False),
+                _diag_ion("C2H3O3S-", "Vinylsulfonate [C2H3O3S]-", "C2H3O3S", False),
+            ]
 
     # ---- Acylcarnitines (CAR)
     elif base == "CAR":
@@ -1463,13 +1739,107 @@ def _diagnostic_rules(ctx: dict, positive: bool, adduct: str) -> list[dict]:
                 _diag_nl("-TMA", f"{ptag} - N(CH3)3]+", "C3H9N"),
             ]
 
-    # ---- FA
+    # ---- FA / FA-amide / FA-etn / FA-<AA> / FA-*-oacyl / Cysteinyl leukotrienes
     elif base == "FA":
-        if not positive:
-            rules += [
-                _diag_nl("-H2O", f"{ntag} - H2O]-", "H2O"),
-                _diag_nl("-CO2", f"{ntag} - CO2]-", "CO2"),
-            ]
+        if cf == "FA":
+            if not positive:
+                rules += [
+                    _diag_nl("-H2O", f"{ntag} - H2O]-", "H2O"),
+                    _diag_nl("-CO2", f"{ntag} - CO2]-", "CO2"),
+                ]
+        elif cf == "FA-etn":
+            if positive:
+                rules += [
+                    _diag_ion("Ethanolamine+H", "Ethanolamine [C2H8NO]+", "C2H8NO", True),
+                    _diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"),
+                    _diag_nl("-Ethanolamine", f"{ptag} - Ethanolamine]+", "C2H7NO"),
+                ]
+        elif cf == "FA-amide":
+            if positive:
+                rules += [
+                    _diag_nl("-NH3", f"{ptag} - NH3]+", "NH3"),
+                    _diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"),
+                ]
+        elif cf in _FA_AA_CLASSES:
+            aa = cf.split("-", 1)[1]
+            aa_name, aa_f = _AA_FORMULAS[aa]
+            aa_c = parse_formula(aa_f)
+            if positive:
+                rules += [
+                    _diag_ion(f"{aa}+H", f"{aa_name} [{aa}+H]+", hill_formula(_add(aa_c, H=1)), True),
+                    _diag_nl("-H2O", f"{ptag} - H2O]+", "H2O"),
+                    _diag_nl(f"-{aa}", f"{ptag} - {aa_name}]+", aa_f),
+                ]
+                if aa != "Tau" and aa_c.get("C", 0) >= 2 and aa_c.get("O", 0) >= 2:
+                    imm = _add(aa_c, C=-1, H=-1, O=-2)
+                    if imm.get("C", 0) >= 1 and imm.get("H", 0) >= 1:
+                        rules.append(_diag_ion(f"{aa} immonium", f"{aa_name} immonium ion", hill_formula(imm), True))
+            else:
+                rules += [
+                    _diag_ion(f"{aa_name}-H", f"{aa_name} anion [{hill_formula(_add(aa_c, H=-1))}]-", hill_formula(_add(aa_c, H=-1)), False),
+                    _diag_nl("-H2O", f"{ntag} - H2O]-", "H2O"),
+                    _diag_nl("-CO2", f"{ntag} - CO2]-", "CO2"),
+                ]
+                if aa == "Tau":
+                    rules += [
+                        _diag_ion("C2H3O3S-", "Vinylsulfonate [C2H3O3S]-", "C2H3O3S", False),
+                        _diag_ion("SO3-", "Sulfite radical anion [SO3]-.", "O3S", False),
+                    ]
+        elif cf == "FA-Orn-oacyl":
+            if positive:
+                rules += [
+                    _diag_ion("Orn+H", "Ornithine [C5H13N2O2]+", "C5H13N2O2", True),
+                    _diag_ion("Orn-H2O+H", "3-Aminopiperidin-2-one [C5H11N2O]+", "C5H11N2O", True),
+                    _diag_ion("Orn-NH3+H", "Ornithine - NH3 [C5H10NO2]+", "C5H10NO2", True),
+                ]
+            else:
+                rules.append(_diag_ion("Orn-H", "Ornithine anion [C5H11N2O2]-", "C5H11N2O2", False))
+        elif cf == "FA-Gly-oacyl":
+            if positive:
+                rules.append(_diag_ion("Gly+H", "Glycine [C2H6NO2]+", "C2H6NO2", True))
+            else:
+                rules.append(_diag_ion("Glycine-H", "Glycine anion [C2H4NO2]-", "C2H4NO2", False))
+        elif cf == "FA-GlySer-oacyl":
+            if positive:
+                rules += [
+                    _diag_ion("GlySer+H", "Glycylserine [C5H11N2O4]+", "C5H11N2O4", True),
+                    _diag_ion("Ser+H", "Serine [C3H8NO3]+", "C3H8NO3", True),
+                    _diag_ion("Gly+H", "Glycine [C2H6NO2]+", "C2H6NO2", True),
+                ]
+            else:
+                rules += [
+                    _diag_ion("GlySer-H", "Glycylserine anion [C5H9N2O4]-", "C5H9N2O4", False),
+                    _diag_ion("Ser-H", "Serine anion [C3H6NO3]-", "C3H6NO3", False),
+                ]
+        elif cf == "FA-GSH":
+            if positive:
+                rules += [
+                    _diag_ion("GSH+H", "Glutathione [C10H18N3O6S]+", "C10H18N3O6S", True),
+                    _diag_nl("-PyroGlu", f"{ptag} - Pyroglutamic acid]+", "C5H7NO3"),
+                    _diag_nl("-Gly", f"{ptag} - Glycine]+", "C2H5NO2"),
+                ]
+            else:
+                rules += [
+                    _diag_ion("GSH-H", "Glutathione anion [C10H16N3O6S]-", "C10H16N3O6S", False),
+                    _diag_ion("PyroGlu-H", "Pyroglutamate [C5H6NO3]-", "C5H6NO3", False),
+                    _diag_ion("CysGly-H", "Cysteinylglycine anion [C5H9N2O3S]-", "C5H9N2O3S", False),
+                ]
+        elif cf == "FA-SCysGly":
+            if positive:
+                rules += [
+                    _diag_ion("CysGly+H", "Cysteinylglycine [C5H11N2O3S]+", "C5H11N2O3S", True),
+                    _diag_nl("-Gly", f"{ptag} - Glycine]+", "C2H5NO2"),
+                ]
+            else:
+                rules.append(_diag_ion("CysGly-H", "Cysteinylglycine anion [C5H9N2O3S]-", "C5H9N2O3S", False))
+        elif cf == "FA-SCys":
+            if positive:
+                rules += [
+                    _diag_ion("Cys+H", "Cysteine [C3H8NO2S]+", "C3H8NO2S", True),
+                    _diag_nl("-Cys", f"{ptag} - Cysteine]+", "C3H7NO2S"),
+                ]
+            else:
+                rules.append(_diag_ion("Cys-H", "Cysteine anion [C3H6NO2S]-", "C3H6NO2S", False))
 
     # ---- FAHFA
     elif cf == "FAHFA":
@@ -1738,16 +2108,19 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
                         add_ion(ch_label, is_in, "[FA+C2H2N-H]-", f"FA {ch_label} [FA+C2H2N-H]- (V ion)", _add(fa, C=2, H=2, N=1, O=-1), False)
         return items
 
-    # ---- FAHFA (esterified FA + hydroxy-FA)
-    if cf == "FAHFA":
-        if not positive:
-            for c, db, n_o in _acyl_candidates(ctx):
-                if n_o != 0:
-                    continue
-                ch_label = _chain_str(c, db)
-                is_in = (c, db, 0) in ctx["input_acyl"]
-                fa = _fa_counts(c, db, 0)
+    # ---- FAHFA & 2-chain bacterial lipoamino acids (esterified FA + hydroxy-FA)
+    if cf in ("FAHFA", "FA-Gly-oacyl", "FA-GlySer-oacyl", "FA-Orn-oacyl"):
+        for c, db, n_o in _acyl_candidates(ctx):
+            if n_o != 0:
+                continue
+            ch_label = _chain_str(c, db)
+            is_in = (c, db, 0) in ctx["input_acyl"]
+            fa = _fa_counts(c, db, 0)
+            if not positive:
                 add_ion(ch_label, is_in, "[FA-H]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+            elif cf != "FAHFA":
+                add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+        if not positive:
             # Hydroxy-FA chains [HFA-H]- (bounded by precursor C/DB)
             hfa_set = set(ctx["input_hfa"]) | {
                 (c, db) for c, db in ALL_OX_CHAINS if _chain_feasible(ctx, c, db, 1)
@@ -1761,14 +2134,61 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
                     add_ion(ch_label, True, "[HFA-H-H2O]-", f"HFA {ch_label} [HFA-H-H2O]-", _add(hfa, H=-3, O=-1), False)
         return items
 
-    # ---- Free Fatty Acids (FA)
-    if base == "FA":
-        if not positive:
-            for c, db, n_o in _acyl_candidates(ctx):
-                ch_label = _chain_str(c, db, n_o=n_o)
-                is_in = (c, db, n_o) in ctx["input_acyl"]
-                fa = _fa_counts(c, db, n_o)
+    # ---- Acyl-CoA (CoA)
+    if cf == "CoA":
+        for c, db, n_o in _acyl_candidates(ctx):
+            ch_label = _chain_str(c, db, n_o=n_o)
+            is_in = (c, db, n_o) in ctx["input_acyl"]
+            fa = _fa_counts(c, db, n_o)
+            if positive:
+                # Acyl-pantetheine ion [M+H - 507]+ = RCO-S-CH2CH2NHCOCH2CH2NHCOCH(OH)C(CH3)2CH2+ = C_{c+11} H_{2c-2db+19} N2 O_{4+n_o} S+
+                add_ion(ch_label, is_in, "[Acyl-Pantetheine]+", f"FA {ch_label} acyl-pantetheine [M+H-507]+",
+                        _add(fa, C=11, H=19, N=2, O=2, S=1), True)
+                add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+            else:
                 add_ion(ch_label, is_in, "[RCOO]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+        return items
+
+    # ---- Acyl-AMP (AMP), Retinyl ester (VAE), Wax ester (WE)
+    if cf in ("AMP", "VAE", "WE"):
+        for c, db, n_o in _acyl_candidates(ctx):
+            ch_label = _chain_str(c, db, n_o=n_o)
+            is_in = (c, db, n_o) in ctx["input_acyl"]
+            fa = _fa_counts(c, db, n_o)
+            if positive:
+                add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+                if cf == "WE":
+                    add_ion(ch_label, is_in, "[RCOOH2]+", f"FA {ch_label} [RCOOH2]+", _add(fa, H=1), True)
+                    add_ion(ch_label, is_in, "[RCO-H2O]+", f"FA {ch_label} [RCO-H2O]+", _add(fa, H=-3, O=-2), True)
+            elif cf == "AMP":
+                add_ion(ch_label, is_in, "[RCOO]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+        return items
+
+    # ---- Sulfonolipids (SL / capnine)
+    if cf == "SL":
+        for c, db, n_o in _acyl_candidates(ctx):
+            ch_label = _chain_str(c, db, n_o=n_o)
+            is_in = (c, db, n_o) in ctx["input_acyl"]
+            fa = _fa_counts(c, db, n_o)
+            if positive:
+                add_ion(ch_label, is_in, "[FAA+H]+", f"FA {ch_label} amide [FAA+H]+", _add(fa, H=2, N=1, O=-1), True)
+                add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+            else:
+                add_ion(ch_label, is_in, "[RCOO]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+        return items
+
+    # ---- Free Fatty Acids (FA) & N-acyl amides/ethanolamines/amino acids
+    if base == "FA":
+        for c, db, n_o in _acyl_candidates(ctx):
+            ch_label = _chain_str(c, db, n_o=n_o)
+            is_in = (c, db, n_o) in ctx["input_acyl"]
+            fa = _fa_counts(c, db, n_o)
+            if not positive:
+                add_ion(ch_label, is_in, "[RCOO]-", f"FA {ch_label} [RCOO]-", _add(fa, H=-1), False)
+            elif cf != "FA":
+                add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
+                if cf in ("FA-etn", "FA-amide") or cf in _FA_AA_CLASSES:
+                    add_ion(ch_label, is_in, "[FAA+H]+", f"FA {ch_label} amide [FAA+H]+", _add(fa, H=2, N=1, O=-1), True)
         return items
 
     # ---- Acylcarnitines (CAR)
@@ -1828,7 +2248,7 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
                         add_ion(ch_label, is_in, "[LPI-H-H2O]-", f"[LPI({ch_label})-H-H2O]-", _add(fa, C=9, H=14, O=9, P=1), False)
                         add_ion(ch_label, is_in, "[LPA-H]-", f"[LPA({ch_label})-H]-", _add(fa, C=3, H=6, O=5, P=1), False)
                         add_ion(ch_label, is_in, "[LPA-H-H2O]-", f"[LPA({ch_label})-H-H2O]-", _add(fa, C=3, H=4, O=4, P=1), False)
-                    elif base in ("PS", "PA") and not ctx["is_ether"] and not (mods & {"OMe", "OEt"}):
+                    elif base in ("PS", "PA", "PT", "CDP") and not ctx["is_ether"] and not (mods & {"OMe", "OEt"}):
                         add_ion(ch_label, is_in, "[LPA-H]-", f"[LPA({ch_label})-H]-", _add(fa, C=3, H=6, O=5, P=1), False)
                         add_ion(ch_label, is_in, "[LPA-H-H2O]-", f"[LPA({ch_label})-H-H2O]-", _add(fa, C=3, H=4, O=4, P=1), False)
                     elif base == "CL":
@@ -1845,9 +2265,9 @@ def _chain_intrinsic_tail_ions(ctx: dict, positive: bool, adduct: str) -> list[d
             else:
                 # Positive-mode chain-intrinsic acyl ions (including [M+Na]+ and [M+NH4]+)
                 # [RCOO+58]+ = [RCO+74]+ = [SN+C3H4O2+H]+ = C_{c+3} H_{2c-2db+5} O_{3+n_o}+
-                if base in ("PC", "PE", "PG", "PI", "PS", "PA", "BMP", "CL", "TG", "DG", "MG", "DGTS", "DGTA", "DGCC"):
+                if base in ("PC", "PE", "PG", "PI", "PS", "PA", "PT", "PnC", "PnE", "CDP", "CPA", "BMP", "CL", "TG", "DG", "MG", "DGTS", "DGTA", "DGCC"):
                     add_ion(ch_label, is_in, "[RCOO+58]+", f"FA {ch_label} [RCOO+58]+", _add(fa, C=3, H=5, O=1), True)
-                if base in ("PE", "PG", "PI", "PS", "PA", "TG", "DG", "MG", "CL", "BMP", "DGTS", "DGTA", "DGCC") or ctx["is_ether"]:
+                if base in ("PE", "PG", "PI", "PS", "PA", "PT", "PnC", "PnE", "CDP", "CPA", "TG", "DG", "MG", "CL", "BMP", "DGTS", "DGTA", "DGCC") or ctx["is_ether"]:
                     add_ion(ch_label, is_in, "[RCO]+", f"FA {ch_label} acylium [RCO]+", _add(fa, H=-1, O=-1), True)
                 if base in ("TG", "DG"):
                     add_ion(ch_label, is_in, "[RCOO+58-H2O]+", f"FA {ch_label} [RCO+74-H2O]+", _add(fa, C=3, H=3), True)
@@ -2096,11 +2516,18 @@ def _precursor_nl_tail_ions(ctx: dict, positive: bool, adduct: str, precursor_mz
                 if is_na_neg:
                     add_nl(ch_label, is_in, "NL Ser+RCOONa", f"[M+Na-2H - Serine - {ch_label} FA-Na]-", serine + fa_na)
                     add_nl(ch_label, is_in, "NL RCOONa", f"[M+Na-2H - {ch_label} FA-Na]-", fa_na)
-            elif base in ("PA", "CL"):
+            elif base in ("PA", "CL", "CDP", "PnC", "PnE"):
                 add_nl(ch_label, is_in, "NL ketene", f"{ntag} - {ch_label} ketene]-", ket_m)
                 add_nl(ch_label, is_in, "NL RCOOH", f"{ntag} - {ch_label} FA]-", fa_m)
                 if is_na_neg:
                     add_nl(ch_label, is_in, "NL RCOONa", f"[M+Na-2H - {ch_label} FA-Na]-", fa_na)
+            elif base == "PT":
+                thr = neutral_mass("C4H7NO2")
+                add_nl(ch_label, is_in, "NL Thr+ketene", f"{ntag} - Threonine - {ch_label} ketene]-", thr + ket_m)
+                add_nl(ch_label, is_in, "NL Thr+RCOOH", f"{ntag} - Threonine - {ch_label} FA]-", thr + fa_m)
+                add_nl(ch_label, is_in, "NL RCOOH", f"{ntag} - {ch_label} FA]-", fa_m)
+            elif cf in ("FA-Gly-oacyl", "FA-GlySer-oacyl", "FA-Orn-oacyl") and n_o == 0:
+                add_nl(ch_label, is_in, "NL RCOOH", f"{ntag} - {ch_label} FA]-", fa_m)
             elif cf == "FAHFA" and is_na_neg and n_o == 0:
                 add_nl(ch_label, is_in, "NL RCOOH", f"[M+Na-2H - {ch_label} FA]-", fa_m)
                 add_nl(ch_label, is_in, "NL RCOONa", f"[M+Na-2H - {ch_label} FA-Na]-", fa_na)

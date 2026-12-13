@@ -997,13 +997,14 @@ def test_fahfa_with_more_than_one_oh_does_not_say_which_one_carries_the_ester():
     ("DG-HexA 16:0_18:1", "head_group"), ("DHDG 16:0_18:1", "head_group"), ("MG-Hex 16:0", "head_group"), ("HexCer-NS d18:1/16:0", "head_group"),
     ("GalCer d18:1/16:0", "sugar_template"), ("GalCer-d(18:1/16:0)", "sugar_template"), ("LacCer d18:1/16:0", "sugar_template"),
     ("FAHFA 16:0/18:0;(9OH,12OH)", "ester_position"),
-    ("SHexCer d18:1/16:0", "no_template"), ("GM3 d18:1/16:0", "no_template"),
+    ("SHexCer d18:1/16:0", "head_group"), ("GM3 d18:1/16:0", "head_group"),
+    ("ST 24:1;O4;Phe", "untyped_oxygen"), ("ST-Phe 24:1;OH3;COOH", "head_group"), ("Cer-Hex4-HexNAc2-Fuc-NeuAc 34:1;O2", "no_template"),
     ("FA 18:1(20Z)", "positions"),
     ("PC 0:0/18:1", "sn_positions"), ("DG 16:0/0:0/18:1", "sn_positions"), ("BMP 18:1_18:1", "sn_positions"),
     ("FA 18:1;9OH", "group_on_open_chain"),
     ("FA 18:1;Ep", "group_open"), ("FA 18:2;COOH", "group_open"),
     ("FA 17:0(15Me)", "branched"), ("FA iso-17:0", "branched"),
-    ("ST 27:1;O", "no_template"), ("FA 4:3", "no_structure"),
+    ("ST 27:1;O", "untyped_oxygen"), ("FA 4:3", "no_structure"),
 ])
 def test_names_without_a_name_version_say_why(name, reason):
     assert cx_of(name).reason == reason and cx_of(name).text is None
@@ -1012,7 +1013,10 @@ def test_names_without_a_name_version_say_why(name, reason):
 @pytest.mark.parametrize("name", ["MGDG 16:0_18:1", "DGDG 16:0_18:1", "SQDG 16:0_16:0", "GlcADG 16:0_18:1", "GlcCer d18:1/16:0", "CE 18:1",
                                   "GlcCer-d(18:1/16:0)", "GlcCer_NDS d18:0/16:0", "DGGA 16:0_18:1", "MGMG 16:0", "DGMG 16:0", "SQMG 16:0",
                                   "MGDG O-16:0_18:1", "EtherMGDG O-16:0_18:1", "EtherDGDG O-16:0_18:1", "MGDG-O 16:0_16:0", "DGDG-O 16:0_16:0",
-                                  "Cer 18:1;O2/16:0;OH", "SM d18:1/16:0", "PS 16:0_18:1", "DGTS 16:0_18:1", "OxPC(16:0_18:1(Ke))+H"])
+                                  "Cer 18:1;O2/16:0;OH", "SM d18:1/16:0", "PS 16:0_18:1", "DGTS 16:0_18:1", "OxPC(16:0_18:1(Ke))+H",
+                                  "CoA 16:0", "18:1(9Z)-CoA", "AMP 16:0", "CoQ10", "NAAla 16:0", "NAT 18:1",
+                                  "PT 16:0_18:1", "PnC 16:0_18:1", "PnE 16:0_18:1", "CDP-DAG 16:0_18:1", "CPA 16:0", "PA-phos 16:0_18:1",
+                                  "LysoSM d18:1", "SL 18:0;O/16:0", "FAHFA 18:0;9O(FA 16:0)"])
 def test_class_names_that_fix_the_head_group_have_a_name_version(name):
     assert cx_of(name).text, cx_of(name).reason
 
@@ -1044,7 +1048,7 @@ def test_the_runner_gives_both_tabs_in_order():
 
 
 def test_a_name_without_a_drawing_has_no_cxsmiles_block_or_only_the_reasons_it_needs():
-    for name in ("ST 27:1;O", "FA 4:3", "FA iso-17:0"):
+    for name in ("Cer-Hex4-HexNAc2-Fuc-NeuAc 34:1;O2", "FA 4:3", "FA iso-17:0"):
         assert "cxsmiles" not in run_lipid_short_name({"name": name})["outputs"], name
     assert cxsmiles_output(normalize("FA 4:3"), "FA 4:3", None, "No illustrative structure for this name.") is None
 

@@ -161,7 +161,7 @@ def test_runner_blocks_match_the_spec():
 
 
 def test_names_without_a_drawing_say_so_in_one_line():
-    for name in ("ST 27:1;O", "ST 24:1;O4;Phe", "HBMP 16:0_16:0_18:1","TG-oacyl 16:0;OH_16:0_16:0_16:0"):
+    for name in ("Cer-Hex4 34:1;O2", "Cer-Hex4-HexNAc2-Fuc-NeuAc 34:1;O2", "Cer-Hex5-HexNAc3-Fuc2 34:1;O2"):
         o = run(name)
         assert "structure" not in o, name
         assert o["no_structure"]["items"] == ["No illustrative structure for this lipid class."], name
@@ -342,7 +342,8 @@ def test_expected_elements_are_class_constant_plus_the_sum():
     assert ls.expected_elements(r) == dict(C=42, H=82, N=1, O=8, P=1, S=0)
     assert ls.expected_elements(normalize("PE P-18:0/20:4")) == dict(C=43, H=78, N=1, O=7, P=1, S=0)          # ether: H +2, O -1; the P- vinyl C=C is in the DB
     assert ls.expected_elements(normalize("CL 72:8;O4")) == dict(C=81, H=142, N=0, O=21, P=2, S=0)           # each ;O is one oxygen
-    assert ls.expected_elements(normalize("ST 27:1;O")) is None                                                # a class without a constant
+    assert ls.expected_elements(normalize("ST 27:1;O")) == dict(C=27, H=46, N=0, O=1, P=0, S=0)
+    assert ls.expected_elements(normalize("Cer-Hex4 34:1;O2")) is None                                        # a giant-glycan class without a constant
     for name in ("Cer 42:1;O2", "SM 34:1;O2", "TG 52:3", "FAHFA 34:0;O", "CE 18:1", "CAR 16:0", "HexCer 34:1;O2", "FA 20:4;OH"):
         r = normalize(name)
         assert ls.expected_elements(r) == ls.drawn_elements(ls.illustrate(r).mol), name
@@ -1320,7 +1321,7 @@ def test_lipidmaps_full_names_with_positions_draw_the_reference_structure():
 
 def test_unsupported_names_are_named_by_kind():
     with pytest.raises(ls.NoStructureForClass):
-        ls.illustrate("ST 27:1;O")
+        ls.illustrate("Cer-Hex4 34:1;O2")
     with pytest.raises(ls.Unsupported):
         ls.illustrate("Phosphatidylcholine")
     huge = run("TG 200:50")                                    # too large to split by the default rule: names still answer
@@ -1601,14 +1602,15 @@ def test_added_classes_draw_to_the_independent_formula_and_the_class_gate(cf, na
 
 
 def test_the_added_classes_are_all_the_classes_that_were_added():
-    """43 classes drew before; with these 35 it is 78 of the 305 LIPID+ classes (the class list is the vendored class_info)."""
+    """197 of the 305 LIPID+ classes + CoQ (198 / 306 total) now have verified illustrative structures; only giant multi-sugar Cer-Hex4+ oligosaccharides stay undrawn."""
     import csv
 
     drawn = set()
+    suffixes = ("34:1", "34:1;O2", "16:0", "16:0;O2", "34:1;O3", "36:2", "18:1;O2", "50:1", "24:1;O5", "61:1;O2", "64:0;O", "80:0;O2", "48:0", "27:1;O")
     for f in sorted((PACKAGE / "data/class_info").glob("*.csv")):
         for row in csv.DictReader(f.open(encoding="utf-8")):
             cf = row["class_full"]
-            for suffix in ("34:1", "34:1;O2", "16:0", "16:0;O2", "34:1;O3", "36:2", "18:1;O2", "50:1"):
+            for suffix in suffixes:
                 r = normalize(f"{cf} {suffix}")
                 if r["status"] != "ok" or r["class_full"] != cf:
                     continue
@@ -1618,8 +1620,65 @@ def test_the_added_classes_are_all_the_classes_that_were_added():
                     continue
                 drawn.add(cf)
                 break
-    assert len(drawn) == 78 and set(ADDED_CLASSES) <= drawn and len(set(ADDED_CLASSES)) == 35
-    assert not drawn & {"DG-Hex-sulf-ether", "DG-HexA-oacyl", "BMP-oacyl", "CL-lyso2", "PI-Hex", "PA-Hex", "PE-Hex", "Cer-Hex-Ins2-phos2", "Cer-Hex-sulf"}
+    assert len(drawn) == 197 and set(ADDED_CLASSES) <= drawn and len(set(ADDED_CLASSES)) == 35
+    assert ls.illustrate("CoQ10").cls == "CoQ"
+    assert {"CoA", "AMP", "VAE", "ST", "ST-Gly", "ST-Tau", "ST-Phe", "ST-Ala", "ST-Xle", "ST-sulf", "ST-Hex",
+            "PT", "PnC", "PnE", "CDP-DAG", "CPA", "CL-lyso2", "BMP-oacyl", "As-PL", "SL", "SM-lyso",
+            "Cer-Hex-sulf", "Cer-Hex2-NeuAc", "Cer-Hex3-HexNAc-NeuAc", "TG-oacyl", "WD"} <= drawn
+    assert not drawn & {"Cer-Hex4", "Cer-Hex4-HexNAc2-Fuc-NeuAc"}
+
+
+def test_expanded_aliases_and_syntaxes_parse_and_draw():
+    """mzDesk 1.2.20 aliases & syntaxes: Acyl-CoA / chain-first CoA & CAR, CoQ aliases, TAG/DAG/MAG, Ptd*, PIP regioisomers, FAHFA nested ester, ST-AA."""
+    cases = [
+        ("16:0-CoA", "CoA", "CoA 16:0", "C37H66N7O17P3S"),
+        ("18:1(9Z)-CoA", "CoA", "CoA 18:1", "C39H68N7O17P3S"),
+        ("Acyl-CoA 16:0", "CoA", "CoA 16:0", "C37H66N7O17P3S"),
+        ("FA-CoA 16:0", "CoA", "CoA 16:0", "C37H66N7O17P3S"),
+        ("CoA-16:0", "CoA", "CoA 16:0", "C37H66N7O17P3S"),
+        ("16:0-CAR", "CAR", "CAR 16:0", "C23H45NO4"),
+        ("UQ10", "CoQ", "CoQ 59:12;O4", "C59H90O4"),
+        ("Co(Q10)", "CoQ", "CoQ 59:12;O4", "C59H90O4"),
+        ("TAG 16:0_18:1_18:2", "TG", "TG 52:3", "C55H100O6"),
+        ("PtdCho 16:0/18:1", "PC", "PC 34:1", "C42H82NO8P"),
+        ("PI(4,5)P2 38:4", "PI-phos2", "PI-phos2 38:4", "C47H85O19P3"),
+        ("LysoSM d18:1", "SM-lyso", "SM-lyso 18:1;O2", "C23H49N2O5P"),
+        ("SPC 18:1;O2", "SM-lyso", "SM-lyso 18:1;O2", "C23H49N2O5P"),
+        ("Sulfatide d18:1/16:0", "Cer-Hex-sulf", "Cer-Hex-sulf 34:1;O2", "C40H77NO11S"),
+        ("CholE 18:1", "ST-oacyl", "ST-oacyl 45:2;O", "C45H78O2"),
+        ("FAHFA 18:0;9O(FA 16:0)", "FAHFA", "FAHFA 34:0;O", "C34H66O4"),
+        ("FA 18:0;9O(FA 16:0)", "FAHFA", "FAHFA 34:0;O", "C34H66O4"),
+        ("ST 24:1;O4;Phe", "ST-Phe", "ST-Phe 24:1;O5", "C33H49NO6"),
+        ("ST-Ala 24:1;O5", "ST-Ala", "ST-Ala 24:1;O5", "C27H45NO6"),
+        ("ST 24:1;O4;Gly;S", "ST-Gly-sulf", "ST-Gly-sulf 24:1;O4", "C26H43NO8S"),
+        ("S1P 18:1;O2", "SPB-phos", "SPB-phos 18:1;O2", "C18H38NO5P"),
+    ]
+    for name, cls, l1, formula in cases:
+        r = normalize(name)
+        assert r["status"] == "ok" and r["class_full"] == cls and r["L1"] == l1, (name, r)
+        ill = ls.illustrate(r, name)
+        assert ill.formula == formula, (name, ill.formula, formula)
+    assert normalize("CholE 18:1")["LM_species"] == "CE 18:1"
+    # FAHFA 18:0;9O(FA 16:0) uses the given C9 ester position with zero assumptions
+    ill_pahsa = ls.illustrate("FAHFA 18:0;9O(FA 16:0)")
+    assert ill_pahsa.assumptions == [] and ill_pahsa.fg_atoms == []
+
+
+def test_new_classes_match_pubchem_canonical_isomeric_smiles():
+    """Verify exact stereochemical parity against PubChem canonical isomeric SMILES for CoA, bile acids, and steroids."""
+    refs = [
+        ("CoA 16:0", "CCCCCCCCCCCCCCCC(=O)SCCNC(=O)CCNC(=O)[C@@H](C(C)(C)COP(=O)(O)OP(=O)(O)OC[C@@H]1[C@H]([C@H]([C@@H](O1)N2C=NC3=C(N=CN=C32)N)O)OP(=O)(O)O)O"),
+        ("ST 27:1;O", "C[C@H](CCCC(C)C)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CC=C4[C@@]3(CC[C@@H](C4)O)C)C"),
+        ("ST 24:1;O5", "C[C@H](CCC(=O)O)[C@H]1CC[C@@H]2[C@@]1([C@H](C[C@H]3[C@H]2[C@@H](C[C@H]4[C@@]3(CC[C@H](C4)O)C)O)O)C"),
+        ("ST 24:1;O4;Gly", "C[C@H](CCC(=O)NCC(=O)O)[C@H]1CC[C@@H]2[C@@]1([C@H](C[C@H]3[C@H]2[C@@H](C[C@H]4[C@@]3(CC[C@H](C4)O)C)O)O)C"),
+        ("ST 24:1;O4;Tau", "C[C@H](CCC(=O)NCCS(=O)(=O)O)[C@H]1CC[C@@H]2[C@@]1([C@H](C[C@H]3[C@H]2[C@@H](C[C@H]4[C@@]3(CC[C@H](C4)O)C)O)O)C"),
+        ("ST 18:3;O2", "C[C@]12CC[C@H]3[C@H]([C@@H]1CC[C@@H]2O)CCC4=C3C=CC(=C4)O"),
+        ("ST 21:2;O2", "CC(=O)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CC=C4[C@@]3(CC[C@@H](C4)O)C)C"),
+        ("ST 21:3;O2", "CC(=O)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CCC4=CC(=O)CC[C@]34C)C"),
+        ("ST 21:3;O5", "C[C@]12CCC(=O)C=C1CC[C@@H]3[C@@H]2[C@@H](C[C@]4([C@H]3CC[C@]4(C(=O)CO)O)C)O"),
+    ]
+    for name, pub_smi in refs:
+        assert ls.illustrate(name).smiles == canon(pub_smi), name
 
 
 def test_added_class_formula_gate_refuses_a_wrong_drawing(monkeypatch):

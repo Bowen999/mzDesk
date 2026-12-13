@@ -54,8 +54,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 __all__ = ["FLAGS_gl", "Handler"]
 
-#: ``ester_position_read``：``TG-oacyl`` 宿主链上的 ``;nO``（n != 1）按酯化位置读、不是氧个数（L1 的氧只有 1 个）
-FLAGS_gl: frozenset[str] = frozenset({"ester_position_read"})
+#: ``ester_position_read`` 已并入全局 ``types.FLAGS``（供 GL 的 ``TG-oacyl`` 与 FA 的 ``FAHFA`` 共享）
+FLAGS_gl: frozenset[str] = frozenset()
 register_family_flags("gl", FLAGS_gl)
 
 #: 嵌套 ``(FA c:d)`` 酰基的个数 -> TG 的 O-酰基类（``TG-oacyl`` 一个、``TG-oacyl2`` 两个）；主链数恒为 3

@@ -9,7 +9,7 @@ Ac2PIM3,*,*,*,,PI-Hex3,inferred,,,lipidblast,fam_gpl census: same molecule as PI
 Ac2PIM4,*,*,*,,PI-Hex4,inferred,,,lipidblast,fam_gpl census: same molecule as PIM (reference maps Ac2PIM1 and Ac2PIM2 like PIM1 and PIM2),
 Ac2PIM5,*,*,*,,PI-Hex5,inferred,,,lipidblast,fam_gpl census: same molecule as PIM (reference maps Ac2PIM1 and Ac2PIM2 like PIM1 and PIM2),
 Ac2PIM6,*,*,*,,PI-Hex6,inferred,,,lipidblast,fam_gpl census: same molecule as PIM (reference maps Ac2PIM1 and Ac2PIM2 like PIM1 and PIM2),
-AcCa,*,*,*,,CAR,unverified,,,lipidmatch,LipidMatch library token only,
+AcCa,*,*,*,,CAR,inferred,,,lipidmatch,"LipidMatch/LipidSearch acylcarnitine token (same class as CAR/AcCar); promoted to inferred in mzDesk 1.2.20",
 AcCar,*,*,*,,CAR,inferred,,,lipidmatch,tool names n=4; acylcarnitine alias,
 AcylGlcADG,1,*,*,,,reject,class_not_in_vocab,,lipidmatch,SYNTHESIS 3.5 decision table; no ether AcylGlcADG in the LipidMatch library,DG-HexA-oacyl-ether is not in the vocabulary
 AcylGlcADG,*,*,*,,DG-HexA-oacyl,inferred,,,lipidmatch,"LipidMatch library: all 20,412 AcylGlcADG entries ([M+NH4]+ and [M-H]-) have the m/z of DG-HexA-oacyl sumC:sumDB (0.00 Da) and their 10,206 chain sets are the reference ADGGA rows (DG-HexA-oacyl, verified)",alias by mass and chain-set equivalence only: no reference name uses the AcylGlcADG spelling
@@ -257,8 +257,7 @@ PS,*,0,*,suffix=='-O',PS-ether,verified,,,lipidin|pnnl|lipidblast|msdial,"tool_c
 PS,*,0,*,suffix=='-P',PS-ether,inferred,,,lipidin|pnnl,"tool_class_tokens: class token in tool vocabulary (no observed names); class suffix -P = alkenyl ether, chain position unknown",ether chain not marked: hypotheses decide the reachable level
 PS,*,1,*,suffix=='-O',PS-ether-lyso,verified,,,lipidin|pnnl|lipidblast|msdial,"tool_class_tokens: observed unique names n=29; class suffix -O = alkyl ether, chain position unknown",ether chain not marked: hypotheses decide the reachable level
 PS,*,1,*,suffix=='-P',PS-ether-lyso,inferred,,,lipidin|pnnl,"tool_class_tokens: class token in tool vocabulary (no observed names); class suffix -P = alkenyl ether, chain position unknown",ether chain not marked: hypotheses decide the reachable level
-S1P,*,*,*,,SPB-phos,unverified,,,,fam_sl census: sphingosine 1-phosphate; not seen in any data,
-S1P,*,*,*,sphingoid_prefix!='',SPB-phos,inferred,,,lipidmatch,SYNTHESIS C40: legacy abbreviation accepted when the name carries a d/t/m sphingoid chain prefix,without such a prefix the plain row above stays unverified
+S1P,*,*,*,,SPB-phos,inferred,,,lipidmatch|lipidmaps,"sphingosine 1-phosphate (accepts both d/t/m prefix and Shorthand 2020 ;O2 oxygen notation); promoted in mzDesk 1.2.20",
 Sa,*,*,*,,SPB,inferred,,,lipidmatch,sphinganine; mirrors So,
 SHex,*,*,*,,,reject,class_not_in_vocab,,msdial,SYNTHESIS 3.5 decision table; tool_class_tokens: class token in tool vocabulary (no observed names),
 SHex-ST,*,*,*,,,reject,class_not_in_vocab,,lipidin,SYNTHESIS 3.5 decision table; tool_class_tokens: observed unique names n=1,
@@ -274,10 +273,8 @@ SMGDG,0,*,*,,,reject,class_not_in_vocab,,lipidblast,fam_gl census: the vocabular
 So,*,*,*,,SPB,verified,,,lipidmatch,fam_sl census: So with a d-base chain maps to the sphingoid base in benchmark truth (3 names),
 Solated_Cysteinolide-A,*,*,*,,,reject,class_not_in_vocab,,lipidin,SYNTHESIS 3.5 decision table; tool_class_tokens: class token in tool vocabulary (no observed names),
 Solated_Cysteinolide-B,*,*,*,,,reject,class_not_in_vocab,,lipidin,SYNTHESIS 3.5 decision table; tool_class_tokens: observed unique names n=10,
-Sph,*,*,*,,SPB,unverified,,,msdial,MSP COMPOUNDCLASS spelling; no local instance as a name,
-Sph,*,*,*,sphingoid_prefix!='',SPB,inferred,,,msdial,SYNTHESIS C40: legacy abbreviation accepted when the name carries a d/t/m sphingoid chain prefix,without such a prefix the plain row above stays unverified
-Sph1P,*,*,*,,SPB-phos,unverified,,,,fam_sl census: sphingosine 1-phosphate; not seen in any data,
-Sph1P,*,*,*,sphingoid_prefix!='',SPB-phos,inferred,,,lipidmatch,SYNTHESIS C40: legacy abbreviation accepted when the name carries a d/t/m sphingoid chain prefix,without such a prefix the plain row above stays unverified
+Sph,*,*,*,,SPB,inferred,,,msdial|lipidmaps,"sphingoid base abbreviation (accepts both d/t/m prefix and Shorthand 2020 ;O2 oxygen notation); promoted in mzDesk 1.2.20",
+Sph1P,*,*,*,,SPB-phos,inferred,,,lipidmatch|lipidmaps,"sphingosine 1-phosphate abbreviation (accepts both d/t/m prefix and Shorthand 2020 ;O2 oxygen notation); promoted in mzDesk 1.2.20",
 SPLASH_CE,*,*,*,,,reject,common_name,,lipidmatch,"SYNTHESIS 3.5: SPLASH internal-standard product label, not a class",
 SPLASH_Cholesterol,*,*,*,,,reject,common_name,,lipidmatch,"SYNTHESIS 3.5: SPLASH internal-standard product label, not a class",
 SPLASH_DG,*,*,*,,,reject,common_name,,lipidmatch,"SYNTHESIS 3.5: SPLASH internal-standard product label, not a class",

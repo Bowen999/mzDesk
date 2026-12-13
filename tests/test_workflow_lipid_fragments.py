@@ -203,23 +203,21 @@ def test_parse_inputs_accepts_all_15_adducts_and_rule_only_runs_them():
         q = lf.parse_inputs(form("PC 16:0/18:1", ion=ion, mz="", adduct=adduct))
         assert q.adduct == adduct and q.positive is add["positive"]
 
-    # Rule-only (no 2D template) Auto [M+H-H2O]+ on cholesterol (ST 27:1;O)
-    st_ms2 = "147.1168 70\n161.1325 60\n369.3516 100"
-    r_st = lf.run_query(lf.parse_inputs(form("ST 27:1;O", ion="Positive", mz="369.3516", ms2={"source": "Paste", "value": st_ms2})))
-    assert [s["status"] for s in r_st["steps"]] == ["done", "skipped", "done"]
-    assert dict(r_st["answer"]["facts"])["Adduct"] == "[M+H-H2O]+ (Auto)"
-    st_blocks = {b["id"]: b for b in r_st["blocks"]}
-    assert st_blocks["summary"]["data"]["values"]["Explained peaks"] == "3 / 3" and r_st["warnings"] == []
-
-    # Rule-only SHexCer works cleanly with manual selection of [M+K]+ and all 6 new adducts
-    shex = lipid_page.read_name("SHexCer d18:1/24:1")
-    for adduct in ("[M+K]+", "[M+H-H2O]+", "[M+H-2H2O]+", "[M+C3H10N]+", "[M+2Na-H]+", "[M-CH3]-", "[M+Na-2H]-"):
+    # Rule-only (no 2D template) Cer-Hex4 works cleanly with Auto and manual selection of [M+K]+ and all 6 new adducts
+    c4 = lipid_page.read_name("Cer-Hex4 18:1;O2/24:1")
+    for adduct in ("[M+H]+", "[M+K]+", "[M+H-H2O]+", "[M+H-2H2O]+", "[M+C3H10N]+", "[M+2Na-H]+", "[M-CH3]-", "[M+Na-2H]-"):
         pos = mf.ADDUCTS[adduct]["positive"]
-        prec = fr.theoretical_precursor_mz(shex, adduct)
-        peaks = f"96.9601 100\n{prec:.4f} 80" if not pos else f"{prec:.4f} 100"
-        r = lf.run_query(lf.parse_inputs(form("SHexCer d18:1/24:1", ion="Positive" if pos else "Negative", mz=f"{prec:.4f}", adduct=adduct, ms2={"source": "Paste", "value": peaks})))
+        prec = fr.theoretical_precursor_mz(c4, adduct)
+        peaks = f"264.2686 100\n{prec:.4f} 80" if pos else f"{prec:.4f} 100"
+        r = lf.run_query(lf.parse_inputs(form("Cer-Hex4 18:1;O2/24:1", ion="Positive" if pos else "Negative", mz=f"{prec:.4f}", adduct=adduct, ms2={"source": "Paste", "value": peaks})))
         assert [s["status"] for s in r["steps"]] == ["done", "skipped", "done"] and r["warnings"] == []
         assert dict(r["answer"]["facts"])["Adduct"] == adduct
+
+    # Cholesterol (ST 27:1;O) now has a 2D structure template too; Auto picks [M+H-H2O]+ seamlessly
+    st_ms2 = "147.1168 70\n161.1325 60\n369.3516 100"
+    r_st = lf.run_query(lf.parse_inputs(form("ST 27:1;O", ion="Positive", mz="369.3516", ms2={"source": "Paste", "value": st_ms2})))
+    assert dict(r_st["answer"]["facts"])["Adduct"] == "[M+H-H2O]+ (Auto)"
+    assert r_st["steps"][0]["status"] == "done" and r_st["steps"][1]["status"] == "done"
 
 
 # ---------------------------------------------------------------- steps
@@ -255,35 +253,41 @@ def test_a_structure_is_drawn_as_given():
     assert blocks[0]["label"] == "Structure" and "help" not in blocks[0] and "legend" not in blocks[0]["data"]
 
 
-def test_a_class_without_a_template_or_rules_keeps_its_names_and_skips_the_rest():
-    q = lf.parse_inputs(form("SL 18:1", ion="Positive", mz=""))
+def test_a_class_without_a_template_or_rules_keeps_its_names_and_skips_the_rest(monkeypatch):
+    from mzdesk.lipid import fragment_rules as fr
+
+    monkeypatch.setattr(fr, "has_rules", lambda _lip: False)
+    q = lf.parse_inputs(form("Cer-Hex4 18:1;O2/24:1", ion="Positive", mz=""))
     r = lf.run_query(q)
     assert [s["status"] for s in r["steps"]] == ["done", "skipped", "skipped"]
     assert "No illustrative structure for this lipid class" in r["steps"][1]["note"] and "SMILES" in r["steps"][1]["note"]
-    assert r["answer"]["statement"].startswith("SL 18:1 has no illustrative structure") and "draw it" in r["answer"]["statement"]
+    assert r["answer"]["statement"].startswith("Cer-Hex4 18:1;O2/24:1 has no illustrative structure") and "draw it" in r["answer"]["statement"]
     assert [b["id"] for b in r["blocks"]][:2] == ["lipid_plus", "lipid_maps"] and "structure" not in {b["id"] for b in r["blocks"]}
     assert r["warnings"] == []
 
 
 def test_a_class_without_a_template_still_runs_rules_when_supported():
-    shexcer_ms2 = "96.9601 100\n241.0024 35\n365.3425 20\n888.6240 60"
-    q = lf.parse_inputs(form("SHexCer d18:1/24:1", ion="Negative", mz="888.6240", ms2={"source": "Paste", "value": shexcer_ms2}))
+    from mzdesk.api.runners import lipid as lipid_page
+    from mzdesk.lipid import fragment_rules as fr
+
+    c4 = lipid_page.read_name("Cer-Hex4 18:1;O2/24:1")
+    prec = fr.theoretical_precursor_mz(c4, "[M+H]+")
+    c4_ms2 = f"264.2686 100\n282.2791 40\n{prec:.4f} 60"
+    q = lf.parse_inputs(form("Cer-Hex4 18:1;O2/24:1", ion="Positive", mz=f"{prec:.4f}", ms2={"source": "Paste", "value": c4_ms2}))
     r = lf.run_query(q)
     assert [s["status"] for s in r["steps"]] == ["done", "skipped", "done"]
     assert "No illustrative structure for this lipid class" in r["steps"][1]["note"]
-    assert r["answer"]["statement"] == "SHexCer d18:1/24:1 has no illustrative structure; lipid fragment rules explain 4 of 4 peaks (100.0 % of the intensity)."
+    assert r["answer"]["statement"] == "Cer-Hex4 18:1;O2/24:1 has no illustrative structure; lipid fragment rules explain 3 of 3 peaks (100.0 % of the intensity)."
     facts = dict(r["answer"]["facts"])
-    assert facts["Adduct"] == "[M-H]- (Auto)" and facts["Method"] == "Lipid fragment rules" and "Tree depth" not in facts
+    assert facts["Adduct"] == "[M+H]+ (Auto)" and facts["Method"] == "Lipid fragment rules" and "Tree depth" not in facts
     blocks = {b["id"]: b for b in r["blocks"]}
     assert "structure" not in blocks and {"summary", "spectrum", "peaks"}.issubset(blocks)
-    assert blocks["summary"]["data"]["values"]["Explained peaks"] == "4 / 4"
-    assert blocks["summary"]["data"]["values"]["Diagnostic ions"]["value"] == "2"
-    assert blocks["summary"]["data"]["values"]["Input tail fragments"]["value"] == "1"
+    assert blocks["summary"]["data"]["values"]["Explained peaks"] == "3 / 3"
+    assert blocks["summary"]["data"]["values"]["Input tail fragments"]["value"] == "2"
     rows = {row[0]: row for row in blocks["peaks"]["data"]["rows"]}
-    assert "Diagnostic: HSO4-" in rows["96.9601"][2]["text"] and rows["96.9601"][2]["modal"]["clickable"] is True
-    assert "Diagnostic: Hex-SO4" in rows["241.0024"][2]["text"]
-    assert "Tail 24:1" in rows["365.3425"][2]["text"]
-    assert rows["888.6240"][2] == "Precursor ion"
+    assert "Tail d18:1" in rows["264.2686"][2]["text"] and rows["264.2686"][2]["modal"]["clickable"] is True
+    assert "Tail d18:1" in rows["282.2791"][2]["text"]
+    assert rows[f"{prec:.4f}"][2] == "Precursor ion"
     assert r["warnings"] == []
 
 

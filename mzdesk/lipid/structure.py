@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
-from mzdesk.lipid import positions
+from mzdesk.lipid import positions, templates as tmpl
 from mzdesk.lipid_name_map import normalize
 
 FLAG_DB, FLAG_FG, FLAG_SPLIT, FLAG_SN = 1, 2, 4, 8
@@ -157,6 +157,9 @@ def build_fragment(kind, C, dbs, subs, split, given_db=(), given_sub=()):
             branch, sub_bo = "(O" + s[1] + ")", 1
             if i not in given_sub:
                 flag |= FLAG_FG
+        elif isinstance(s, tuple) and s[0] == "SC":          # 硫醚缀合物（FA-GSH / FA-SCys / FA-SCysGly）
+            branch, sub_bo = "(" + s[1] + ")", 1
+            flag |= FLAG_FG
         elif s == "COOH":
             out.append(bonds.get(i - 1, "") + "[C:%d](=O)[OH:%d]" % (flag | FLAG_FG, flag | FLAG_FG))
             continue
@@ -257,7 +260,7 @@ def _avoid(dbp, blocked, lo, hi):
     return out
 
 
-def chain_fragment(kind, ch, split=False, extra_OH=0, oh_pos=None, fahfa_acyl=None, report=None):
+def chain_fragment(kind, ch, split=False, extra_OH=0, oh_pos=None, fahfa_acyl=None, report=None, ester_default=9, sconj=None):
     """一条链 ch = {C, DB, toks[, pos]} -> SMILES 片段。ch["pos"]（PositionUse）是名字里给这条链写的位置：能用就用（不高亮），
     用不了（位置超出链长、个数对不上……）整条链按默认画，并记在 pos.outcome 里。report：见 _place。"""
     C, DB = ch["C"], ch["DB"]
@@ -278,22 +281,22 @@ def chain_fragment(kind, ch, split=False, extra_OH=0, oh_pos=None, fahfa_acyl=No
     use = ch.get("pos")
     args = (kind, C, cc, n_oh, n_oxo, n_ooh, n_ep, n_cooh, split, oh_pos, fahfa_acyl, ch.get("t"))
     if use is None or not use.cp.has_positions:
-        return _place(*args, None, report)
+        return _place(*args, None, report, ester_default=ester_default, sconj=sconj)
     # 别名各段写的位置对不上（positions 已清空、标了 conflict）：不用
     given = None if use.cp.conflict else _given_positions(kind, C, cc, n_oh + (1 if fahfa_acyl is not None else 0), n_cooh, use.cp)
     if given is not None:
         try:
-            frag = _place(*args, given, report)
+            frag = _place(*args, given, report, ester_default=ester_default, sconj=sconj)
         except Unsupported:                                  # 名字的位置放不下（比如占了默认官能团要的位置）：这条链按默认画
             pass
         else:
             use.outcome, use.geometry = "used", given[2]
             return frag
     use.outcome = "failed"
-    return _place(*args, None, report)
+    return _place(*args, None, report, ester_default=ester_default, sconj=sconj)
 
 
-def _place(kind, C, cc, n_oh, n_oxo, n_ooh, n_ep, n_cooh, split, oh_pos, fahfa_acyl, t, given, report=None):
+def _place(kind, C, cc, n_oh, n_oxo, n_ooh, n_ep, n_cooh, split, oh_pos, fahfa_acyl, t, given, report=None, ester_default=9, sconj=None):
     """放 C=C 和官能团，拼片段。given：_given_positions 的结果（名字给的位置），None 时全按默认。
     report：给了 dict 时记下 FAHFA 的酯放在哪个碳上（report["ester"]）。"""
     ohs = list(given[1]) if given is not None else []
@@ -346,13 +349,28 @@ def _place(kind, C, cc, n_oh, n_oxo, n_ooh, n_ep, n_cooh, split, oh_pos, fahfa_a
             if p > C - 1:
                 raise Unsupported("no room for a group")
             subs[p] = group
-    if fahfa_acyl is not None:                               # 默认 C9；C9 被 C=C 占了就往后挪（18:1 的 Δ9 -> C11）
-        p = free(9 if C > 10 else first)
-        if p > C - 1:
+    if fahfa_acyl is not None:                               # 默认 C9（FAHFA）/ C3（脂氨基酸）/ ω（EOS）；被 C=C 占了就往后挪
+        if ester_default == "omega":
+            p = C if (C not in taken and C not in subs and not n_cooh) else free(first)
+        else:
+            p0 = ester_default if C > ester_default + 1 else first
+            p = free(p0)
+            if p > C - 1:
+                p = free(first)
+        if p > C - (0 if ester_default == "omega" and not n_cooh else 1):
             raise Unsupported("no room for the ester")
         subs[p] = ("OX", fahfa_acyl)
         if report is not None:
             report["ester"] = p
+    if sconj is not None:                                    # 半胱氨酰白三烯硫醚位点（默认 C6，否则首个空闲碳）
+        p = free(6 if C >= 10 else first)
+        if p > C - 1:
+            p = free(first)
+        if p > C - 1:
+            raise Unsupported("no room for the S-conjugate")
+        subs[p] = ("SC", sconj)
+        if report is not None:
+            report["sconj"] = p
     if n_cooh:
         subs[C] = "COOH"
     if n_ep:
@@ -414,18 +432,33 @@ def chains_of(r):
 PL_HEAD = {
     "PC": "P(=O)([O-])OCC[N+](C)(C)C", "PE": "P(=O)(O)OCCN", "PS": "P(=O)(O)OC[C@H](N)C(=O)O",
     "PG": "P(=O)(O)OCC(O)CO", "PI": "P(=O)(O)OC1C(O)C(O)C(O)C(O)C1O", "PA": "P(=O)(O)O",
+    "PT": "P(=O)(O)O[C@H](C)[C@H](N)C(=O)O", "PnC": "P(=O)([O-])CC[N+](C)(C)C", "PnE": "P(=O)(O)CCN",
+    "CDP-DAG": tmpl.CDP_HEAD, "As-PL": tmpl.ASPL_HEAD,
 }
-# 头基变体（类名里 base 之后那一段）：PL_VARIANT[(base, 变体)] = P 起头的头基；{N} 是 NAPE 的 N-酰基链
+# 头基变体（类名里 base 之后那一段）：PL_VARIANT[(base, 变体)] = P 起头的头基；{N} 是 NAPE / NAPS 的 N-酰基链
 PL_VARIANT = {
     ("PE", "me"): "P(=O)(O)OCCNC", ("PE", "me2"): "P(=O)(O)OCCN(C)C", ("PE", "nacyl"): "P(=O)(O)OCCN{N}",
-    ("PA", "OEt"): "P(=O)(O)OCC", ("PA", "OMe"): "P(=O)(O)OC",
+    ("PE", "Hex"): tmpl.AMADORI_PE,
+    ("PS", "nacyl"): "P(=O)(O)OC[C@H](N{N})C(=O)O",
+    ("PG", "phos"): "P(=O)(O)OCC(O)COP(=O)(O)O",
+    ("PA", "OEt"): "P(=O)(O)OCC", ("PA", "OMe"): "P(=O)(O)OC", ("PA", "phos"): "P(=O)(O)OP(=O)(O)O",
+    ("PA", "Hex"): "P(=O)(O)O" + tmpl.sugar_glc_b(r=1), ("PA", "Hex-ac"): "P(=O)(O)O" + tmpl.GLC6AC_B,
     # 磷酸化的肌醇：环从 C1（接甘油磷酸）数起，PIP = PI4P，PIP2 = PI(4,5)P2，PIP3 = PI(3,4,5)P3；肌醇和 PI 一样不标构型
     ("PI", "phos"): "P(=O)(O)OC1C(O)C(O)C(OP(=O)(O)O)C(O)C1O",
     ("PI", "phos2"): "P(=O)(O)OC1C(O)C(O)C(OP(=O)(O)O)C(OP(=O)(O)O)C1O",
     ("PI", "phos3"): "P(=O)(O)OC1C(O)C(OP(=O)(O)O)C(OP(=O)(O)O)C(OP(=O)(O)O)C1O",
+    # 磷脂酰肌醇甘露糖苷 PIM1–PIM6（天然 D-myo-肌醇 + α-D-甘露糖典型连接）
+    **{("PI", "Hex" if k == 1 else f"Hex{k}"): tmpl.pim_head(k) for k in range(1, 7)},
 }
-VARIANT_NOTES = {("PI", "phos"): "Phosphate position assumed: 4-", ("PI", "phos2"): "Phosphate positions assumed: 4,5-",
-                 ("PI", "phos3"): "Phosphate positions assumed: 3,4,5-"}
+VARIANT_NOTES = {
+    ("PI", "phos"): "Phosphate position assumed: 4-", ("PI", "phos2"): "Phosphate positions assumed: 4,5-",
+    ("PI", "phos3"): "Phosphate positions assumed: 3,4,5-",
+    ("PG", "phos"): "Phosphate position assumed at head-group sn-1'",
+    ("PA", "Hex"): "Hexose drawn as β-glucose",
+    ("PA", "Hex-ac"): "Hexose drawn as 6-O-acetyl-β-glucose",
+    ("PE", "Hex"): "Hexose drawn as 1-deoxyfructosyl (Amadori-PE)",
+    **{("PI", "Hex" if k == 1 else f"Hex{k}"): "Inositol drawn as myo-inositol; hexoses drawn as canonical PIM mannoses" for k in range(1, 7)},
+}
 # 糖基（接在 sn-3 的 O 上，从异头碳写起）。名字只写 Hex / Hex2 / HexA，画天然的那一种（LIPID MAPS 的 MGDG / DGDG / GlcADG / SQDG 就是这些）。
 GAL_B = "[C@@H]1O[C@H](CO)[C@H](O)[C@H](O)[C@H]1O"                       # β-D-吡喃半乳糖苷（β-D-葡萄糖的 C4 翻转）
 GAL_A = "[C@H]1O[C@H](CO)[C@H](O)[C@H](O)[C@H]1O"                        # α-D-吡喃半乳糖苷
@@ -433,9 +466,9 @@ GALGAL = "[C@@H]1O[C@H](CO%s)[C@H](O)[C@H](O)[C@H]1O" % GAL_A.replace("1", "2") 
 GLCA_A = "[C@H]1O[C@H](C(=O)O)[C@@H](O)[C@H](O)[C@H]1O"                  # α-D-吡喃葡萄糖醛酸苷（α-D-葡萄糖的 C6 氧化成 COOH）；LIPID MAPS LMGL05010088、Okazaki 2013 都是 α
 SQ_A = "[C@H]1O[C@H](CS(=O)(=O)O)[C@@H](O)[C@H](O)[C@H]1O"               # 6-脱氧-6-磺基-α-D-吡喃葡萄糖苷（磺酸基中性写法）
 MAN_A = "[C@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@@H]1O"                      # α-D-吡喃甘露糖苷（α-D-葡萄糖的 C2 翻转）
-SN3_TAIL = {"Hex": GAL_B, "Hex2": GALGAL, "HexA": GLCA_A, "sq": SQ_A}
+SN3_TAIL = {"Hex": GAL_B, "Hex2": GALGAL, "HexA": GLCA_A, "sq": SQ_A, "Hex-sulf": tmpl.GAL3S_B}
 SN3_NOTES = {"Hex": "Hexose drawn as β-galactose (MGDG)", "Hex2": "Dihexose drawn as Gal(α1→6)Gal (DGDG)",
-             "HexA": "Hexuronic acid drawn as α-glucuronic acid"}
+             "HexA": "Hexuronic acid drawn as α-glucuronic acid", "Hex-sulf": "Hexose drawn as 3-sulfo-β-galactose (seminolipid)"}
 # 甜菜碱型头基（接在 sn-3 的 O 上）。头基里的手性碳不标构型（LIPID MAPS 也不标）
 BETAINE = {"DGTS": "CCC(C(=O)[O-])[N+](C)(C)C",                           # 4'-O-(N,N,N-三甲基)高丝氨酸
            "DGTA": "CC(C[N+](C)(C)C)C(=O)[O-]",                           # 2'-(羟甲基)-N,N,N-三甲基-β-丙氨酸
@@ -629,10 +662,8 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None, p_named
     只给了总量：画的时候照总量拆链，P- 链是拆出来的（说明里要说）。"""
     tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
     ether, lyso = "ether" in mods, "lyso" in mods
-    variants = mods - {"ether", "lyso"}
-    v = next(iter(variants), None)
-    if len(variants) > 1 or (v is not None and not (
-            (base in PL_HEAD and (base, v) in PL_VARIANT) or (base in ("DG", "MG") and v in SN3_TAIL))):
+    v = None if base == cf else ("-".join(m for m in cf.split("-")[1:] if m not in ("ether", "lyso")) or None)
+    if v is not None and not ((base in PL_HEAD and (base, v) in PL_VARIANT) or (base in ("DG", "MG") and v in SN3_TAIL)):
         raise NoStructureForClass("class " + cf)
     nacyl = v == "nacyl"
     n = {"MG": 1, "DG": 2, "TG": 3}.get(base, 2)             # 甘油上的链数
@@ -752,12 +783,14 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None, p_named
         tail3 = "O" + SN3_TAIL.get(v, "")
     sn3 = _sn_atom(2, "CH2") if base == "TG" else "C"
     smi = ("O(%s)%s%s(O)C%s" % (fr[0], sn1, c2, tail3)) if n == 1 else ("O(%s)%s%s(O%s)%s%s" % (fr[0], sn1, c2, fr[1], sn3, tail3))
-    if base == "PI":
+    if base == "PI" and not (v or "").startswith("Hex"):
         assump.append("Inositol drawn without stereochemistry")
     elif base == "PG":
         assump.append("Head-group glycerol drawn without stereochemistry")
     elif base in BETAINE:
         assump.append("Head-group stereocentre drawn without stereochemistry")
+    elif base == "As-PL":
+        assump.append("Head-group drawn as dimethylarsinoyl-ribosyl-glycerol (AsPL)")
     for note in (SN3_NOTES.get(v), VARIANT_NOTES.get((base, v))):
         if note:
             assump.append(note)
@@ -772,8 +805,8 @@ def _glycerolipid(cf, base, mods, chs, sm, assump, linkage="", raw=None, p_named
     return smi, assump, split
 
 
-def _cardiolipin(chs, sm, assump, raw=None, lyso=False):
-    n = 3 if lyso else 4
+def _cardiolipin(chs, sm, assump, raw=None, lyso=0):
+    n = {0: 4, 1: 3, 2: 2}[int(lyso)]
     split = chs is None
     if split:
         chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), n)]
@@ -785,7 +818,11 @@ def _cardiolipin(chs, sm, assump, raw=None, lyso=False):
         chs[-1]["toks"]["OH"] = chs[-1]["toks"].get("OH", 0) + tot_o - _total_o(chs)
         assump.append("Untyped O drawn as OH")
     fr = [chain_fragment("acyl", c, split) for c in chs]
-    if lyso:                                                 # MLCL：第二个甘油的 sn-2' 位是游离 OH
+    if int(lyso) == 2:                                       # DLCL：两个外侧甘油各留 sn-1、sn-1' 酰基（sn-2、sn-2' 为游离 OH）
+        smi = "O(%s)%s[C@@H](O)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O)%sO%s" % (fr[0], _sn_atom(0, "CH2"), _sn_atom(3, "CH2"), fr[1])
+        assump.append("Missing acyl positions assumed at sn-2 and sn-2'")
+        placed = _sn_assumed_text(chs, ("sn-1", "sn-1'"))
+    elif lyso:                                               # MLCL：第二个甘油的 sn-2' 位是游离 OH
         smi = "O(%s)%s%s(O%s)COP(=O)(O)OCC(O)COP(=O)(O)OC[C@H](O)%sO%s" % (fr[0], _sn_atom(0, "CH2"), _sn_atom(1, "C@@H"), fr[1], _sn_atom(3, "CH2"), fr[2])
         assump.append("Missing acyl position assumed at sn-2'")
         placed = _sn_assumed_text(chs, ("sn-1", "sn-2", "sn-1'"))
@@ -809,22 +846,186 @@ def _cl_pairs_given(raw):
     return bool(cps) and len(cps) == 4 and cps[0].ident == cps[1].ident and cps[2].ident == cps[3].ident
 
 
-def _bmp(chs, sm, assump):
-    """BMP（LBPA）：sn-1-甘油磷酸-sn-1'-甘油（S,S），两条酰基链在 2、2' 位（天然 BMP）。两个甘油对称，哪条链放哪个甘油是同一个分子。"""
+def _bmp(chs, sm, assump, oacyl=False):
+    """BMP（LBPA）或 BMP-oacyl（Hemi-BMP）：sn-1-甘油磷酸-sn-1'-甘油（S,S），2,2'-二酰基或 2,2',3'-三酰基。"""
+    n = 3 if oacyl else 2
     split = chs is None
     if split:
-        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), 2)]
-    elif len(chs) != 2:
-        raise Unsupported("BMP needs 2 chains")
+        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), n)]
+    elif len(chs) != n:
+        raise Unsupported("BMP needs %d chains" % n)
     tot_o = sm.get("O", 0)
     if tot_o > _total_o(chs):
         chs[-1]["toks"] = dict(chs[-1]["toks"])
         chs[-1]["toks"]["OH"] = chs[-1]["toks"].get("OH", 0) + tot_o - _total_o(chs)
         assump.append("Untyped O drawn as OH")
     fr = [chain_fragment("acyl", c, split) for c in chs]
-    smi = "OC[C@H](O%s)COP(=O)(O)OC[C@@H](O%s)CO" % tuple(fr)
-    assump.append("BMP drawn as S,S 2,2'-diacyl; acyl positions assumed")
+    if oacyl:
+        smi = "OC[C@H](O%s)COP(=O)(O)OC[C@@H](O%s)CO%s" % tuple(fr)
+        assump.append("BMP drawn as S,S 2,2',3'-triacyl; acyl positions assumed")
+    else:
+        smi = "OC[C@H](O%s)COP(=O)(O)OC[C@@H](O%s)CO" % tuple(fr)
+        assump.append("BMP drawn as S,S 2,2'-diacyl; acyl positions assumed")
     return smi, assump, split
+
+
+def _cpa(chs, sm, assump):
+    """环磷脂酸 CPA：1-酰基-sn-甘油-2,3-环磷酸（天然 2R）。"""
+    tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
+    if chs is None:
+        toks = {"OH": tot_o} if tot_o else {}
+        if tot_o:
+            assump.append("Untyped O drawn as OH")
+        chs, split = [dict(C=tot_c, DB=tot_db, toks=toks, ether="")], True
+    else:
+        split = False
+        if len(chs) != 1:
+            raise Unsupported("CPA needs 1 chain")
+        if tot_o > _total_o(chs):
+            chs[0]["toks"] = dict(chs[0]["toks"])
+            chs[0]["toks"]["OH"] = chs[0]["toks"].get("OH", 0) + tot_o - _total_o(chs)
+            assump.append("Untyped O drawn as OH")
+    f = chain_fragment("acyl", chs[0], split)
+    return "O(%s)%s[C@@H]1COP(=O)(O)O1" % (f, _sn_atom(0, "CH2")), assump, split
+
+
+def _pe_nacyl_lyso2(chs, sm, assump):
+    """GP-NAE（PE-nacyl-lyso2）：sn-甘油-3-磷酸-N-酰基乙醇胺（天然 2R）。"""
+    tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
+    if chs is None:
+        toks = {"OH": tot_o} if tot_o else {}
+        if tot_o:
+            assump.append("Untyped O drawn as OH")
+        chs, split = [dict(C=tot_c, DB=tot_db, toks=toks, ether="")], True
+    else:
+        split = False
+        if len(chs) != 1:
+            raise Unsupported("PE-nacyl-lyso2 needs 1 chain")
+        if tot_o > _total_o(chs):
+            chs[0]["toks"] = dict(chs[0]["toks"])
+            chs[0]["toks"]["OH"] = chs[0]["toks"].get("OH", 0) + tot_o - _total_o(chs)
+            assump.append("Untyped O drawn as OH")
+    f = chain_fragment("acyl", chs[0], split)
+    return "OC[C@@H](O)COP(=O)(O)OCCN%s" % f, assump, split
+
+
+def _oacyl_sugar_gl(cf, chs, sm, assump):
+    """糖基 O-酰基甘油脂/磷脂：DG-HexA-oacyl（ADGGA，3 链）、PI-Hex2-oacyl（Ac3PIM2，3 链）、PI-Hex2-oacyl2（Ac4PIM2，4 链）。"""
+    n_extra = 2 if cf == "PI-Hex2-oacyl2" else 1
+    n_total = 2 + n_extra
+    split = chs is None
+    if split:
+        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), n_total)]
+    elif len(chs) != n_total:
+        raise Unsupported("%s needs %d chains" % (cf, n_total))
+    tot_o = sm.get("O", 0)
+    if tot_o > _total_o(chs):
+        chs[-1]["toks"] = dict(chs[-1]["toks"])
+        chs[-1]["toks"]["OH"] = chs[-1]["toks"].get("OH", 0) + tot_o - _total_o(chs)
+        assump.append("Untyped O drawn as OH")
+    ordered = sorted(chs, key=lambda c: (c["DB"], c["C"]))
+    gly_chs, extra_chs = ordered[:2], ordered[2:]
+    fr_gly = [chain_fragment("acyl", c, split) for c in gly_chs]
+    fr_ext = [chain_fragment("acyl", c, split) for c in extra_chs]
+    sn1, c2 = _sn_atom(0, "CH2"), _sn_atom(1, "C@@H")
+    if cf == "DG-HexA-oacyl":
+        # 2'-O-acyl-α-D-GlcA-DG（植物 ADGGA 经典结构）
+        head = "O[C@H]1O[C@H](C(=O)O)[C@@H](O)[C@H](O)[C@H]1O%s" % fr_ext[0]
+        assump.append("Hexuronic acid drawn as 2'-O-acyl-α-glucuronic acid (ADGGA)")
+    else:
+        head = "O" + tmpl.pim_head(2, oacyl1=fr_ext[0], oacyl2=fr_ext[1] if n_extra == 2 else None)
+        assump.append("Inositol drawn as myo-inositol; hexoses drawn as canonical PIM mannoses")
+    if _distinct(chs) > 1:
+        assump.append("Sugar O-acyl chain assignment assumed")
+        assump.append(_sn_assumed_text(gly_chs, ("sn-1", "sn-2")))
+    return "O(%s)%s%s(O%s)C%s" % (fr_gly[0], sn1, c2, fr_gly[1], head), assump, split
+
+
+def _tg_oacyl(cf, chs, sm, assump, raw=None):
+    """O-酰基甘油三酯（estolide TG）：TG-oacyl（4 链 = 3 主链 + 1 嵌套 O-酰基）、TG-oacyl2（5 链 = 3 主链 + 2 嵌套 O-酰基）。"""
+    n_est = 2 if cf == "TG-oacyl2" else 1
+    n_total = 3 + n_est
+    tot_o = sm.get("O", 0)
+    if tot_o < n_est:
+        raise Unsupported("%s needs at least %d O" % (cf, n_est))
+    split = chs is None
+    if split:
+        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), n_total)]
+    elif len(chs) != n_total:
+        raise Unsupported("%s needs %d chains" % (cf, n_total))
+    hosts = [i for i, c in enumerate(chs) if c["toks"].get("OH", 0) >= 1]
+    if len(hosts) < n_est:
+        # L1/L2 未指明羟基链：挑最长的链作为宿主羟基链
+        cands = sorted([i for i in range(n_total) if i not in hosts], key=lambda i: (-chs[i]["C"], chs[i]["DB"]))
+        for idx in cands[:n_est - len(hosts)]:
+            chs[idx]["toks"] = dict(chs[idx]["toks"])
+            chs[idx]["toks"]["OH"] = chs[idx]["toks"].get("OH", 0) + 1
+            hosts.append(idx)
+        assump.append("Hydroxy acyl host chain assumed")
+    hosts = hosts[:n_est]
+    host_set = set(hosts)
+    rest = [c for i, c in enumerate(chs) if i not in host_set]
+    # 额外氧补到非宿主链末尾
+    if tot_o > _total_o(chs):
+        rest[-1]["toks"] = dict(rest[-1]["toks"])
+        rest[-1]["toks"]["OH"] = rest[-1]["toks"].get("OH", 0) + tot_o - _total_o(chs)
+        assump.append("Untyped O drawn as OH")
+    # 挑最饱和的 n_est 条非宿主链作为 O-酰基支链，其余非宿主链 + 宿主链占甘油 sn-1/2/3
+    rest_sorted = sorted(rest, key=lambda c: (c["DB"], c["C"]))
+    oacyl_chs = rest_sorted[:n_est]
+    plain_chs = rest_sorted[n_est:]
+    if _distinct(rest) > 1:
+        assump.append("Estolide O-acyl chain assignment assumed")
+    gly_frags = [chain_fragment("acyl", c, split) for c in plain_chs]
+    gly_chs = list(plain_chs)
+    for h_idx, oa in zip(hosts, oacyl_chs):
+        h = chs[h_idx]
+        ht = dict(h["toks"])
+        ht["OH"] = ht.get("OH", 0) - 1
+        if ht["OH"] <= 0:
+            ht.pop("OH")
+        oa_f = chain_fragment("acyl", oa, split)
+        drawn = {}
+        hf = chain_fragment("acyl", dict(C=h["C"], DB=h["DB"], toks=ht, pos=h.get("pos")), split, fahfa_acyl=oa_f, report=drawn)
+        use = h.get("pos")
+        if use is None or use.outcome != "used" or len(use.cp.groups) != 1 or ht.get("OH", 0) + ht.get("O", 0) > 0:
+            assump.append("Ester position assumed at C%d" % drawn["ester"])
+        gly_frags.append(hf)
+        gly_chs.append(h)
+    sn1, c2, sn3 = _sn_atom(0, "CH2"), _sn_atom(1, "C@@H"), _sn_atom(2, "CH2")
+    if _distinct(gly_chs) > 1:
+        assump.append(_sn_assumed_text(gly_chs, SN_POSITIONS))
+    return "O(%s)%s%s(O%s)%sO%s" % (gly_frags[0], sn1, c2, gly_frags[1], sn3, gly_frags[2]), assump, split
+
+
+def _wax_diester(chs, sm, assump):
+    """蜡双酯 WD（通常仅给总量）：画作 1,2-烷二醇双酯。"""
+    tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
+    if chs is None:
+        parts = split_sum(tot_c, tot_db, 3)
+        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in parts]
+        split = True
+    elif len(chs) == 3:
+        split = False
+    else:
+        raise Unsupported("WD needs sum composition or 3 chains")
+    if tot_o > _total_o(chs):
+        chs[-1]["toks"] = dict(chs[-1]["toks"])
+        chs[-1]["toks"]["OH"] = chs[-1]["toks"].get("OH", 0) + tot_o - _total_o(chs)
+        assump.append("Untyped O drawn as OH")
+    # 挑最短（或 >=4 C）的一条作为 1,2-烷二醇骨架，另两条作酰基
+    diol_idx = max(range(3), key=lambda i: (chs[i]["C"] >= 4, -chs[i]["DB"], chs[i]["C"]))
+    diol = chs[diol_idx]
+    if diol["C"] < 3:
+        raise Unsupported("WD alkanediol chain too short")
+    acyls = [c for i, c in enumerate(chs) if i != diol_idx]
+    f1 = chain_fragment("acyl", acyls[0], split)
+    f2 = chain_fragment("acyl", acyls[1], split)
+    # 1,2-烷二醇：C1-O(f1) - CH(O(f2)) - (剩余 C-2 个碳链)
+    tail_c = dict(C=diol["C"] - 2, DB=diol["DB"], toks=dict(diol["toks"]), ether="")
+    ft = chain_fragment("alkyl", tail_c, split)
+    assump.append("Wax diester drawn as 1,2-alkanediol diester; chain roles assumed")
+    return "O(%s)CC(O%s)%s" % (f1, f2, ft), assump, split
 
 
 def _wax_ester(chs, sm, assump):
@@ -849,19 +1050,25 @@ def _wax_ester(chs, sm, assump):
 
 def _sphingolipid(cf, chs, sm, assump):
     tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
-    has_acyl = cf not in ("SPB", "SPB-phos")
+    is_sl = cf == "SL"
+    min_base_oh = 1 if is_sl else 2
+    has_acyl = cf not in ("SPB", "SPB-phos", "SM-lyso")
     split = False
     if chs is None:
         split = True
-        if tot_o < 2:
-            raise Unsupported("sphingolipid with fewer than 2 O")
+        if tot_o < min_base_oh:
+            raise Unsupported("sphingolipid with fewer than %d O" % min_base_oh)
         if has_acyl:
-            bd = 1 if tot_db >= 1 else 0
+            bd = 1 if (not is_sl and tot_db >= 1) else 0
             ac, ad = tot_c - 18, tot_db - bd
             if ac < 2:
                 raise Unsupported("acyl chain too short")
-            chs = [dict(C=18, DB=bd, toks={"OH": 2}, ether="B"), dict(C=ac, DB=ad, toks={"OH": tot_o - 2} if tot_o > 2 else {}, ether="")]
-            assump.append("Sphingoid base assumed d18:%d, the rest as N-acyl chain" % bd)
+            chs = [dict(C=18, DB=bd, toks={"OH": min_base_oh}, ether="B"),
+                   dict(C=ac, DB=ad, toks={"OH": tot_o - min_base_oh} if tot_o > min_base_oh else {}, ether="")]
+            if is_sl:
+                assump.append("Sphingoid base assumed capnine 18:%d;O, the rest as N-acyl chain" % bd)
+            else:
+                assump.append("Sphingoid base assumed d18:%d, the rest as N-acyl chain" % bd)
         else:
             chs = [dict(C=tot_c, DB=tot_db, toks={"OH": tot_o}, ether="B")]
     else:
@@ -869,7 +1076,7 @@ def _sphingolipid(cf, chs, sm, assump):
             raise Unsupported("sphingolipid chain count")
         if has_acyl:
             def base_score(c):
-                return (c["toks"].get("OH", 0) >= 2) * 10 + (14 <= c["C"] <= 20) * 3 + (c["DB"] <= 2) * 3 + (c["DB"] >= 1) * 1 - c["C"] * 0.01
+                return (c["toks"].get("OH", 0) >= min_base_oh) * 10 + (14 <= c["C"] <= 20) * 3 + (c["DB"] <= 2) * 3 + (c["DB"] >= 1) * 1 - c["C"] * 0.01
             if chs[0]["toks"].get("OH", 0) != chs[1]["toks"].get("OH", 0):
                 ib = max(range(2), key=lambda k: chs[k]["toks"].get("OH", 0))          # 羟基多的那条是碱基
             else:
@@ -877,41 +1084,144 @@ def _sphingolipid(cf, chs, sm, assump):
                 split = True
                 assump.append("Sphingoid base chain guessed")
             chs = [chs[ib], chs[1 - ib]]
-            if chs[0]["toks"].get("OH", 0) < 2:              # L2：氧没写成 OH，碱基按 d 型（2 个 OH），多出来的氧放在酰基链上
+            if chs[0]["toks"].get("OH", 0) < min_base_oh:    # L2：氧没写成 OH，碱基按 d 型（SL 按 1 OH），多出来的氧放在酰基链上
                 chs[0]["toks"] = dict(chs[0]["toks"])
-                chs[0]["toks"]["OH"] = 2
-                if tot_o - 2 > chs[1]["toks"].get("OH", 0):
+                chs[0]["toks"]["OH"] = min_base_oh
+                if tot_o - min_base_oh > chs[1]["toks"].get("OH", 0):
                     chs[1]["toks"] = dict(chs[1]["toks"])
-                    chs[1]["toks"]["OH"] = tot_o - 2
-                assump.append("Sphingoid base drawn as d type (2 OH)")
+                    chs[1]["toks"]["OH"] = tot_o - min_base_oh
+                assump.append("Sphingoid base drawn as capnine (1 OH)" if is_sl else "Sphingoid base drawn as d type (2 OH)")
         elif chs[0]["toks"].get("OH", 0) < 1:
             chs[0]["toks"] = {"OH": max(tot_o, 2)}
+    b = chs[0]
+    n_oh = b["toks"].get("OH", 0)
+    if is_sl:
+        if n_oh < 1 or n_oh > 2:
+            raise Unsupported("sulfonolipid base with %d OH" % n_oh)
+        bt = dict(b["toks"])
+        bt.pop("OH", None)
+        if n_oh == 2:
+            bt["OH"] = 1
+        fb = chain_fragment("base", dict(C=b["C"], DB=b["DB"], toks=bt, t=(n_oh == 2), pos=b.get("pos")), split)
+    else:
+        if n_oh < 2 or n_oh > 3:
+            raise Unsupported("sphingoid base with %d OH" % n_oh)
+        bt = dict(b["toks"])
+        bt.pop("OH", None)
+        if n_oh == 3:                                        # 植物鞘氨醇：1,3-二醇在模板里，这里只加 4-OH
+            bt["OH"] = 1
+        fb = chain_fragment("base", dict(C=b["C"], DB=b["DB"], toks=bt, t=(n_oh == 3), pos=b.get("pos")), split)
+    ins = "OP(=O)(O)O" + MYO
+    head_map = {
+        "Cer": "O", "SM": "OP(=O)([O-])OCC[N+](C)(C)C", "SM-lyso": "OP(=O)([O-])OCC[N+](C)(C)C",
+        "SPB": "O", "SL": "S(=O)(=O)O", "Cer-Hex": GLC, "Cer-Hex2": HEX2, "Cer-Hex-sulf": "O" + tmpl.GAL3S_B,
+        "Cer-phos": "OP(=O)(O)O", "Cer-phos-etn": "OP(=O)(O)OCCN", "SPB-phos": "OP(=O)(O)O",
+        "Cer-Ins-phos": ins, "Cer-Hex-Ins-phos": ins[:-1] + "O" + MAN_A, "Cer-Hex-Ins2-phos2": tmpl.MIP2C_HEAD,
+    }
+    head = tmpl.GSL_HEADS[cf][0] if cf in tmpl.GSL_HEADS else head_map[cf]
+    assump.append("Natural configuration at the sphingoid base")
+    if cf == "Cer-Hex":
+        assump.append("Hexose drawn as β-glucose")
+    elif cf == "Cer-Hex2":
+        assump.append("Sugars drawn without stereochemistry")
+    elif cf == "Cer-Hex-sulf":
+        assump.append("Hexose drawn as 3-sulfo-β-galactose (sulfatide)")
+    elif cf in ("Cer-Ins-phos", "Cer-Hex-Ins-phos"):
+        assump.append("Inositol drawn as myo-inositol, phosphate at C1")
+        if cf == "Cer-Hex-Ins-phos":
+            assump.append("Hexose drawn as α-mannose on inositol O2 (MIPC)")
+    elif cf == "Cer-Hex-Ins2-phos2":
+        assump.append("Inositol drawn as myo-inositol; glycan drawn as M(IP)2C")
+    elif cf in tmpl.GSL_HEADS:
+        assump.append(tmpl.GSL_HEADS[cf][1])
+    if not has_acyl:
+        return "N[C@@H](C%s)[C@H](O)%s" % (head, fb), assump, split
+    fa = chain_fragment("acyl", chs[1], split, oh_pos=[2])
+    return "N(%s)[C@@H](C%s)[C@H](O)%s" % (fa, head, fb), assump, split
+
+
+def _sphingo_oacyl(cf, chs, sm, assump):
+    """O-酰基鞘脂：SM-oacyl（3-O-acyl SM）、Cer-Hex-oacyl（6'-O-acyl GlcCer）、Cer-oacyl（1-O-acyl 或 EOS ω-O-acyl）、Cer-oacyl2（4 链）。"""
+    n_oacyl = 2 if cf == "Cer-oacyl2" else 1
+    n_total = 2 + n_oacyl
+    tot_c, tot_db, tot_o = sm.get("C"), sm.get("DB"), sm.get("O", 0)
+    if tot_o < 2:
+        raise Unsupported("%s needs at least 2 O" % cf)
+    split = chs is None
+    if split:
+        bd = 1 if tot_db >= 1 else 0
+        rest = split_sum(tot_c - 18, tot_db - bd, n_total - 1)
+        chs = [dict(C=18, DB=bd, toks={"OH": 2}, ether="B")] + [dict(C=c, DB=d, toks={}, ether="") for c, d in rest]
+        if tot_o > 2:
+            # 多出的氧（如 EOS 的 3 个氧）放在最长的酰基链上
+            idx = max(range(1, n_total), key=lambda k: chs[k]["C"])
+            chs[idx]["toks"] = {"OH": tot_o - 2}
+        assump.append("Sphingoid base assumed d18:%d, remaining chains assigned by length" % bd)
+    else:
+        if len(chs) != n_total:
+            raise Unsupported("%s needs %d chains" % (cf, n_total))
+        # 挑碱基：OH>=2 且最像鞘氨醇（C 14..20），否则用 base_score
+        def bscore(c):
+            return (c["toks"].get("OH", 0) >= 2) * 10 + (14 <= c["C"] <= 20) * 3 + (c["DB"] <= 2) * 2 - c["C"] * 0.01
+        ib = max(range(n_total), key=lambda k: bscore(chs[k]))
+        b_ch = chs[ib]
+        others = [c for k, c in enumerate(chs) if k != ib]
+        if b_ch["toks"].get("OH", 0) < 2:
+            b_ch["toks"] = dict(b_ch["toks"])
+            b_ch["toks"]["OH"] = 2
+            assump.append("Sphingoid base drawn as d type (2 OH)")
+        if tot_o > _total_o([b_ch] + others):
+            longest = max(others, key=lambda c: c["C"])
+            longest["toks"] = dict(longest["toks"])
+            longest["toks"]["OH"] = longest["toks"].get("OH", 0) + tot_o - _total_o([b_ch] + others)
+            assump.append("Untyped O drawn as OH")
+        chs = [b_ch] + others
     b = chs[0]
     n_oh = b["toks"].get("OH", 0)
     if n_oh < 2 or n_oh > 3:
         raise Unsupported("sphingoid base with %d OH" % n_oh)
     bt = dict(b["toks"])
     bt.pop("OH", None)
-    if n_oh == 3:                                            # 植物鞘氨醇：1,3-二醇在模板里，这里只加 4-OH
+    if n_oh == 3:
         bt["OH"] = 1
     fb = chain_fragment("base", dict(C=b["C"], DB=b["DB"], toks=bt, t=(n_oh == 3), pos=b.get("pos")), split)
-    ins = "OP(=O)(O)O" + MYO
-    head = {"Cer": "O", "SM": "OP(=O)([O-])OCC[N+](C)(C)C", "SPB": "O", "Cer-Hex": GLC, "Cer-Hex2": HEX2, "Cer-phos": "OP(=O)(O)O",
-            "Cer-phos-etn": "OP(=O)(O)OCCN", "SPB-phos": "OP(=O)(O)O", "Cer-Ins-phos": ins,
-            "Cer-Hex-Ins-phos": ins[:-1] + "O" + MAN_A}[cf]         # 肌醇的 C2（最后一个环原子）上接 α-Man
+    acyls = chs[1:]
+    # N-酰基链：若有带 OH 的链且为 Cer-oacyl*（EOS 型）取带 OH 且最长者，否则取最长者作 N-酰基
+    eos_cands = [i for i, c in enumerate(acyls) if c["toks"].get("OH", 0) >= 1]
+    if cf in ("Cer-oacyl", "Cer-oacyl2") and eos_cands:
+        i_n = max(eos_cands, key=lambda k: acyls[k]["C"])
+        n_ch = acyls[i_n]
+        o_chs = [c for k, c in enumerate(acyls) if k != i_n]
+        nt = dict(n_ch["toks"])
+        nt["OH"] = nt.get("OH", 0) - 1
+        if nt["OH"] <= 0:
+            nt.pop("OH")
+        oa_f = chain_fragment("acyl", o_chs[0], split)
+        drawn = {}
+        fa = chain_fragment("acyl", dict(C=n_ch["C"], DB=n_ch["DB"], toks=nt, pos=n_ch.get("pos")), split,
+                            fahfa_acyl=oa_f, report=drawn, ester_default="omega")
+        head = ("O" + chain_fragment("acyl", o_chs[1], split)) if cf == "Cer-oacyl2" else "O"
+        assump.append("Natural configuration at the sphingoid base")
+        assump.append("O-acyl ceramide drawn as ω-O-acyl (EOS type); chain assignment assumed")
+        return "N(%s)[C@@H](C%s)[C@H](O)%s" % (fa, head, fb), assump, split
+    i_n = max(range(len(acyls)), key=lambda k: (acyls[k]["C"], -acyls[k]["DB"]))
+    n_ch = acyls[i_n]
+    o_chs = [c for k, c in enumerate(acyls) if k != i_n]
+    fa = chain_fragment("acyl", n_ch, split, oh_pos=[2])
+    fo = [chain_fragment("acyl", c, split) for c in o_chs]
     assump.append("Natural configuration at the sphingoid base")
-    if cf == "Cer-Hex":
-        assump.append("Hexose drawn as β-glucose")
-    elif cf == "Cer-Hex2":
-        assump.append("Sugars drawn without stereochemistry")
-    elif cf in ("Cer-Ins-phos", "Cer-Hex-Ins-phos"):
-        assump.append("Inositol drawn as myo-inositol, phosphate at C1")
-        if cf == "Cer-Hex-Ins-phos":
-            assump.append("Hexose drawn as α-mannose on inositol O2 (MIPC)")
-    if not has_acyl:
-        return "N[C@@H](C%s)[C@H](O)%s" % (head, fb), assump, split
-    fa = chain_fragment("acyl", chs[1], split, oh_pos=[2])
-    return "N(%s)[C@@H](C%s)[C@H](O)%s" % (fa, head, fb), assump, split
+    if cf == "SM-oacyl":
+        assump.append("O-acyl SM drawn as 3-O-acyl; chain assignment assumed")
+        return "N(%s)[C@@H](COP(=O)([O-])OCC[N+](C)(C)C)[C@H](O%s)%s" % (fa, fo[0], fb), assump, split
+    if cf == "Cer-Hex-oacyl":
+        assump.append("Hexose drawn as 6'-O-acyl-β-glucose (AHexCer); chain assignment assumed")
+        head = "O" + tmpl.sugar_glc_b(c6="O" + fo[0], r=1)
+        return "N(%s)[C@@H](C%s)[C@H](O)%s" % (fa, head, fb), assump, split
+    if cf == "Cer-oacyl":
+        assump.append("O-acyl ceramide drawn as 1-O-acyl; chain assignment assumed")
+        return "N(%s)[C@@H](CO%s)[C@H](O)%s" % (fa, fo[0], fb), assump, split
+    assump.append("Di-O-acyl ceramide drawn as 1,3-di-O-acyl; chain assignment assumed")
+    return "N(%s)[C@@H](CO%s)[C@H](O%s)%s" % (fa, fo[0], fo[1], fb), assump, split
 
 
 def _single_chain(cf, chs, sm, assump):
@@ -934,6 +1244,11 @@ def _single_chain(cf, chs, sm, assump):
     c = chs[0]
     if cf == "FOH":
         return "O" + chain_fragment("alkyl", c, split), assump, split
+    if cf in tmpl.FA_SCONJ_TAILS:
+        drawn = {}
+        f = chain_fragment("acyl", c, split, sconj=tmpl.FA_SCONJ_TAILS[cf], report=drawn)
+        assump.append("Conjugation site assumed at C%d" % drawn["sconj"])
+        return "O" + f, assump, split
     f = chain_fragment("acyl", c, split)
     if cf == "FAL":                                          # 醛基碳要带一个 H（带标记的碳是方括号原子，不会自动补 H）
         return f.replace("[C:%d](=O)" % FLAG_SPLIT, "[CH:%d](=O)" % FLAG_SPLIT, 1) if split else f, assump, split
@@ -943,7 +1258,150 @@ def _single_chain(cf, chs, sm, assump):
         return "O(%s)C(CC(=O)[O-])C[N+](C)(C)C" % f, assump, split
     if cf == "FA-etn":
         return "N(%s)CCO" % f, assump, split
-    return "N" + f, assump, split                            # FA-amide
+    if cf == "FA-amide":
+        return "N" + f, assump, split
+    if cf == "CoA":
+        return "S(%s)%s" % (f, tmpl.COA_TAIL[1:]), assump, split
+    if cf == "AMP":
+        return "O(%s)%s" % (f, tmpl.AMP_TAIL[1:]), assump, split
+    if cf == "VAE":
+        assump.append("Retinyl group drawn as all-trans-retinyl")
+        return "O(%s)%s" % (f, tmpl.VAE_TAIL[1:]), assump, split
+    if cf in tmpl.FA_AA_CLASSES:
+        aa = cf.split("-", 1)[1]
+        tail = tmpl.L_AA_TAILS[aa]
+        if aa == "Xle":
+            assump.append("Xle drawn as L-leucine")
+        elif aa == "Lys":
+            assump.append("Acylation site assumed at Nα")
+        if aa == "Pro":
+            return "N1(%s)%s" % (f, tail[2:]), assump, split
+        return "N(%s)%s" % (f, tail[1:]), assump, split
+    raise NoStructureForClass("class " + cf)
+
+
+def _fa_oacyl(cf, chs, sm, assump):
+    """细菌脂氨基酸（FA-Gly-oacyl / FA-GlySer-oacyl / FA-Orn-oacyl）：N-(3-O-酰基-羟基酰基)-氨基酸。"""
+    split = False
+    if chs is None:
+        chs = [dict(C=c, DB=d, toks={}, ether="") for c, d in split_sum(sm.get("C"), sm.get("DB"), 2)]
+        split = True
+    if len(chs) != 2:
+        raise Unsupported("%s needs 2 chains" % cf)
+    hydroxy = [i for i, c in enumerate(chs) if c["toks"].get("OH", 0) >= 1]
+    if not hydroxy:
+        hydroxy = [max(range(2), key=lambda k: chs[k]["C"])]
+        chs[hydroxy[0]]["toks"] = {"OH": 1}
+        assump.append("Hydroxy fatty acid assumed to be the longer chain")
+    if len(hydroxy) != 1:
+        raise Unsupported("%s hydroxy chain unclear" % cf)
+    h, a = chs[hydroxy[0]], chs[1 - hydroxy[0]]
+    tot_o = sm.get("O", 0)
+    if tot_o > _total_o(chs):
+        a["toks"] = dict(a["toks"])
+        a["toks"]["OH"] = a["toks"].get("OH", 0) + tot_o - _total_o(chs)
+        assump.append("Untyped O drawn as OH")
+    acyl = chain_fragment("acyl", a, split)
+    ht = dict(h["toks"])
+    ht["OH"] = ht.get("OH", 0) - 1
+    if ht["OH"] <= 0:
+        ht.pop("OH")
+    drawn = {}
+    hf = chain_fragment("acyl", dict(C=h["C"], DB=h["DB"], toks=ht, pos=h.get("pos")), split,
+                        fahfa_acyl=acyl, report=drawn, ester_default=3)
+    use = h.get("pos")
+    if use is None or use.outcome != "used" or len(use.cp.groups) != 1 or ht.get("OH", 0) + ht.get("O", 0) > 0:
+        assump.append("Ester position assumed at C%d" % drawn["ester"])
+    if cf == "FA-Orn-oacyl":
+        assump.append("Acylation site assumed at Nα")
+    head = tmpl.FA_OACYL_HEADS[cf]
+    return "N(%s)%s" % (hf, head[1:]), assump, split
+
+
+def _sterol(cf, chs, sm, assump):
+    """全部 27 个新增固醇/胆汁酸类：ST、ST-sulf、ST-Hex、22 种 ST-<AA>、ST-Gly-sulf、ST-Tau-sulf、ST-oacyl2。"""
+    if cf == "ST-oacyl2":
+        return _sterol_estolide(chs, sm, assump)
+    if chs is not None and len(chs) != 1:
+        raise Unsupported("multi-chain sterol not supported")
+    tot_c, tot_db, tot_o = sm.get("C", 0), sm.get("DB", 0), sm.get("O", 0)
+    toks = dict(chs[0]["toks"]) if chs else {}
+    n_oxo = toks.get("oxo", 0)
+    try:
+        if cf in tmpl.ST_AA_CLASSES or cf in tmpl.ST_SULF_AA_CLASSES:
+            sulf3 = cf in tmpl.ST_SULF_AA_CLASSES
+            aa = tmpl.ST_SULF_AA_CLASSES[cf] if sulf3 else cf.split("-", 1)[1]
+            smi = tmpl.build_bile_acid_smiles(tot_c, tot_db, tot_o, aa=aa, sulf3=sulf3, n_oxo=n_oxo,
+                                              flag_fg=FLAG_FG, flag_db=FLAG_DB)
+            note = "Bile acid skeleton (5β-cholanoyl) and ring substituent positions assumed"
+            if sulf3:
+                note += "; sulfate assumed at C3"
+            assump.append(note)
+            if aa == "Xle":
+                assump.append("Xle drawn as L-leucine")
+            elif aa in ("Lys", "Orn"):
+                assump.append("Acylation site assumed at Nα")
+            return smi, assump, False
+        sulf3 = cf == "ST-sulf"
+        hex3 = cf == "ST-Hex"
+        smi, note = tmpl.build_free_sterol_smiles(tot_c, tot_db, tot_o, sulf3=sulf3, hex3=hex3, n_oxo=n_oxo,
+                                                  flag_fg=FLAG_FG, flag_db=FLAG_DB)
+        assump.append(note)
+        return smi, assump, False
+    except ValueError as e:
+        raise Unsupported(str(e)) from e
+
+
+def _sterol_estolide(chs, sm, assump):
+    """ST-oacyl2（胆固醇酯内酯 / 三链固醇酯）：胆固醇 3-O-羟基酰基-O-酰基。"""
+    tot_c, tot_db, tot_o = sm.get("C", 0), sm.get("DB", 0), sm.get("O", 0)
+    if tot_o < 2:
+        raise Unsupported("ST-oacyl2 needs at least 2 O")
+    split = chs is None
+    if split:
+        if tot_c < 33 or tot_db < 1:
+            raise Unsupported("ST-oacyl2 too small")
+        rest = split_sum(tot_c - 27, tot_db - 1, 2)
+        chs = [dict(C=27, DB=1, toks={"OH": 1}, ether=""),
+               dict(C=rest[1][0], DB=rest[1][1], toks={"OH": 1}, ether=""),
+               dict(C=rest[0][0], DB=rest[0][1], toks={}, ether="")]
+        assump.append("Sterol assumed cholesterol, remaining chains split by default rule")
+    if len(chs) != 3:
+        raise Unsupported("ST-oacyl2 needs 3 chains")
+    cands = [c for c in chs if (c["C"], c["DB"]) in STEROL_SIDE]
+    if not cands:
+        raise Unsupported("ST-oacyl2 sterol part is not a C27-C29 sterol")
+    st = next((c for c in cands if (c["C"], c["DB"]) == (27, 1)), cands[0])
+    acyls = [c for c in chs if c is not st]
+    hydroxy = [i for i, c in enumerate(acyls) if c["toks"].get("OH", 0) >= 1]
+    if not hydroxy:
+        hydroxy = [max(range(2), key=lambda k: acyls[k]["C"])]
+        acyls[hydroxy[0]]["toks"] = dict(acyls[hydroxy[0]]["toks"])
+        acyls[hydroxy[0]]["toks"]["OH"] = 1
+        assump.append("Hydroxy fatty acid assumed to be the longer acyl chain")
+    h, a = acyls[hydroxy[0]], acyls[1 - hydroxy[0]]
+    if tot_o > 1 + _total_o(acyls):
+        a["toks"] = dict(a["toks"])
+        a["toks"]["OH"] = a["toks"].get("OH", 0) + tot_o - 1 - _total_o(acyls)
+        assump.append("Untyped O drawn as OH")
+    fa = chain_fragment("acyl", a, split)
+    ht = dict(h["toks"])
+    ht["OH"] = ht.get("OH", 0) - 1
+    if ht["OH"] <= 0:
+        ht.pop("OH")
+    drawn = {}
+    hf = chain_fragment("acyl", dict(C=h["C"], DB=h["DB"], toks=ht, pos=h.get("pos")), split, fahfa_acyl=fa, report=drawn)
+    assump.append("Sterol skeleton from the carbon count (cholest-5-en-3-ol type)")
+    assump.append("Ester position assumed at C%d" % drawn["ester"])
+    return STEROL_CORE % (hf, STEROL_SIDE[(st["C"], st["DB"])]), assump, split
+
+
+def _coq(sm, assump):
+    """辅酶 Q（CoQ1–CoQ13）。"""
+    try:
+        return tmpl.build_coq(sm), assump, False
+    except ValueError as e:
+        raise Unsupported(str(e)) from e
 
 
 # 侧链（按固醇的碳数、双键数）：27:1 胆固醇、27:2 去氢胆固醇、28:1 菜油甾醇、28:2（22E，C24 构型不定）、29:1 谷甾醇、29:2 豆甾醇；母核是胆甾-5-烯-3β-醇
@@ -1061,31 +1519,57 @@ def build(r, raw=None):
     return smi, _position_notes(uses, raw) + assump, split
 
 
+_SPHINGO_DRAWN = frozenset({
+    "Cer", "SM", "SM-lyso", "SPB", "SL", "Cer-Hex", "Cer-Hex2", "Cer-Hex-sulf", "Cer-phos", "Cer-phos-etn",
+    "Cer-Ins-phos", "Cer-Hex-Ins-phos", "Cer-Hex-Ins2-phos2", "SPB-phos",
+}) | frozenset(tmpl.GSL_HEADS)
+_SPHINGO_OACYL = frozenset({"SM-oacyl", "Cer-oacyl", "Cer-oacyl2", "Cer-Hex-oacyl"})
+_SINGLE_CHAIN_CLASSES = frozenset({"FA", "FOH", "CAR", "FA-etn", "FA-amide", "FAL", "CoA", "AMP", "VAE"}) | tmpl.FA_AA_CLASSES | frozenset(tmpl.FA_SCONJ_TAILS)
+
+
 def _build(r, raw, chs):
     cf = r["class_full"]
     base = cf.split("-")[0]
     mods = set(cf.split("-")[1:])
     sm = r["meta"].get("sum") or {}
     assump = []
+    if cf == "CPA":
+        return _cpa(chs, sm, assump)
+    if cf == "PE-nacyl-lyso2":
+        return _pe_nacyl_lyso2(chs, sm, assump)
+    if cf in ("DG-HexA-oacyl", "PI-Hex2-oacyl", "PI-Hex2-oacyl2"):
+        return _oacyl_sugar_gl(cf, chs, sm, assump)
+    if cf in ("TG-oacyl", "TG-oacyl2"):
+        return _tg_oacyl(cf, chs, sm, assump, raw)
+    if cf in ("CDP-DAG", "As-PL"):
+        return _glycerolipid(cf, cf, set(), chs, sm, assump, r["meta"].get("ether_linkage", ""), raw, False)
     if base in PL_HEAD or base in ("DG", "TG", "MG") or base in BETAINE:
         p_named = "p_landing_ambiguous" in r["flags"] and not {"sum_only", "pair_sum"} & set(r["flags"])
         return _glycerolipid(cf, base, mods, chs, sm, assump, r["meta"].get("ether_linkage", ""), raw, p_named)
-    if cf in ("CL", "CL-lyso"):
-        return _cardiolipin(chs, sm, assump, raw, lyso=cf == "CL-lyso")
-    if cf == "BMP":
-        return _bmp(chs, sm, assump)
-    if base in ("Cer", "SM", "SPB"):
-        if cf not in ("Cer", "SM", "SPB", "Cer-Hex", "Cer-Hex2", "Cer-phos", "Cer-phos-etn", "Cer-Ins-phos", "Cer-Hex-Ins-phos", "SPB-phos"):
-            raise NoStructureForClass("class " + cf)
+    if cf in ("CL", "CL-lyso", "CL-lyso2"):
+        return _cardiolipin(chs, sm, assump, raw, lyso={"CL": 0, "CL-lyso": 1, "CL-lyso2": 2}[cf])
+    if cf in ("BMP", "BMP-oacyl"):
+        return _bmp(chs, sm, assump, oacyl=cf == "BMP-oacyl")
+    if cf in _SPHINGO_OACYL:
+        return _sphingo_oacyl(cf, chs, sm, assump)
+    if cf in _SPHINGO_DRAWN:
         return _sphingolipid(cf, chs, sm, assump)
-    if cf in ("FA", "FOH", "CAR", "FA-etn", "FA-amide", "FAL"):
+    if cf in _SINGLE_CHAIN_CLASSES:
         return _single_chain(cf, chs, sm, assump)
+    if cf in tmpl.FA_OACYL_HEADS:
+        return _fa_oacyl(cf, chs, sm, assump)
     if cf == "WE":
         return _wax_ester(chs, sm, assump)
+    if cf == "WD":
+        return _wax_diester(chs, sm, assump)
     if cf == "ST-oacyl":
         return _sterol_ester(chs, sm, assump)
+    if cf == "ST" or cf.startswith("ST-"):
+        return _sterol(cf, chs, sm, assump)
     if cf == "FAHFA":
         return _fahfa(chs, sm, assump)
+    if cf == "CoQ":
+        return _coq(sm, assump)
     raise NoStructureForClass("class " + cf)
 
 
@@ -1112,13 +1596,14 @@ CLASS_CONST = {
     "Cer-phos": (0, 2, 1, 4, 1, 0), "Cer-phos-etn": (2, 7, 2, 4, 1, 0), "Cer-Ins-phos": (6, 12, 1, 9, 1, 0), "Cer-Hex-Ins-phos": (12, 22, 1, 14, 1, 0),
     "SPB-phos": (0, 4, 1, 3, 1, 0),
     "WE": (0, 0, 0, 2, 0, 0), "FAL": (0, 0, 0, 1, 0, 0),             # 蜡酯 = 酸 + 醇 - H2O（两条链的 C、DB 相加，和 FA 同常数）；醛的 O 在头里
+    **tmpl.EXTRA_CLASS_CONST,
 }
 _ELEMENTS = "CHNOPS"
-LYSO_BASES = set(PL_HEAD) | {"CL", "DGTS", "DGCC"}               # 有 lyso 形式的类（MG 本身就是单链，DG / TG 没有 lyso）
+LYSO_BASES = set(PL_HEAD) | {"CL", "DGTS", "DGCC", "SM"}         # 有 lyso 形式的类（MG 本身就是单链，DG / TG 没有 lyso）
 
 
 def expected_elements(r):
-    """normalize 结果 -> 按 LIPID+ 总量算出的元素个数 {C, H, N, O, P, S}；类没有常数时为 None。"""
+    """normalize 结果 -> 按 LIPID+ 总量算出的元素个数 {C, H, N, O, P, S[, As]}；类没有常数时为 None。"""
     cf = r["class_full"]
     parts = cf.split("-")
     base = parts[0]
@@ -1131,11 +1616,15 @@ def expected_elements(r):
         return None
     if ("ether" in rest and not (base in PL_HEAD or base in ("MG", "DG", "TG"))) or ("lyso" in rest and base not in LYSO_BASES):
         return None
-    c0, h0, n0, o0, p0, s0 = CLASS_CONST[key]
+    const = CLASS_CONST[key]
+    c0, h0, n0, o0, p0, s0 = const[:6]
     for _ in rest:
         h0, o0 = h0 + 2, o0 - 1
     C, DB, O = sm["C"], sm["DB"], sm.get("O", 0)
-    return dict(zip(_ELEMENTS, (c0 + C, h0 + 2 * C - 2 * DB, n0, o0 + O, p0, s0)))
+    out = dict(zip(_ELEMENTS, (c0 + C, h0 + 2 * C - 2 * DB, n0, o0 + O, p0, s0)))
+    if len(const) == 7:
+        out["As"] = const[6]
+    return out
 
 
 def drawn_elements(mol):

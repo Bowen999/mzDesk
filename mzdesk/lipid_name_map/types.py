@@ -126,7 +126,7 @@ FLAG_GROUPS: Final = MappingProxyType({
     "decoration": ("adduct_stripped", "alias_split", "lipidin_chain_used", "lipidin_sum_O_mismatch",
                    "sn_suffix_stripped", "ox_prefix_ignored", "branch_dropped", "placeholder_dropped"),
     "convention": ("P_db_plus1", "implied_O", "implied_sterol_chain", "subclass_implied_O", "pnnl_suffix_O",
-                   "lipidblast_eos_rule", "oxylipin_expanded", "source_hint_lyso"),
+                   "lipidblast_eos_rule", "oxylipin_expanded", "source_hint_lyso", "ester_position_read"),
     "reach_limit": ("sum_only", "ether_chain_unknown", "p_landing_ambiguous", "base_chain_unknown",
                     "hfa_chain_unknown", "sterol_chain_unknown", "oxygen_untyped"),
     "hypothesis": ("oxygen_assumed_OH", "class_implied_OH", "alias_inferred",

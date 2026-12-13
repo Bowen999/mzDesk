@@ -79,7 +79,7 @@ SOURCES: Final = ("lmsd", "inferred", "none")
 FORMATS: Final = ("standard", "sphingo", "species_only", "n_acyl", "o_acyl", "sterol_ester", "fixed")
 #: 输入类头是这些时，胆固醇酯写 ``CE <酰基链>``（用户规则 4：输入写 CE / ChE -> CE）；其他输入写 ``SE <甾醇链>/<酰基链>``。
 #: ``ChE``（LipidSearch / LipidView 的胆固醇酯写法）2026-10-31 随别名行 ``alias/fa.csv`` 加入，别名行与 ``CE`` 同（inferred、带入胆固醇骨架）
-CE_HEADS: Final = frozenset({"CE", "ChE"})
+CE_HEADS: Final = frozenset({"CE", "ChE", "CholE"})
 
 #: 原因码（``meta.lm.species`` / ``meta.lm.molecular``）。``@blank=`` 记号的取值也必须在这里
 LM_REASONS: Final = frozenset({

@@ -117,9 +117,12 @@ def _name_oxygen(lx: Lexed) -> int:
 class Handler(BaseHandler):
     family = "fa"
 
-    # ------------------------------------------------------------------ 共轭
+    # ------------------------------------------------------------------ 共轭 / 嵌套酰基
     def allows_conjugate(self, cr: ClassRes) -> bool:
         return cr.class_full in CONJUGATE_CLASSES
+
+    def allows_nested_acyl(self, cr: ClassRes) -> bool:
+        return cr.class_full == "FAHFA" or super().allows_nested_acyl(cr)
 
     # ------------------------------------------------------------------ 角色链
     def role_candidates(self, ctx: "Ctx", role: str) -> list[int] | None:
@@ -141,6 +144,8 @@ class Handler(BaseHandler):
         self._check_conjugate(lx, cr, ctx)
         if cf == "WD" and ctx.n_groups == 1:
             ctx.sum_mode = True                                         # WD：参考表 L2/L3 为空（unresolved），单 token 只是总量
+        if cf == "FAHFA" and (lx.nested_fa or lx.pre_acyl is not None):
+            self._fahfa_nested(lx, cr, cfg, ctx)
         if cf == _STEROL_ESTER:
             self._check_cholesteryl_ester(lx, cr, ctx)
             self._reject_sterol_total_notation(lx, ctx)
@@ -149,6 +154,30 @@ class Handler(BaseHandler):
         self._implied_oxygen_written_as_bare_o(lx, cr, cfg, ctx)
         self._name_level_other_oxygen(cr, ctx)
         return None
+
+    # ---- 2b FAHFA 嵌套写法（Shorthand 2020：FAHFA 18:0;9O(FA 16:0) / FA 18:0;O(FA 16:0)）
+    @staticmethod
+    def _fahfa_nested(lx: Lexed, cr: ClassRes, cfg: Config, ctx: "Ctx") -> None:
+        if lx.pre_acyl is not None or len(lx.nested_fa) != 1 or len(ctx.works) != 1 or ctx.sum_mode:
+            raise Reject("unsupported_syntax",
+                         f"{cr.class_full}: nested (FA ..) form requires one hydroxy fatty-acid host chain and one (FA ..) group")
+        w = ctx.works[0]
+        if (w.raw is None or not any(a.kind == "O_count" for a in w.raw.atoms)
+                or any(a.kind != "O_count" for a in w.raw.atoms) or w.mark or w.base or w.n_acyl):
+            raise Reject("unsupported_syntax",
+                         f"{cr.class_full}: the host chain must carry the esterified oxygen (';O(FA ..)' or ';nO(FA ..)')")
+        _toks, written = cv.atoms_to_tokens(w.raw.atoms, cr.oxy_policy)
+        if written > w.C:
+            raise Reject("malformed", f"{cr.class_full}: ester position {written} exceeds chain length {w.C}")
+        ctx.tail_o -= written
+        if written != 1:
+            ctx.flags.add("ester_position_read")
+        if cfg.class_implied_OH_in_L3:
+            w.toks["OH"] = w.toks.get("OH", 0) + 1
+            ctx.flags.add("class_implied_OH")
+        else:
+            ctx.tail_o += 1
+        w.role = "hfa"
 
     # ---- 1 共轭
     @staticmethod

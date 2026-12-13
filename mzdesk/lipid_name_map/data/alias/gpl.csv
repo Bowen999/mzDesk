@@ -14,3 +14,55 @@ LysoPG,0,*,*,,PG-lyso,inferred,,,external,"input-side fix 2026-10-31 (LM_INPUT_A
 LysoPG,1,*,*,,PG-ether-lyso,inferred,,,external,"input-side fix 2026-10-31 (LM_INPUT_AUDIT #12): LysoPx is the long form of the LPx token (the LPx alias rows are verified by the reference, n>=186 each) and the spelling used by HMDB, MoNA and LipidSearch; no name with this head occurs in the reference table, the LIPID MAPS database or any tool result (3.8 M names scanned)",same target as LPG (ether 1); an O-/P-/e ether mark routes to the ether class
 LysoPA,0,*,*,,PA-lyso,inferred,,,external,"input-side fix 2026-10-31 (LM_INPUT_AUDIT #12): LysoPx is the long form of the LPx token (the LPx alias rows are verified by the reference, n>=186 each) and the spelling used by HMDB, MoNA and LipidSearch; no name with this head occurs in the reference table, the LIPID MAPS database or any tool result (3.8 M names scanned)",same target as LPA (ether 0); status inferred because no name with this head is observed
 LysoPA,1,*,*,,PA-ether-lyso,inferred,,,external,"input-side fix 2026-10-31 (LM_INPUT_AUDIT #12): LysoPx is the long form of the LPx token (the LPx alias rows are verified by the reference, n>=186 each) and the spelling used by HMDB, MoNA and LipidSearch; no name with this head occurs in the reference table, the LIPID MAPS database or any tool result (3.8 M names scanned)",same target as LPA (ether 1); an O-/P-/e ether mark routes to the ether class
+LysoPC,*,*,*,suffix=='-O',PC-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPC-O = alkyl ether LPC (mirrors LPC-O)",class suffix -O
+LysoPC,*,*,*,suffix=='-P',PC-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPC-P = alkenyl ether LPC (mirrors LPC-P)",class suffix -P
+LysoPE,*,*,*,suffix=='-O',PE-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPE-O = alkyl ether LPE (mirrors LPE-O)",class suffix -O
+LysoPE,*,*,*,suffix=='-P',PE-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPE-P = alkenyl ether LPE (mirrors LPE-P)",class suffix -P
+LysoPS,*,*,*,suffix=='-O',PS-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPS-O = alkyl ether LPS (mirrors LPS-O)",class suffix -O
+LysoPS,*,*,*,suffix=='-P',PS-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPS-P = alkenyl ether LPS (mirrors LPS-P)",class suffix -P
+LysoPI,*,*,*,suffix=='-O',PI-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPI-O = alkyl ether LPI (mirrors LPI-O)",class suffix -O
+LysoPI,*,*,*,suffix=='-P',PI-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPI-P = alkenyl ether LPI (mirrors LPI-P)",class suffix -P
+LysoPG,*,*,*,suffix=='-O',PG-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPG-O = alkyl ether LPG (mirrors LPG-O)",class suffix -O
+LysoPG,*,*,*,suffix=='-P',PG-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPG-P = alkenyl ether LPG (mirrors LPG-P)",class suffix -P
+LysoPA,*,*,*,suffix=='-O',PA-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPA-O = alkyl ether LPA (mirrors LPA-O)",class suffix -O
+LysoPA,*,*,*,suffix=='-P',PA-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoPA-P = alkenyl ether LPA (mirrors LPA-P)",class suffix -P
+PtdCho,0,0,*,,PC,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PC",same target as PC
+PtdCho,0,1,*,,PC-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PC with one placeholder",same target as PC-lyso
+PtdCho,1,0,*,,PC-ether,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PC-ether",same target as PC-ether
+PtdCho,1,1,*,,PC-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PC-ether-lyso",same target as PC-ether-lyso
+PtdEtn,0,0,*,,PE,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PE",same target as PE
+PtdEtn,0,1,*,,PE-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PE with one placeholder",same target as PE-lyso
+PtdEtn,1,0,*,,PE-ether,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PE-ether",same target as PE-ether
+PtdEtn,1,1,*,,PE-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PE-ether-lyso",same target as PE-ether-lyso
+PtdSer,0,0,*,,PS,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PS",same target as PS
+PtdSer,0,1,*,,PS-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PS with one placeholder",same target as PS-lyso
+PtdSer,1,0,*,,PS-ether,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PS-ether",same target as PS-ether
+PtdSer,1,1,*,,PS-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PS-ether-lyso",same target as PS-ether-lyso
+PtdIns,0,0,*,,PI,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PI",same target as PI
+PtdIns,0,1,*,,PI-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PI with one placeholder",same target as PI-lyso
+PtdIns,1,0,*,,PI-ether,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PI-ether",same target as PI-ether
+PtdIns,1,1,*,,PI-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PI-ether-lyso",same target as PI-ether-lyso
+PtdGro,0,0,*,,PG,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PG",same target as PG
+PtdGro,0,1,*,,PG-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PG with one placeholder",same target as PG-lyso
+PtdGro,1,0,*,,PG-ether,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PG-ether",same target as PG-ether
+PtdGro,1,1,*,,PG-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PG-ether-lyso",same target as PG-ether-lyso
+PtdOH,0,0,*,,PA,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PA",same target as PA
+PtdOH,0,1,*,,PA-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PA with one placeholder",same target as PA-lyso
+PtdOH,1,0,*,,PA-ether,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PA-ether",same target as PA-ether
+PtdOH,1,1,*,,PA-ether-lyso,inferred,,,external,"mzDesk 1.2.20 alias: IUPAC/Goslin synonym of PA-ether-lyso",same target as PA-ether-lyso
+PEt,*,*,*,,PA-OEt,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: Shorthand 2020 spelling of PEth/PEtOH (phosphatidylethanol)",same target as PA-OEt
+PMe,*,*,*,,PA-OMe,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: Shorthand 2020 spelling of PMeOH (phosphatidylmethanol)",same target as PA-OMe
+LCL,*,*,*,,CL-lyso,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: Shorthand 2020 spelling of MLCL (monolysocardiolipin)",same target as CL-lyso
+LysoCL,*,*,*,,CL-lyso,inferred,,,external,"mzDesk 1.2.20 alias: LysoCL = monolysocardiolipin (same class as MLCL/LCL)",same target as CL-lyso
+CDPDAG,*,*,*,,CDP-DAG,inferred,,,external,"mzDesk 1.2.20 alias: unhyphenated spelling of CDP-DAG",same target as CDP-DAG
+CDPDG,*,*,*,,CDP-DAG,inferred,,,external,"mzDesk 1.2.20 alias: unhyphenated spelling of CDP-DG",same target as CDP-DAG
+PIP1,*,*,*,,PI-phos,inferred,,,external,"mzDesk 1.2.20 alias: PIP1 = phosphatidylinositol monophosphate (same class as PIP)",same target as PI-phos
+PI(3)P,*,*,*,,PI-phos,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: regioisomer spelling of PIP (phosphatidylinositol 3-phosphate)",same target as PI-phos
+PI(4)P,*,*,*,,PI-phos,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: regioisomer spelling of PIP (phosphatidylinositol 4-phosphate)",same target as PI-phos
+PI(5)P,*,*,*,,PI-phos,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: regioisomer spelling of PIP (phosphatidylinositol 5-phosphate)",same target as PI-phos
+"PI(3,4)P2",*,*,*,,PI-phos2,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: regioisomer spelling of PIP2 (phosphatidylinositol 3,4-bisphosphate)",same target as PI-phos2
+"PI(3,5)P2",*,*,*,,PI-phos2,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: regioisomer spelling of PIP2 (phosphatidylinositol 3,5-bisphosphate)",same target as PI-phos2
+"PI(4,5)P2",*,*,*,,PI-phos2,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: regioisomer spelling of PIP2 (phosphatidylinositol 4,5-bisphosphate)",same target as PI-phos2
+"PI(3,4,5)P3",*,*,*,,PI-phos3,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: regioisomer spelling of PIP3 (phosphatidylinositol 3,4,5-trisphosphate)",same target as PI-phos3
+cPA,*,*,*,,CPA,inferred,,,external,"mzDesk 1.2.20 alias: cPA = cyclic phosphatidic acid (same class as CPA)",same target as CPA
+LPE-N,*,*,*,,PE-nacyl-lyso,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: Goslin/Shorthand2020 spelling of LNAPE (N-acyl-LPE)",same target as PE-nacyl-lyso

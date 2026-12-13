@@ -26,7 +26,7 @@ from .types import Labels
 __all__ = ["fixed_labels", "COQ_N"]
 
 COQ_N: Final = range(1, 14)
-_COQ_NAME: Final = re.compile(r"CoQ(?P<n>[1-9][0-9]?)")
+_COQ_NAME: Final = re.compile(r"(?:(?:CoQ|UQ)-?(?P<n>[1-9][0-9]?)|Co\(Q(?P<n2>[1-9][0-9]?)\))")
 _COQ_LABEL: Final = re.compile(r"CoQ (?P<C>[1-9][0-9]*):(?P<DB>[1-9][0-9]*);(?:O4|4O)")
 
 
@@ -40,7 +40,7 @@ def fixed_labels(text: str) -> tuple[str, Labels] | None:
     """见模块文档。"""
     m = _COQ_NAME.fullmatch(text)
     if m:
-        n = int(m["n"])
+        n = int(m["n"] or m["n2"])
         return _coq(n) if n in COQ_N else None
     m = _COQ_LABEL.fullmatch(text)
     if m:

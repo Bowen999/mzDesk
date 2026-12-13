@@ -122,7 +122,7 @@ class _Writer:
             raise NotWritable("no_structure")
         open_db = sorted(p for p in dbs if p not in given_db and not (kind == "vinyl" and p == 1))
         open_groups = {p: g for p, g in subs.items() if p not in fixed}
-        if any(g in ("Ep", "COOH") for g in open_groups.values()):
+        if any(g in ("Ep", "COOH") or (isinstance(g, tuple) and g[0] == "SC") for g in open_groups.values()):
             raise NotWritable("group_open")
         if open_db:
             if fixed:
@@ -220,25 +220,46 @@ class _Writer:
 
 
 # ------------------------------------------------------------------ 写不出来的原因
-_UNTYPED_NOTES = {"Untyped O drawn as OH", "Sphingoid base drawn as d type (2 OH)"}
+_UNTYPED_NOTES = {"Untyped O drawn as OH", "Sphingoid base drawn as d type (2 OH)", "Sphingoid base drawn as capnine (1 OH)"}
 _ROLE_FLAGS = {"ether_chain_unknown", "base_chain_unknown", "hfa_chain_unknown", "sterol_chain_unknown", "p_landing_ambiguous"}
 _ROLE_NOTES = ("Ether chain assumed", "N-acyl chain", "Sphingoid base chain guessed", "Sphingoid base assumed",
-               "Fatty acid and fatty alcohol chains assumed", "Hydroxy fatty acid assumed", "Sterol assumed cholesterol")
+               "Fatty acid and fatty alcohol chains assumed", "Hydroxy fatty acid assumed", "Sterol assumed cholesterol",
+               "Sugar O-acyl chain assignment assumed", "Hydroxy acyl host chain assumed",
+               "Estolide O-acyl chain assignment assumed", "Wax diester drawn as",
+               "O-acyl ceramide drawn as", "Di-O-acyl ceramide drawn as", "O-acyl SM drawn as")
 # 示意结构里"头基是假设的"那几句 -> 类名写成什么时头基其实是名字给定的（大写比较）。
 # MGDG / MGMG 的糖是半乳糖（β），DGDG / DGMG 是 Gal(α1→6)Gal，GlcADG / DGGA（class_info 的 DG-HexA 行：同一类）是葡萄糖醛酸（α，同 LIPID MAPS），
 # GlcCer 是 β-葡萄糖：类名本身定了糖和通行的连接方式。带醚链的写法（MGDG-O、EtherMGDG、DGDG-O、EtherDGDG）糖照样是给定的。
 # 只写 Hex / Hex2 / HexA（HexDG、MHDG、DHDG、DG-Hex、MG-Hex、DG-HexA、HexCer、Hex1Cer、Hex2Cer……）时糖是哪一种没给（head_group）。IPC / MIPC 的肌醇构型、
 # 磷酸位置、甘露糖的连接，PIP 的磷酸位置，都是画图时假设的。固醇酯只有类名是 CE（normalize 的 implied_sterol_chain）时固醇是给定的胆固醇。
-_HEAD_NOTES = {ls.SN3_NOTES["Hex"]: {"MGDG", "MGMG", "MGDG-O", "ETHERMGDG"}, ls.SN3_NOTES["Hex2"]: {"DGDG", "DGMG", "DGDG-O", "ETHERDGDG"},
-               ls.SN3_NOTES["HexA"]: {"GLCADG", "GLCAMG", "DGGA"},
-               "Hexose drawn as β-glucose": {"GLCCER", "GLCCER-D", "GLCCER-T", "GLCCER_NDS"}, "Sugars drawn without stereochemistry": set(),
-               "Inositol drawn as myo-inositol, phosphate at C1": set(), "Hexose drawn as α-mannose on inositol O2 (MIPC)": set()}
+_HEAD_NOTES = {
+    ls.SN3_NOTES["Hex"]: {"MGDG", "MGMG", "MGDG-O", "ETHERMGDG"},
+    ls.SN3_NOTES["Hex2"]: {"DGDG", "DGMG", "DGDG-O", "ETHERDGDG"},
+    ls.SN3_NOTES["HexA"]: {"GLCADG", "GLCAMG", "DGGA"},
+    ls.SN3_NOTES["Hex-sulf"]: set(),
+    "Hexose drawn as β-glucose": {"GLCCER", "GLCCER-D", "GLCCER-T", "GLCCER_NDS"},
+    "Hexose drawn as 6-O-acetyl-β-glucose": set(),
+    "Hexose drawn as 1-deoxyfructosyl (Amadori-PE)": set(),
+    "Hexose drawn as 3-sulfo-β-galactose (sulfatide)": set(),
+    "Hexose drawn as 6'-O-acyl-β-glucose (AHexCer); chain assignment assumed": set(),
+    "Sugars drawn without stereochemistry": set(),
+    "Inositol drawn as myo-inositol, phosphate at C1": set(),
+    "Hexose drawn as α-mannose on inositol O2 (MIPC)": set(),
+    "Inositol drawn as myo-inositol; hexoses drawn as canonical PIM mannoses": set(),
+    "Inositol drawn as myo-inositol; glycan drawn as M(IP)2C": set(),
+    "Hexuronic acid drawn as 2'-O-acyl-α-glucuronic acid (ADGGA)": set(),
+    "Head-group drawn as dimethylarsinoyl-ribosyl-glycerol (AsPL)": set(),
+    "Retinyl group drawn as all-trans-retinyl": set(),
+    "Xle drawn as L-leucine": set(),
+    "Acylation site assumed at Nα": set(),
+}
 # 类名给了糖、模板画的却是别的糖（sugar_template）：GalCer 是 β-半乳糖（同 GlcCer 的 β 约定），模板画 β-葡萄糖；LacCer 是 Gal(β1→4)Glc，
 # 模板画不带立体的二己糖。PNNL 的 -d / -t 后缀（GalCer-d）只说碱基的氧，糖照样是给定的
 _SUGAR_TEMPLATE = {"Hexose drawn as β-glucose": {"GALCER", "GALCER-D", "GALCER-T"},
                    "Sugars drawn without stereochemistry": {"LACCER", "LACCER-D", "LACCER-T"}}
 _STEROL_NOTE = "Sterol skeleton from the carbon count"
-_SPHINGO = ("Cer", "SM", "SPB")
+_OPEN_HEAD_PREFIXES = ("Phosphate position", "Bile acid skeleton", "Steroid skeleton", "Trihexose drawn as ", "Glycan drawn as ")
+_SPHINGO = ("Cer", "SM", "SPB", "SL")
 
 
 def _untyped_off_base(r, raw):
@@ -262,7 +283,7 @@ def _head_open(r, raw, notes):
     for a in notes:
         if a in _HEAD_NOTES and head not in _HEAD_NOTES[a]:
             return "sugar_template" if head in _SUGAR_TEMPLATE.get(a, ()) else "head_group"
-        if a.startswith("Phosphate position"):
+        if a.startswith(_OPEN_HEAD_PREFIXES):
             return "head_group"
         if a.startswith(_STEROL_NOTE) and "implied_sterol_chain" not in r["flags"]:
             return "head_group"
@@ -360,9 +381,9 @@ def _reason(r, raw, ill, error):
     if "aldehyde_as_oxo" in flags:                           # 醛基（CHO）在链端，*=O 只放在 CH2 上，写不出来
         return "group_open"
     cf = r["class_full"]
-    if r["class_full"] == "BMP" or "sn order in the name is not used" in notes:
+    if cf in ("BMP", "BMP-oacyl", "TG-oacyl", "TG-oacyl2") or "sn order in the name is not used" in notes:
         return "sn_positions"
-    if cf.startswith("CL") and ls.name_sn_order(raw) is not None and (cf == "CL-lyso" or not _cl_order_given(raw)):
+    if cf.startswith("CL") and ls.name_sn_order(raw) is not None and (cf in ("CL-lyso", "CL-lyso2") or not _cl_order_given(raw)):
         return "sn_positions"                                # CL 名字里 / 的顺序对哪个甘油的哪个位置，约定不明：不照写
     return None
 
@@ -409,7 +430,9 @@ def _is_acyl(mol, first):
 
 def _sn_sites(cf):
     base, *mods = cf.split("-")
-    if cf in ("CL", "CL-lyso"):
+    if cf == "CPA":
+        return ["sn1"]                                       # 环磷脂酸 2,3-位被环磷酸锁定，只有 sn-1 可酰化
+    if cf in ("CL", "CL-lyso", "CL-lyso2"):
         return ["sn1", "sn2", "sn1'", "sn2'"]
     if base in ("DG", "MG", "TG") and not any(m in ls.SN3_TAIL for m in mods):
         return ["sn1", "sn2", "sn3"]                         # DG、MG 的游离 OH 也是能挂链的位置
@@ -442,7 +465,7 @@ def _sn_labels(mol, cf, glycerols, groups, run_total):
     return {sites[s][0]: s for s in names}, names
 
 
-_SPHINGO_CORE = Chem.MolFromSmarts("[NX3]-[CX4;H1](-[CH2]-[#8])-[CX4;H1]-[OX2H1]")
+_SPHINGO_CORE = Chem.MolFromSmarts("[NX3]-[CX4;H1](-[CH2]-[#8,#16])-[CX4;H1]-[OX2H1]")
 
 
 def _probe(mol, marks):

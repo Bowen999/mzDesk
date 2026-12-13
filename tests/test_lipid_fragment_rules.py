@@ -1128,3 +1128,37 @@ def test_1_deoxy_sphingolipids_m_lcb_parsing_and_annotations():
     assert any(a["role"] == "tail_input" and a["chain"] == "m18:1" for a in spb_m)
     assert [r["label"] for r in fr._diagnostic_rules(fr._parse_input_context(_norm("SPB 18:1;O")), True, "[M+H]+")] == ["-H2O"]
 
+
+@pytest.mark.parametrize("name, positive, adduct, mz, expect_role, expect_label", [
+    ("CoA 16:0", True, "[M+H]+", 428.03669, "diagnostic", "3'-P-AMP+H"),
+    ("CoA 16:0", True, "[M+H]+", 499.35641, "diagnostic", "-507 (CoA)"),
+    ("16:0-CoA", False, "[M-H]-", 408.01157, "diagnostic", "3'-P-AMP-H2O"),
+    ("16:0-CoA", False, "[M-H]-", 255.23295, "tail_input", "16:0"),
+    ("ST 24:1;O4;Phe", True, "[M+H]+", 166.08626, "diagnostic", "Phe+H"),
+    ("ST 24:1;O4;Phe", True, "[M+H]+", 120.08078, "diagnostic", "Phe immonium"),
+    ("ST 24:1;O4;Phe", False, "[M-H]-", 164.07170, "diagnostic", "Phenylalanine-H"),
+    ("ST-Ala 24:1;O5", False, "[M-H]-", 88.04040, "diagnostic", "Alanine-H"),
+    ("ST 24:1;O4;Gly;S", False, "[M-H]-", 96.96010, "diagnostic", "HSO4-"),
+    ("AMP 16:0", True, "[M+H]+", 348.07036, "diagnostic", "AMP+H"),
+    ("CDP-DAG 16:0/18:1", True, "[M+H]+", 324.05913, "diagnostic", "CMP+H"),
+    ("CDP-DAG 16:0/18:1", False, "[M-H]-", 322.04457, "diagnostic", "CMP-H"),
+    ("PnC 16:0/18:1", True, "[M+H]+", 168.07841, "diagnostic", "PnC head"),
+    ("PnE 16:0/18:1", True, "[M+H]+", 126.03146, "diagnostic", "PnE head"),
+    ("PT 16:0/18:1", False, "[M-H]-", 255.23295, "tail_input", "16:0"),
+    ("VAE 16:0", True, "[M+H]+", 269.22638, "diagnostic", "Anhydroretinol+"),
+    ("NAE 18:1", True, "[M+H]+", 62.06004, "diagnostic", "Ethanolamine+H"),
+    ("NAPhe 16:0", True, "[M+H]+", 166.08626, "diagnostic", "Phe+H"),
+    ("NAPhe 16:0", False, "[M-H]-", 255.23295, "tail_input", "16:0"),
+    ("FA-Orn-oacyl 16:0/18:0;OH", True, "[M+H]+", 115.08659, "diagnostic", "Orn-H2O+H"),
+    ("PI-Hex2 16:0/18:1", False, "[M-H]-", 403.06470, "diagnostic", "Man-InsP"),
+    ("SL 18:0;O/16:0", False, "[M-H]-", 80.96519, "diagnostic", "HSO3-"),
+    ("CoQ10", True, "[M+H]+", 197.08084, "diagnostic", "Ubiquinone head"),
+])
+def test_expanded_lipid_class_fragment_rules_exact_mass(name, positive, adduct, mz, expect_role, expect_label):
+    r = _norm(name)
+    assert fr.has_rules(r), name
+    pmz = fr.theoretical_precursor_mz(r, adduct)
+    assert pmz is not None, (name, adduct)
+    anns = _ann_map(name, [mz], positive=positive, adduct=adduct, precursor_mz=pmz)[mz]
+    assert any(a["role"] == expect_role and a["label"] == expect_label and abs(a["err_ppm"]) < 0.5 for a in anns), (name, anns)
+

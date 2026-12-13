@@ -25,3 +25,16 @@ ST,*,*,*,tail_conj=='Val',ST-Val,verified,,,lipidmaps,ref n=13; src=spectral_lib
 ST,*,*,*,tail_conj=='Leu',ST-Xle,verified,,,lipidmaps,"ref n=14 (spectral_library_derived 13 + LIPID MAPS 1); ST-Leu of the v0.2.7 vocabulary, merged into ST-Xle in v0.2.8","amino-acid conjugate suffix; Leu, Ile and Xle all read as ST-Xle"
 ST,*,*,*,tail_conj=='Ile',ST-Xle,verified,,,lipidmaps,"ref n=14 (spectral_library_derived); ST-Ile of the v0.2.7 vocabulary, merged into ST-Xle in v0.2.8","amino-acid conjugate suffix; Leu, Ile and Xle all read as ST-Xle"
 ST,*,*,*,tail_conj=='Xle',ST-Xle,inferred,,,lipidmaps,"0.4.0: the IUPAC symbol for leucine or isoleucine; lm.py writes it, so it must read back; no source writes it","amino-acid conjugate suffix; Leu, Ile and Xle all read as ST-Xle"
+Acyl-CoA,*,*,*,,CoA,inferred,,,external,"mzDesk 1.2.20 alias: Acyl-CoA = fatty acyl-CoA (same class as CoA, verified ref n=323)",reads exactly like CoA
+AcylCoA,*,*,*,,CoA,inferred,,,external,"mzDesk 1.2.20 alias: AcylCoA = fatty acyl-CoA (same class as CoA, verified ref n=323)",reads exactly like CoA
+FA-CoA,*,*,*,,CoA,inferred,,,external,"mzDesk 1.2.20 alias: FA-CoA = fatty acyl-CoA (same class as CoA, verified ref n=323)",reads exactly like CoA
+FACoA,*,*,*,,CoA,inferred,,,external,"mzDesk 1.2.20 alias: FACoA = fatty acyl-CoA (same class as CoA, verified ref n=323)",reads exactly like CoA
+Acyl-AMP,*,*,*,,AMP,inferred,,,external,"mzDesk 1.2.20 alias: Acyl-AMP = fatty acyl adenylate (same class as AMP, verified ref n=3)",reads exactly like AMP
+FA-AMP,*,*,*,,AMP,inferred,,,external,"mzDesk 1.2.20 alias: FA-AMP = fatty acyl adenylate (same class as AMP, verified ref n=3)",reads exactly like AMP
+AcylCar,*,*,*,,CAR,inferred,,,external,"mzDesk 1.2.20 alias: AcylCar = acylcarnitine (same class as CAR, verified ref n=189)",reads exactly like CAR
+Acyl-CAR,*,*,*,,CAR,inferred,,,external,"mzDesk 1.2.20 alias: Acyl-CAR = acylcarnitine (same class as CAR, verified ref n=189)",reads exactly like CAR
+ACar,*,*,*,,CAR,inferred,,,external,"mzDesk 1.2.20 alias: ACar = acylcarnitine (same class as CAR, verified ref n=189)",reads exactly like CAR
+NEFA,*,*,*,,FA,inferred,,,external,"mzDesk 1.2.20 alias: NEFA = non-esterified fatty acid (same class as FA, verified ref n>=3210)",reads exactly like FA
+NATau,*,*,*,,FA-Tau,inferred,,,external,"mzDesk 1.2.20 alias: NATau = N-acyl taurine (mirrors NAAla/NAPhe/etc.; same class as NAT, verified ref n=24)",reads exactly like NAT
+CholE,*,*,*,,ST-oacyl,inferred,,chain:27:1,external,"mzDesk 1.2.20 alias: CholE = cholesteryl ester (same row as CE/ChE, cholesterol skeleton injected)",lm.py writes CE <acyl> for CholE as for CE/ChE
+FA,0,0,1,,FAHFA,inferred,,,lipidmaps,"mzDesk 1.2.20 alias: LIPID MAPS Shorthand 2020 nested-ester FAHFA syntax FA x:y;nO(FA u:v)",same target as FAHFA

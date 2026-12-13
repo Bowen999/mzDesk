@@ -108,7 +108,7 @@ def read_name(raw):
 
 
 _LM_CHAIN = re.compile(r"^(?:[OP]-)?(\d+):(\d+)")
-_SN_CLASSES = {"PC", "PE", "PS", "PG", "PI", "PA", "DG", "TG"}        # glycerolipids / glycerophospholipids that carry sn-1, sn-2 (, sn-3)
+_SN_CLASSES = {"PC", "PE", "PS", "PG", "PI", "PA", "PT", "PnC", "PnE", "DG", "TG"}  # glycerolipids / glycerophospholipids that carry sn-1, sn-2 (, sn-3)
 
 
 def structural_species(r, raw):
@@ -121,8 +121,9 @@ def structural_species(r, raw):
     mol = r.get("LM_molecular")
     if given is None or not isinstance(mol, str) or (0, 0) in given:
         return None
-    base, *mods = str(r.get("class_full") or "").split("-")
-    if base not in _SN_CLASSES or "lyso" in mods:
+    cf = str(r.get("class_full") or "")
+    base, *mods = cf.split("-")
+    if (base not in _SN_CLASSES and cf != "CDP-DAG") or "lyso" in mods:
         return None
     head, _, body = mol.partition(" ")
     chains = body.split("_")
